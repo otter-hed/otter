@@ -214,9 +214,8 @@ def _numerov_propagate_sqrt_wbase_batch_numba(r: np.ndarray,
     Notes
     -----
     For a fixed continuum energy, all channels share the same radial sweep and
-    differ only by the centrifugal correction. This helper evolves all
-    requested ``l`` values together so the expensive radial loop is traversed
-    once per energy instead of once per channel.
+    differ only by the centrifugal correction. The radial recurrence advances all requested
+    angular momentum channels in one pass per energy.
     """
     N = r.size
     n_l = l_vals.size

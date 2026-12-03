@@ -15,7 +15,11 @@ Matrix Numerov form (atomic units), sqrt grid (x = sqrt(r)):
   T = -0.5 p A,   p = 0.25 x^-2
   V = V_eff + 3/(32 x^4) + l(l+1)/(2 x^4)
   y(r) = sqrt(r) R(r) = u(x) / sqrt(x)
-A,B are tridiagonal Numerov matrices.
+A and B are the tridiagonal matrices of :cite:t:`PillaiGoglioWalker2012`,
+Eqs. (4)--(5), derived there for a constant kinetic coefficient. With
+P=rR and u=P/sqrt(x), the radial equation gives u''=8 x^2 (V-E)u.
+Otter applies p(x) on the left of A and the potential on the right of B
+in the discrete eigenproblem above.
 
 References
 ----------
@@ -664,7 +668,7 @@ def _heuristic_sigma_guess(v_eff: np.ndarray,
                            grid_r: np.ndarray,
                            l: float) -> float:
     """
-    Cheap shift-invert target from the diagonal effective potential.
+    Estimate the shift-invert target from the diagonal effective potential.
 
     Notes
     -----
@@ -1059,3 +1063,78 @@ def solve_bound_states_sparse_numerov(v_eff: np.ndarray,
             # so once the first state is non-bound we stop the remaining higher-l channels.
             stop_higher_l = True
     return vals, vecs
+
+
+def complete_bound_basis(
+    solve, v_eff, grid_r, grid_dx, l_list, n_states, *,
+    max_states=128, max_l=128, **options,
+):
+    """Expand a finite-box bound search until radial and angular edges are open.
+
+    The supplied solver returns negative levels followed by infinity padding.
+    A filled radial channel is enlarged on the same Hamiltonian. If the last
+    angular channel still binds, append the next channel. The centrifugal
+    ordering used by the native solver permits stopping at a non-binding
+    channel. This checks search capacity on the supplied grid and boundary;
+    it does not certify radial convergence or infinite-domain threshold states.
+
+    Return eigenvalues, eigenvectors, actual angular channels, radial capacities
+    and expansion records. Inputs are not modified. Reaching either safety
+    limit while still bound raises rather than returning an incomplete basis.
+    """
+    angular = np.asarray(l_list, dtype=int).copy()
+    caps = _normalize_n_states_per_l(angular, n_states).copy()
+    if angular.size == 0 or not np.array_equal(angular, np.arange(angular.size)):
+        raise ValueError(
+            "Automatic bound search requires consecutive l starting at zero."
+        )
+    if (
+        isinstance(max_states, (bool, np.bool_))
+        or not isinstance(max_states, (int, np.integer))
+        or max_states < 1
+        or isinstance(max_l, (bool, np.bool_))
+        or not isinstance(max_l, (int, np.integer))
+        or max_l < 0
+    ):
+        raise ValueError(
+            "Automatic bound limits must be positive states and nonnegative l."
+        )
+    radial_limit = min(int(max_states), len(grid_r)-3)
+    if np.any(caps > radial_limit) or angular[-1] > max_l:
+        raise ValueError("Initial bound basis exceeds automatic search limits.")
+    records = []
+    while True:
+        values, waves = solve(v_eff, grid_r, grid_dx, angular,
+                              n_states=caps, **options)
+        if (values.shape != (angular.size, int(caps.max()))
+                or waves.shape != (angular.size, len(grid_r), int(caps.max()))
+                or np.any(np.isnan(values)) or np.any(np.isneginf(values))
+                or not np.all(np.isfinite(waves))):
+            raise RuntimeError(
+                "Bound solver returned an invalid automatic-search spectrum."
+            )
+        filled = np.array([values[i, int(cap)-1] < 0 for i, cap in enumerate(caps)])
+        angular_filled = bool(np.any(values[-1] < 0))
+        if not np.any(filled) and not angular_filled:
+            return values, waves, angular, caps, records
+        if np.any(filled & (caps >= radial_limit)):
+            raise RuntimeError(
+                "Automatic bound search exhausted bound_auto_max_states."
+            )
+        if angular_filled and angular[-1] >= max_l:
+            raise RuntimeError("Automatic bound search exhausted bound_auto_l_max.")
+        old_angular, old_caps = angular.copy(), caps.copy()
+        caps[filled] = np.minimum(
+            radial_limit, caps[filled] + np.maximum(1, caps[filled] // 2)
+        )
+        if angular_filled:
+            angular = np.append(angular, angular[-1]+1)
+            caps = np.append(caps, 1)
+        records.append(
+            dict(
+                previous_l=old_angular.tolist(),
+                previous_capacities=old_caps.tolist(),
+                l_list=angular.tolist(),
+                capacities=caps.tolist(),
+            )
+        )

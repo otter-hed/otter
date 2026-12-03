@@ -120,7 +120,7 @@ def _reference_string(key: str, comment: str | None = None) -> str:
     raw = bibliography_entries()[key]
     authors = _format_authors(_field_value(raw, "author"))
     title = _plain_tex(_field_value(raw, "title"))
-    journal = _plain_tex(_field_value(raw, "journal"))
+    publication = _plain_tex(_field_value(raw, "journal") or _field_value(raw, "booktitle"))
     volume = _plain_tex(_field_value(raw, "volume"))
     number = _plain_tex(_field_value(raw, "number"))
     pages = _plain_tex(_field_value(raw, "pages"))
@@ -131,8 +131,8 @@ def _reference_string(key: str, comment: str | None = None) -> str:
         result = raw
     else:
         result = f"{authors}. {title}."
-        if journal:
-            result += f" {journal}"
+        if publication:
+            result += f" {publication}"
         if volume:
             result += f" {volume}"
         if number:
@@ -252,11 +252,8 @@ class CitationMixin:
 
 
 _CHI0_CITATION_KEYS = {
-    # Otter evaluates the collisionless static finite-temperature Lindhard
-    # response. Mermin (1970) records how this response enters a conserving
-    # relaxation-time dielectric construction; ``lindhard_fd`` itself does
-    # not add a finite collision frequency.
-    "lindhard_fd": ("Mermin1970",),
+    # Static finite-temperature screening integral, Chabrier (1990), Eq. (13).
+    "lindhard_fd": ("Chabrier1990",),
 }
 
 
@@ -278,6 +275,7 @@ _LFC_CITATION_KEYS = {
     "chabrier1990": (
         "UtsumiIchimaru1982",
         "IchimaruEtAl1987",
+        "IchimaruEtAl1987Chapter",
         "Chabrier1990",
     ),
     "vashistasingwi": ("VashishtaSingwi1972", "Chabrier1990"),
@@ -295,12 +293,20 @@ def citation_keys_for_lfc_model(model: str) -> tuple[str, ...]:
     """Return canonical bibliography keys for an LFC dispatcher choice."""
     key = str(model).strip().lower().replace("-", "_")
     aliases = {
+        "zero": "none",
         "ui": "utsumiichimaru",
         "utsumi_ichimaru": "utsumiichimaru",
         "chabrier_1990": "chabrier1990",
         "chabrier_ui": "chabrier1990",
+        "chabrier": "chabrier1990",
+        "vashista_singwi": "vashistasingwi",
+        "vashishta_singwi": "vashistasingwi",
+        "vs": "vashistasingwi",
         "chabrier_hubbard": "chabrier_hubbard",
         "ch": "chabrier_hubbard",
+        "ch_hubbard": "chabrier_hubbard",
+        "geldart_vosko": "geldartvosko",
+        "gv": "geldartvosko",
         "gregori": "gregori2007",
     }
     return _LFC_CITATION_KEYS.get(aliases.get(key, key), ())

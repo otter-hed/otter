@@ -10,14 +10,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _gallery():
-    path = ROOT / "benchmarks/examples/plot_doppner_2023_be_ionization.py"
+    path = ROOT / "benchmarks/runners/gallery/plot_doppner_2023_be_ionization.py"
     spec = importlib.util.spec_from_file_location("be_gallery", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    # These tests exercise recorded private data/plotting, never a new AA scan.
-    module.RECOMPUTE_WITH_OTTER = False
-    module.USE_CANDIDATES = False
     return module
+
+
+def recorded_scan():
+    from benchmarks.runners.regenerate_doppner_2023_be_ionization import load_scan
+    return load_scan(ROOT / "benchmarks/baselines/doppner_2023_be_ionization")
 
 
 def test_be_reference_has_independent_grids_and_correct_temperature_labels():
@@ -30,7 +32,7 @@ def test_be_reference_has_independent_grids_and_correct_temperature_labels():
 
 @pytest.mark.private_baseline
 def test_be_scan_preserves_full_only_definitions_and_diagnostics():
-    data = _gallery().load_scan()
+    data = recorded_scan()
     assert data["rho_g_cc"].shape == (48,)
     for t in (50, 100, 150):
         expected = [1, 3, 6, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70]
@@ -54,7 +56,7 @@ def test_be_plot_uses_distinct_bethkenhagen_palette_and_preserves_data():
     import matplotlib.pyplot as plt
 
     module = _gallery()
-    data = module.load_scan()
+    data = recorded_scan()
     original = {key: value.copy() for key, value in data.items()}
     references = module.load_reference()
     figure = module.plot_comparison(data, references)
@@ -86,7 +88,7 @@ def test_be_plot_still_exposes_missing_and_marginal_points():
     import matplotlib.pyplot as plt
 
     module = _gallery()
-    data = module.load_scan()
+    data = recorded_scan()
     keep = ~((data["te_ev"] == 50) & (data["rho_g_cc"] == 65))
     data = {k: v[keep].copy() if v.shape == keep.shape else v.copy()
             for k, v in data.items()}
@@ -108,7 +110,10 @@ def test_be_terminal_summary_comes_from_archive(monkeypatch, capsys):
     module = _gallery()
     monkeypatch.setattr(module, "save_figure", lambda *a: None)
     try:
-        module.main()
+        data = recorded_scan()
+        meta = json.loads(data["metadata_json"].item())
+        module.show_results(data, xc_model=meta["configuration"]["xc_model"],
+                            requested=meta["convergence"]["requested_states"])
         output = capsys.readouterr().out
         assert "Full SCF: 48/48; threshold: resolved=48; failed=0" in output
         assert "FAILED:" not in output

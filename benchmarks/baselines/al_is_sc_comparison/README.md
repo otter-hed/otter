@@ -1,9 +1,7 @@
 # Al IS/SC comparison
 
-This directory contains the reviewed, project-generated Otter result used by
-the example-gallery comparison of ion-sphere (IS) and experimental
-self-consistent (SC) feedback for Al at `rho=8.1 g/cc` and
-`Te=Ti=15 eV`.
+The archived calculation compares the ion-sphere (IS) model with experimental
+self-consistent (SC) ion feedback for aluminium at 8.1 g/cm³ and Te = Ti = 15 eV.
 
 The orbital KS-DFT and finite-temperature Thomas–Fermi paths use the same
 pseudoatom/QOZ/HNC construction.  The SC extension follows Sec. 2.4,
@@ -15,7 +13,7 @@ still required.
 
 `manifest.json` records the exact producer commit and script checksum,
 physical state, units, convergence policy, data rights, and NPZ checksum.
-The archive is numeric-only and can be loaded with `allow_pickle=False`.
+Load the NPZ with `allow_pickle=False`.
 
 The September 2026 refresh converged in 8 outer iterations for QM and 9 for
 TF. QM full-AA precision is refined near convergence; TF does not use that

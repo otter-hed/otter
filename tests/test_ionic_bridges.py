@@ -40,13 +40,24 @@ def test_hard_sphere_py_reference_has_exact_core_and_contact_value() -> None:
     assert bridge[-1] == pytest.approx(0.0, abs=1.0e-12)
 
 
-def test_vmhnc_outer_search_brackets_variational_eta(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "derivative, expected, max_iter, error",
+    [
+        (lambda eta: eta - 0.2873, 0.2873, 16, None),
+        (lambda eta: eta - 0.25, 0.25, 16, None),
+        (lambda eta: 0.25 - eta, None, 16, "minimum could not be bracketed"),
+        (lambda eta: (eta - 0.1875) * (eta - 0.3125), 0.3125, 16, None),
+        (lambda e: (e - .1875) * (e - .25) * (e - .3125), .1875, 16, None),
+        (lambda eta: eta - 0.2873, None, 1, "bracket width"),
+    ],
+)
+def test_vmhnc_outer_search_brackets_variational_eta(
+    monkeypatch, derivative, expected, max_iter, error
+) -> None:
     r_seed = np.linspace(0.02, 8.0, 128)
     transform = precompute_dst_lattice_transform_like(r_seed)
     r = np.asarray(transform.r, dtype=float)
     k = np.asarray(transform.k, dtype=float)
-    target_eta = 0.2873
-
     def fake_solve_eta(eta, _reference, **kwargs):
         zeros = np.zeros_like(r)
         result = bridges.VMHNCResult(
@@ -58,32 +69,33 @@ def test_vmhnc_outer_search_brackets_variational_eta(monkeypatch) -> None:
             effective_potential_r=np.asarray(kwargs["potential_r"], dtype=float),
             eta=float(eta),
             sigma_bohr=1.0,
-            variational_residual=float(eta - target_eta),
+            variational_residual=derivative(eta),
             eta_history=(),
             hnc_residual_history=(1.0e-8,),
             hnc_stage_meta=(),
         )
         return bridges._EtaSolution(
-            residual=float(eta - target_eta),
+            residual=derivative(eta),
             result=result,
             nodal_r=np.zeros((1, 1, r.size), dtype=float),
         )
 
     monkeypatch.setattr(bridges, "_solve_eta", fake_solve_eta)
-    result = bridges.solve_vmhnc(
-        r,
-        k,
-        np.exp(-r),
-        transform,
+    options = dict(
         ion_density_bohr3=0.02,
         ion_temperature_ha=0.1,
         points_per_diameter=32,
-        eta_bounds=(0.1, 0.45),
+        eta_bounds=(0.125, 0.375),
         eta_scan_points=5,
         eta_tol=1.0e-5,
+        eta_max_iter=max_iter,
     )
-
-    assert result.eta == pytest.approx(target_eta, abs=1.0e-5)
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            bridges.solve_vmhnc(r, k, np.exp(-r), transform, **options)
+        return
+    result = bridges.solve_vmhnc(r, k, np.exp(-r), transform, **options)
+    assert result.eta == pytest.approx(expected, abs=1.0e-5)
     assert abs(result.variational_residual) <= 1.0e-5
     assert len(result.eta_history) >= 3
 

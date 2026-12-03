@@ -9,7 +9,7 @@
     "reference_redistribution_status": "published_by_maintainer_with_attribution",
     "reference_license_declared": "NOASSERTION",
     "public_release_gate": "resolved",
-    "reference_manifest": "../../reference_data/schorner_et_al_2022_al_sii/manifest.json"
+    "reference_manifest": "../../../src/otter/data/reference_data/schorner_et_al_2022_al_sii/manifest.json"
   },
   "producer": {
     "project": "Otter",

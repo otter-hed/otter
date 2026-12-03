@@ -1,6 +1,8 @@
 Self-consistent ion-structure feedback
 ======================================
 
+.. py:module:: otter.experimental.sc_feedback
+
 .. warning::
 
    AA :math:`\leftrightarrow` QOZ/HNC feedback is experimental.
@@ -61,10 +63,7 @@ Minimal diagnostic use
 .. code-block:: python
 
    from otter import PlasmaWorkflowConfig, solve_plasma_workflow
-   from otter.experimental import (
-       SCFeedbackConfig,
-       solve_sc_feedback_workflow,
-   )
+   from otter.experimental import solve_sc_feedback_workflow
 
    config = PlasmaWorkflowConfig(
        elements=["C"],
@@ -74,18 +73,7 @@ Minimal diagnostic use
    )
 
    is_result = solve_plasma_workflow(config)
-   sc_result = solve_sc_feedback_workflow(
-       config,
-       is_result,
-       feedback_cfg=SCFeedbackConfig(
-           max_outer=10,
-           g_tol=5.0e-4,
-           v_corr_tol=5.0e-4,
-           v_corr_mix=0.35,
-           require_converged=True,
-       ),
-   )
-
+   sc_result = solve_sc_feedback_workflow(config, is_result)
    history = sc_result["sc_feedback"]["history"]
 
 ``is_result`` provides the comparison reference. An unconverged outer iteration
@@ -154,8 +142,8 @@ Scope and limitations
   the outer iteration.
 * Convergence of the two numerical differences does not establish uniqueness
   or improved physical accuracy.
-* Pressure-ionization thresholds can still make the inner AA solve
-  discontinuous or expensive.
+* As a bound level crosses the continuum threshold, its contribution can
+  change abruptly between successive electronic iterations.
 * The mixture generalization needs independent literature and simulation
   validation before production use.
 

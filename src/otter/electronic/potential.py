@@ -184,6 +184,7 @@ def effective_potential_full(
     ion_sphere_radius: float | None = None,
     gga_core_mode: str = "finite",
     gga_core_zr: float = 0.05,
+    uniform_xc: bool = False,
 ) -> np.ndarray:
     """
     Effective potential for the full AA system (with nucleus).
@@ -211,6 +212,8 @@ def effective_potential_full(
         Nuclear-core treatment for GGA models.
     gga_core_zr : float
         Dimensionless finite-core radius ``Z*r_c``.
+    uniform_xc : bool
+        Evaluate XC at the local density with zero gradient for a TF seed.
 
     Returns
     -------
@@ -248,7 +251,7 @@ def effective_potential_full(
     else:
         rho = n_full - n0_arr * g_ii
         v_h = spherical_hartree_potential(r, rho)
-    gga_core_radius = resolve_gga_core_radius(
+    gga_core_radius = None if uniform_xc else resolve_gga_core_radius(
         xc_model,
         nuclear_charge=float(Z),
         mode=gga_core_mode,
@@ -260,11 +263,13 @@ def effective_potential_full(
         model=xc_model,
         r=r,
         gga_core_radius_bohr=gga_core_radius,
+        uniform_density=uniform_xc,
     ) - xc_potential(
         n0_arr,
         model=xc_model,
         r=r,
         gga_core_radius_bohr=gga_core_radius,
+        uniform_density=uniform_xc,
     )
 
     return -Z / r + v_h + v_xc
@@ -282,6 +287,7 @@ def effective_potential_external(
     nuclear_charge: float | None = None,
     gga_core_mode: str = "strict",
     gga_core_zr: float = 0.05,
+    uniform_xc: bool = False,
 ) -> np.ndarray:
     """
     Effective potential for the external AA system (no nucleus).
@@ -309,6 +315,8 @@ def effective_potential_external(
         Nuclear-core treatment for GGA models.
     gga_core_zr : float
         Dimensionless finite-core radius ``Z*r_c``.
+    uniform_xc : bool
+        Evaluate XC at the local density with zero gradient for a TF seed.
 
     Returns
     -------
@@ -347,11 +355,11 @@ def effective_potential_external(
         rho = n_ext - n0_arr * g_ii
         v_h = spherical_hartree_potential(r, rho)
     mode_key = str(gga_core_mode).strip().lower()
-    if mode_key == "finite" and nuclear_charge is None:
+    if not uniform_xc and mode_key == "finite" and nuclear_charge is None:
         raise ValueError(
             "nuclear_charge is required for finite-core GGA external potentials."
         )
-    gga_core_radius = resolve_gga_core_radius(
+    gga_core_radius = None if uniform_xc else resolve_gga_core_radius(
         xc_model,
         nuclear_charge=(1.0 if nuclear_charge is None else float(nuclear_charge)),
         mode=mode_key,
@@ -363,11 +371,13 @@ def effective_potential_external(
         model=xc_model,
         r=r,
         gga_core_radius_bohr=gga_core_radius,
+        uniform_density=uniform_xc,
     ) - xc_potential(
         n0_arr,
         model=xc_model,
         r=r,
         gga_core_radius_bohr=gga_core_radius,
+        uniform_density=uniform_xc,
     )
 
     return v_h + v_xc

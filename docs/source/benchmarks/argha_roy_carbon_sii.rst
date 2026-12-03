@@ -16,27 +16,24 @@ Otter uses the average-atom and pseudoatom/QOZ method of
 :cite:t:`Chabrier1990`.  Each displayed Otter result passes full/external AA,
 threshold-state, HNC fixed-point, and transform-closure checks.
 
-The reference wavenumber is in :math:`\mathrm{\AA}^{-1}`; only the Otter
-coordinate is converted before comparison.  The third reference column is
-shown as *reported uncertainty*.  It is not identified as one standard
-deviation because that interpretation has not been confirmed.
+The Otter wavenumbers are converted to inverse ångströms for comparison with
+the DFT-MD data. Shading shows the uncertainty in the third reference column.
+Its statistical definition was not supplied.
 
 Reproduce the comparison
 ------------------------
 
 Run the downloadable source from :doc:`gen_benchmarks/plot_argha_roy_carbon_sii`::
 
-    poetry run python benchmarks/examples/plot_argha_roy_carbon_sii.py
+    python plot_argha_roy_carbon_sii.py
 
-The default calculates the electronic and ionic states, writes local results
-under ``benchmarks/outputs``, and exports PNG and PDF figures. No precomputed
-Otter NPZ is needed. Literature reference data remain separate inputs.
+The script saves the calculated structure factors and figures under
+``benchmarks/outputs/argha_roy_carbon_sii/``.
 
 Reference-data notice
 ---------------------
 
-The DFT-MD coordinates are attributed to Dr. Argha Roy and remain
-unpublished.  No open-data license is recorded, so the repository assigns
+Argha Roy supplied the unpublished DFT-MD data.  No open-data license is recorded, so the repository assigns
 license status ``NOASSERTION`` and does not cover these values under Otter's
 BSD software license.  Per-file checksums and attribution are stored in
-``benchmarks/reference_data/argha_roy_carbon_sii/manifest.json``.
+``src/otter/data/reference_data/argha_roy_carbon_sii/manifest.json``.

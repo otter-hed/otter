@@ -8,9 +8,9 @@ import json
 
 ROOT = Path(__file__).resolve().parents[1]
 PLOT_SOURCE_DIRECTORIES = (
-    ROOT / "benchmarks" / "examples",
+    ROOT / "benchmarks/runners/gallery",
     ROOT / "benchmarks" / "runners",
-    ROOT / "docs" / "examples",
+    ROOT / "examples/runners",
     ROOT / "examples",
     ROOT / "tools" / "diagnostics",
     ROOT / "tools" / "studies",
@@ -59,8 +59,8 @@ def test_every_repository_figure_uses_shared_style_and_dual_export() -> None:
 def test_public_galleries_use_thesis_bing_without_grids() -> None:
     """Capability and benchmark galleries share one publication style."""
     gallery_paths = sorted(
-        (ROOT / "docs" / "examples").glob("plot_*.py")
-    ) + sorted((ROOT / "benchmarks" / "examples").glob("plot_*.py"))
+        (ROOT / "examples/runners").glob("plot_*.py")
+    ) + sorted((ROOT / "benchmarks/runners/gallery").glob("plot_*.py"))
     assert gallery_paths
     manifest = json.loads((ROOT / "docs/source/_static/gallery_results/manifest.json").read_text())
     for path in gallery_paths:
@@ -73,7 +73,8 @@ def test_public_galleries_use_thesis_bing_without_grids() -> None:
         if path.name == "plot_starrett_saumon_2013_electronic.py":
             # This sparse numerical benchmark is intentionally table-only;
             # the shared Matplotlib style does not apply when no figure exists.
-            assert '<table class="docutils align-default">' in source
+            tables = ROOT / "docs/source/_static/gallery_results" / path.stem / "results.rst"
+            assert '<table class="docutils align-default">' in tables.read_text()
             assert "matplotlib" not in source
             continue
         assert '"thesis", palette="bing"' in source, path
@@ -82,8 +83,8 @@ def test_public_galleries_use_thesis_bing_without_grids() -> None:
 
 def test_gallery_workflows_do_not_repeat_public_defaults() -> None:
     """Keep maintained calculation scripts focused on intentional overrides."""
-    paths = sorted((ROOT / "docs" / "examples").glob("*.py"))
-    paths += sorted((ROOT / "benchmarks" / "examples").glob("*.py"))
+    paths = sorted((ROOT / "examples/runners").glob("*.py"))
+    paths += sorted((ROOT / "benchmarks/runners/gallery").glob("*.py"))
     paths += sorted((ROOT / "benchmarks" / "runners").glob("*.py"))
     redundant = (
         'electronic_model="qm"',

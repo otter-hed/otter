@@ -108,12 +108,11 @@ def test_loader_validates_fixed_mu_and_tf_level_semantics() -> None:
         raise AssertionError("A TF discrete KS level must be rejected.")
 
 
-def test_gallery_cites_equations_and_exposes_safe_recompute_switch() -> None:
+def test_gallery_cites_equations_and_solves_both_models() -> None:
     source = (
-        ROOT / "docs" / "examples" / "plot_al_is_sc_comparison.py"
+        ROOT / "examples/runners" / "plot_al_is_sc_comparison.py"
     ).read_text(encoding="utf-8")
-    assert "RECOMPUTE_WITH_OTTER = True" in source
-    assert "RECOMPUTE_MODEL_WORKERS = 1" in source
+    source += (ROOT / "docs/examples/plot_al_is_sc_comparison.rst").read_text()
     assert ":cite:t:`StarrettSaumon2014`" in source
     assert "Eqs. (19)--(20)" in source
     assert "SC (experimental)" in source
@@ -132,7 +131,7 @@ def test_plot_and_terminal_report_identical_total_times(monkeypatch, capsys) -> 
     import matplotlib.pyplot as plt
 
     gallery = _load_module(
-        "otter_al_is_sc_total_time_test", "docs/examples/plot_al_is_sc_comparison.py"
+        "otter_al_is_sc_total_time_test", "examples/runners/plot_al_is_sc_comparison.py"
     )
     state = _synthetic_state()
     state.update(
@@ -146,7 +145,7 @@ def test_plot_and_terminal_report_identical_total_times(monkeypatch, capsys) -> 
         state[f"{model}_sc_history_max_g_change"] = np.asarray((1e-3, 1e-5))
         state[f"{model}_sc_history_max_v_corr_residual_ha"] = np.asarray((2e-3, 2e-5))
     figures = []
-    monkeypatch.setattr(gallery, "recompute_state", lambda: state)
+    monkeypatch.setattr(gallery, "recompute_state", lambda config: state)
     monkeypatch.setattr(gallery, "save_figure", lambda fig, *a, **kw: figures.append(fig))
     monkeypatch.setattr(plt, "show", lambda: None)
     try:

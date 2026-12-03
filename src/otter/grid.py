@@ -59,21 +59,21 @@ class GridConfig:
         Unscanned PlasmaWorkflowConfig options, including the composition.
         Unconverged-state continuation and parallelism within a state are
         not supported.
-    temperature_ev : sequence of float
+    temperature_ev : collections.abc.Sequence[float]
         Positive, increasing electron temperatures in eV.
-    rho_g_cc : sequence of float
-        Positive, increasing mass densities in g/cm³.
-    k : sequence of float
+    rho_g_cc : collections.abc.Sequence[float]
+        Mass density grid in g/cm³. Values must be positive and strictly increasing.
+    k : collections.abc.Sequence[float]
         Positive, increasing output wave numbers in inverse Bohr. All selected
         spectra are linearly resampled without extrapolation.
-    alpha : sequence of float, optional
+    alpha : collections.abc.Sequence[float]
         Positive, increasing Ti/Te ratios; the default is (1.0,).
-    outputs : sequence of str, optional
+    outputs : collections.abc.Sequence[str]
         Selected names from OUTPUTS. Orbital fields require QM.
-    save_native_spectra : bool, optional
+    save_native_spectra : bool
         Retain native coordinates and selected Sii, q, f and potential arrays.
         Default False; common-grid exports are unchanged.
-    r : sequence of float or None, optional
+    r : collections.abc.Sequence[float] or None
         Positive, increasing output radii in Bohr for v_ei_r. If omitted,
         v_ei_r is saved on each state's native radial grid.
 
@@ -560,9 +560,9 @@ def run_grid(config: GridConfig, filename, *, workers: int = 1, resume: bool = F
         Composition, state axes, output grids and requested observables.
     filename : str or pathlib.Path
         HDF5 destination. Existing files require resume=True.
-    workers : int, optional
+    workers : int
         Number of simultaneous single-CPU states; default 1.
-    resume : bool, optional
+    resume : bool
         Retry unfinished states with identical configuration, source and
         numerical dependency versions. Completed states are retained.
 

@@ -45,16 +45,9 @@ calculated from the NPZ by the gallery, not copied from the earlier data.
 The current HNC/VMHNC curves and historical MD do not establish a fixed-
 potential closure test or validate the pseudoatom approximation against DFT-MD.
 
-The self-contained gallery program
-`benchmarks/examples/plot_johnson_et_al_2025_two_temperature_al.py` has three
-explicit paths:
-
-- `USE_PRECOMPUTED_DATA = True` loads these four accepted files and verifies
-  every SHA-256 checksum.
-- `USE_PRECOMPUTED_DATA = False` calls the public Otter workflow and writes
-  candidate NPZ files plus a candidate manifest under `benchmarks/outputs`.
-- `USE_RECOMPUTED_CANDIDATES = True` plots a complete candidate set for
-  review without treating it as accepted data.
+The gallery calculates the Otter curves and writes the comparison figure.
+Run `python tools/recompute_all_data.py --only johnson_al` to generate the
+candidate NPZ files and manifest under `benchmarks/outputs`.
 
 Future recalculations remain candidates until their convergence diagnostics,
 curves, exact producer revision, and checksums have been reviewed.  Do not

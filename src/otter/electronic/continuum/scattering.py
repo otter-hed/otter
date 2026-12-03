@@ -33,7 +33,7 @@ import warnings
 import numpy as np
 import multiprocessing as mp
 from numba import njit
-from scipy.optimize import brentq
+from scipy.optimize import brentq, minimize_scalar
 from scipy.special import spherical_jn, spherical_yn, loggamma
 
 try:
@@ -55,9 +55,11 @@ except Exception:
 _HAVE_COULOMB_ASYM = True
 
 from .interface import ContinuumModel
+from .origin import prepare_origin, origin_seeds, validate_origin_points
 
 
 _FREE_BASIS_CACHE = ContextVar("otter_free_basis_cache", default=None)
+_LOCAL_GAUSS_RULES = tuple(np.polynomial.legendre.leggauss(n) for n in (4, 8))
 
 
 class _CompletedEnergyResult(tuple):
@@ -66,7 +68,9 @@ class _CompletedEnergyResult(tuple):
     free_completion = True
 
 
-def _validate_completion_cache(cache, free_completion):
+def _validate_completion_cache(
+    cache, free_completion, origin_points=0, nuclear_charge=None
+):
     """Prevent reuse of densities computed with the other completion setting."""
     if cache is not None and any(
         getattr(value, "free_completion", False) != free_completion
@@ -76,15 +80,37 @@ def _validate_completion_cache(cache, free_completion):
             "energy_cache has a different free_completion setting; use a new cache."
         )
 
+    if cache is not None and any(
+        (
+            getattr(value, "origin_points", 0) != origin_points
+            or (
+                origin_points
+                and getattr(value, "nuclear_charge", None) != nuclear_charge
+            )
+        )
+        for value in cache.values()
+    ):
+        raise ValueError("energy_cache has different origin controls; use a new cache.")
 
-def _energy_result(density, phases, free_completion):
+
+def _energy_result(
+    density, phases, free_completion, origin_points=0, nuclear_charge=None
+):
     pair = (density, phases)
-    return _CompletedEnergyResult(pair) if free_completion else pair
+    if not free_completion and not origin_points:
+        return pair
+    value = _CompletedEnergyResult(pair)
+    value.free_completion = free_completion
+    value.origin_points = origin_points
+    value.nuclear_charge = nuclear_charge
+    return value
 
 
 class _FreeBasisCache:
     """Byte-bounded LRU for potential-independent j_l(kr), y_l(kr) tables.
 
+    Bessel payload uses at most 64 MiB by default; analytic remainder payload
+    has a separate budget of at most 32 MiB. Both include exact argument bytes.
     Exact arguments, including l_max, are required: Miller normalization can
     depend on the recurrence length. Never slice a larger-l table to answer a
     smaller-l request. No interacting wave, phase or matching decision is cached.
@@ -94,6 +120,34 @@ class _FreeBasisCache:
         self.max_bytes = max_bytes
         self.nbytes = 0
         self.entries = OrderedDict()
+        self.remainders = OrderedDict()
+        self.remainder_nbytes = 0
+        self.remainder_max_bytes = min(max_bytes, 32 * 1024**2)
+
+    def remainder(self, r, energy, l_cap):
+        """Cache the analytic free remainder; never retain interacting density.
+
+        Keep a separate 32-MiB payload budget so large Bessel tables cannot
+        evict every small remainder during an SCF energy sweep. Exact grid,
+        energy and angular cutoff are required. The AA scope owns both LRUs.
+        """
+        radius = np.asarray(r)
+        key = (float(energy), type(energy), int(l_cap), radius.dtype.str,
+               radius.shape, radius.tobytes())
+        entry = self.remainders.pop(key, None)
+        if entry is not None:
+            self.remainders[key] = entry
+            return entry[0]
+        value = _free_channel_remainder_uncached(r, energy, l_cap)
+        size = len(key[-1]) + value.nbytes
+        if size <= self.remainder_max_bytes:
+            while self.remainder_nbytes + size > self.remainder_max_bytes:
+                _, (_, removed_size) = self.remainders.popitem(last=False)
+                self.remainder_nbytes -= removed_size
+            value.flags.writeable = False
+            self.remainders[key] = (value, size)
+            self.remainder_nbytes += size
+        return value
 
     def tables(self, z, l_max):
         key = (int(l_max), np.asarray(z, dtype=np.float64).tobytes())
@@ -118,8 +172,9 @@ class _FreeBasisCache:
 def _free_basis_cache_scope():
     """Own one cache per AA call; nested refinements share it, then release it.
 
-    This only memoizes the free reference functions in A3 matching
-    (:cite:`StarrettSaumon2014`, Appendix A). It changes no approximation.
+    Only potential-independent free functions are memoized: A3 reference
+    matching (Starrett--Saumon 2014, Appendix A) and analytic angular
+    completion (DLMF 10.60.12). This changes no physical approximation.
     """
     token = None
     if _FREE_BASIS_CACHE.get() is None:
@@ -255,6 +310,10 @@ def unwrap_scattering_phases(phases: np.ndarray, axis: int = 0) -> np.ndarray:
     return 0.5 * np.unwrap(2.0 * phase_arr, axis=int(axis))
 
 
+class ResonanceQuadratureError(RuntimeError):
+    """A confirmed peak window reached its refinement limit without converging."""
+
+
 def phase_root_resonance_scout(phases: np.ndarray) -> np.ndarray:
     """Return a Wilson-inspired phase-root scout for narrow resonances.
 
@@ -378,7 +437,10 @@ def continuum_density_scattering_basis(v_eff: np.ndarray,
                                        return_meta: bool = False,
                                        l_max_soft: int | None = None,
                                        partial_wave_tol: float = 1e-7,
-                                       free_completion: bool = False) -> np.ndarray | tuple[np.ndarray, dict[str, Any]]:
+                                       free_completion: bool = False,
+                                       origin_points: int = 0,
+                                       nuclear_charge: float | None = None
+) -> np.ndarray | tuple[np.ndarray, dict[str, Any]]:
     """
     Continuum scattering density basis (no Fermi-Dirac occupancy applied).
 
@@ -415,7 +477,10 @@ def continuum_density_scattering_basis(v_eff: np.ndarray,
     entries with completion enabled, raises ValueError.
     """
     free_completion = _validate_free_completion(free_completion)
-    _validate_completion_cache(energy_cache, free_completion)
+    origin_points = validate_origin_points(origin_points)
+    _validate_completion_cache(
+        energy_cache, free_completion, origin_points, nuclear_charge
+    )
     r = np.asarray(r)
     v_eff = np.asarray(v_eff)
     e_grid = np.asarray(e_grid)
@@ -432,7 +497,7 @@ def continuum_density_scattering_basis(v_eff: np.ndarray,
     # Allocate basis: rows are energies, columns are radii.
     n_e_r = np.zeros((e_grid.size, r.size), dtype=float)
     cache = energy_cache if energy_cache is not None else {}
-    numerov_geom = _prepare_numerov_geometry(r, v_eff)
+    numerov_geom = _prepare_numerov_geometry(r, v_eff, origin_points, nuclear_charge)
     r_eval = np.asarray(numerov_geom["r"], dtype=float)
     v_eval = np.asarray(numerov_geom["v_eff"], dtype=float)
     # Parallel branch: distribute energies across processes.
@@ -471,13 +536,16 @@ def continuum_density_scattering_basis(v_eff: np.ndarray,
                 partial_wave_tol,
                 l_max_soft,
                 free_completion,
+                origin_points,
+                nuclear_charge,
             ),
         ) as pool:
             results = pool.map(_scatter_worker, [float(e) for e in e_grid])
         # Collect per-energy densities.
         for i, (e_val, n_e, delta_vec) in enumerate(results):
             n_e_r[i] = n_e
-            cache[e_val] = _energy_result(n_e, delta_vec, free_completion)
+            cache[e_val] = _energy_result(
+                n_e, delta_vec, free_completion, origin_points, nuclear_charge)
         n_eval_new = int(e_grid.size)
     else:
         # Serial branch with optional cache reuse.
@@ -518,8 +586,10 @@ def continuum_density_scattering_basis(v_eff: np.ndarray,
                 l_max_soft=l_max_soft,
                 partial_wave_tol=partial_wave_tol,
                 free_completion=free_completion,
+                origin_points=origin_points, nuclear_charge=nuclear_charge,
             )
-            cache[e_val] = _energy_result(n_e, delta_vec, free_completion)
+            cache[e_val] = _energy_result(
+                n_e, delta_vec, free_completion, origin_points, nuclear_charge)
             n_e_r[i] = n_e
             n_eval_new += 1
 
@@ -533,6 +603,8 @@ def continuum_density_scattering_basis(v_eff: np.ndarray,
         "n_cache_total": int(len(cache)),
         "n_e_basis": int(e_grid.size),
         "free_completion": free_completion,
+        "origin_points": origin_points,
+        "nuclear_charge": nuclear_charge,
         "adaptive_mode": "linear",
     }
     meta.update(_scatter_perf_meta(perf_accum, wall_s))
@@ -598,8 +670,111 @@ def _numerov_propagate_sqrt(r: np.ndarray,
     )
 
 
+@njit(cache=True, inline="always")
+def _numerov_two_sum(a, b):
+    """Error-free sum; Ogita, Rump and Oishi (2005), Algorithm 3.1."""
+    value = a+b
+    part = value-a
+    return value, (a-(value-part))+(b-part)
+
+
+@njit(cache=True, inline="always")
+def _numerov_two_product(a, b):
+    """Dekker product split; Ogita et al. (2005), Algorithms 3.2--3.3."""
+    splitter = 134217729.0  # 2**27+1 for a 53-bit significand.
+    ac, bc = splitter*a, splitter*b
+    ah, bh = ac-(ac-a), bc-(bc-b)
+    al, bl = a-ah, b-bh
+    value = a*b
+    return value, al*bl-(((value-ah*bh)-al*bh)-ah*bl)
+
+
+@njit(cache=True, inline="always")
+def _numerov_sqrt_coefficient(radius, potential, energy, centrifugal, h, h_low):
+    """Retain the low part of hW, including the E-V subtraction.
+
+    An energy increment much smaller than |V| must survive coefficient
+    construction near a narrow resonance. Error-free sums and products
+    follow Ogita et al. (2005), doi:10.1137/030601818; the division residual
+    supplies the low part of centrifugal/r.
+    """
+    difference, difference_low = _numerov_two_sum(energy, -potential)
+    high, low = _numerov_two_product(8*radius, difference)
+    low += 8*radius*difference_low
+    quotient = centrifugal/radius
+    product, product_low = _numerov_two_product(quotient, radius)
+    quotient_low = ((centrifugal-product)-product_low)/radius
+    high, correction = _numerov_two_sum(high, -quotient)
+    low += correction-quotient_low
+    value, error = _numerov_two_product(h, high)
+    return _numerov_two_sum(value, error+h*low+h_low*high)
+
+
+@njit(cache=True)
+def _numerov_propagate_sqrt_compensated(
+    r: np.ndarray, v_eff: np.ndarray, energy: float, l: int, dxi: float,
+    rescale_limit: float = 1e6,
+) -> np.ndarray:
+    """Propagate the same Numerov equation using compensated differences.
+
+    With h=dxi²/12, z=(1+hW)Psi and d[i]=z[i]-z[i-1], the existing
+    recurrence becomes d[i+1]=d[i]-12hW[i]Psi[i], z[i+1]=z[i]+d[i+1].
+    Compensate both running sums following Higham (1993), pp. 790–791,
+    doi:10.1137/0914050. Retain coefficient low parts using error-free
+    transforms from Ogita et al. (2005), Algorithms 3.1–3.3, doi:10.1137/030601818.
+    Reassociation would remove these corrections; fastmath is disabled.
+
+    Only the arithmetic changes: retain the origin, grid, Numerov order,
+    rescaling and u=r**(1/4)*Psi convention of the existing scalar kernel.
+    """
+    n = r.size
+    psi = np.empty(n, dtype=np.float64)
+    charge = max(0.0, -0.5*(r[0]*v_eff[0]+r[1]*v_eff[1]))
+    for i in range(2):
+        psi[i] = max(1e-300, r[i]**(l+0.75)*(1-charge*r[i]/(l+1)))
+    centrifugal = 4.0*l*(l+1.0)+0.75
+    square, square_low = _numerov_two_product(dxi, dxi)
+    h = square/12.0
+    product, product_low = _numerov_two_product(h, 12.0)
+    h_low = ((square-product)+(square_low-product_low))/12.0
+    qp, qpl = _numerov_sqrt_coefficient(
+        r[0], v_eff[0], energy, centrifugal, h, h_low)
+    qc, qcl = _numerov_sqrt_coefficient(
+        r[1], v_eff[1], energy, centrifugal, h, h_low)
+    z = (1+qc)*psi[1]+qcl*psi[1]
+    delta = z-((1+qp)*psi[0]+qpl*psi[0])
+    carry_delta, carry_z = 0.0, 0.0
+    for i in range(1, n-1):
+        qn, qnl = _numerov_sqrt_coefficient(
+            r[i+1], v_eff[i+1], energy, centrifugal, h, h_low)
+        for force in (-12*qc*psi[i], -12*qcl*psi[i]):
+            increment = force-carry_delta
+            updated = delta+increment
+            carry_delta = (updated-delta)-increment
+            delta = updated
+        increment = delta-carry_z
+        updated = z+increment
+        carry_z = (updated-z)-increment
+        z = updated
+        denominator, denominator_low = _numerov_two_sum(1.0, qn)
+        denominator_low += qnl
+        value = z/denominator
+        psi[i+1] = value-value*denominator_low/denominator
+        if rescale_limit > 0.0 and abs(psi[i+1]) > rescale_limit:
+            psi[:i+2] /= rescale_limit
+            z /= rescale_limit
+            delta /= rescale_limit
+            carry_delta /= rescale_limit
+            carry_z /= rescale_limit
+        qc, qcl = qn, qnl
+    return np.sqrt(np.sqrt(r))*psi
+
+
+
 def _prepare_numerov_geometry(r: np.ndarray,
-                              v_eff: np.ndarray) -> dict[str, np.ndarray]:
+                              v_eff: np.ndarray,
+                              origin_points: int = 0,
+                              nuclear_charge: float | None = None) -> dict[str, Any]:
     """
     Precompute grid-only Numerov factors for one continuum solve.
 
@@ -641,6 +816,7 @@ def _prepare_numerov_geometry(r: np.ndarray,
     return {
         "r": r_safe,
         "v_eff": v_eff,
+        "origin": prepare_origin(r_safe, v_eff, origin_points, nuclear_charge),
         "r_quarter": np.sqrt(np.sqrt(r_safe)),
         "inv_r": 1.0 / r_safe,
         "inv_r2": 1.0 / (r_safe * r_safe),
@@ -659,7 +835,8 @@ def _numerov_propagate_sqrt_wbase_inplace_numba(r: np.ndarray,
                                                 dxi: float,
                                                 out: np.ndarray,
                                                 rescale_limit: float = 1e6,
-                                                origin_charge: float = 0.0) -> None:
+                                                origin_charge: float = 0.0,
+                                                origin_values=None) -> None:
     """
     Numerov propagation with precomputed grid geometry into a caller buffer.
 
@@ -682,9 +859,14 @@ def _numerov_propagate_sqrt_wbase_inplace_numba(r: np.ndarray,
 
     l_term = 4.0 * float(l) * (float(l) + 1.0) + 0.75
     h = (dxi ** 2) / 12.0
-    w_prev = w_base[0] - l_term * inv_r[0]
-    w_curr = w_base[1] - l_term * inv_r[1]
-    for i in range(1, N - 1):
+    start = 1
+    if origin_values is not None:
+        start = len(origin_values)-1
+        for i in range(start+1):
+            out[i] = origin_values[i]/r_quarter[i]
+    w_prev = w_base[start-1] - l_term * inv_r[start-1]
+    w_curr = w_base[start] - l_term * inv_r[start]
+    for i in range(start, N - 1):
         w_next = w_base[i + 1] - l_term * inv_r[i + 1]
         out[i + 1] = (
             2.0 * (1.0 - 5.0 * h * w_curr) * out[i]
@@ -708,7 +890,8 @@ def _numerov_propagate_sqrt_wbase_numba(r: np.ndarray,
                                         l: int,
                                         dxi: float,
                                         rescale_limit: float = 1e6,
-                                        origin_charge: float = 0.0) -> np.ndarray:
+                                        origin_charge: float = 0.0,
+                                        origin_values=None) -> np.ndarray:
     """
     Numerov propagation with precomputed grid geometry and per-energy base term.
     """
@@ -723,6 +906,7 @@ def _numerov_propagate_sqrt_wbase_numba(r: np.ndarray,
         out,
         rescale_limit=rescale_limit,
         origin_charge=origin_charge,
+        origin_values=origin_values,
     )
     return out
 
@@ -735,7 +919,8 @@ def _numerov_propagate_sqrt_wbase_batch_numba(r: np.ndarray,
                                               l_vals: np.ndarray,
                                               dxi: float,
                                               rescale_limit: float = 1e6,
-                                              origin_charge: float = 0.0) -> np.ndarray:
+                                              origin_charge: float = 0.0,
+                                        origin_values=None) -> np.ndarray:
     """
     Propagate all partial waves for one energy on a shared radial sweep.
 
@@ -764,9 +949,8 @@ def _numerov_propagate_sqrt_wbase_batch_numba(r: np.ndarray,
     Notes
     -----
     For a fixed continuum energy, all channels share the same radial sweep and
-    differ only by the centrifugal correction. This helper evolves all
-    requested ``l`` values together so the expensive radial loop is traversed
-    once per energy instead of once per channel.
+    differ only by the centrifugal correction. The radial recurrence advances all requested
+    angular momentum channels in one pass per energy.
     """
     N = r.size
     n_l = l_vals.size
@@ -796,9 +980,18 @@ def _numerov_propagate_sqrt_wbase_batch_numba(r: np.ndarray,
         w_prev[j] = w_base[0] - l_terms[j] * inv_r[0]
         w_curr[j] = w_base[1] - l_terms[j] * inv_r[1]
 
+    start = 1
+    if origin_values is not None:
+        start = origin_values.shape[1]-1
+        for j in range(n_l):
+            for i in range(start+1):
+                psi[i, j] = origin_values[j, i]/r_quarter[i]
+            w_prev[j] = w_base[start-1]-l_terms[j]*inv_r[start-1]
+            w_curr[j] = w_base[start]-l_terms[j]*inv_r[start]
+
     # (2) March once over radius and update every l-channel in place.
     rescale_channels = np.empty(n_l, dtype=np.int64)
-    for i in range(1, N - 1):
+    for i in range(start, N - 1):
         n_rescale = 0
         inv_next = inv_r[i + 1]
         for j in range(n_l):
@@ -841,6 +1034,7 @@ def _numerov_propagate_sqrt_wbase_suffix_numba(
     r: np.ndarray, r_quarter: np.ndarray, inv_r: np.ndarray,
     w_base: np.ndarray, l_vals: np.ndarray, dxi: float,
     rescale_limit: float = 1e6, origin_charge: float = 0.0,
+    origin_values=None,
 ) -> np.ndarray:
     """Propagate a recovery suffix with contiguous per-channel rescaling.
 
@@ -852,7 +1046,8 @@ def _numerov_propagate_sqrt_wbase_suffix_numba(
     out = np.empty((l_vals.size, r.size), dtype=np.float64)
     for j, l in enumerate(l_vals):
         _numerov_propagate_sqrt_wbase_inplace_numba(
-            r, r_quarter, inv_r, w_base, l, dxi, out[j], rescale_limit, origin_charge)
+            r, r_quarter, inv_r, w_base, l, dxi, out[j], rescale_limit, origin_charge,
+            None if origin_values is None else origin_values[j])
     return out
 
 
@@ -1394,13 +1589,8 @@ def _select_match_window(r: np.ndarray,
     min_points = max(int(match_min_points), 2)
     slice_rel = _contiguous_tail_slice(mask_kr & mask_v, min_points)
     if slice_rel is None and match_kr_min is not None:
-        # Exact spherical-Bessel/Coulomb reference functions remain valid in
-        # the non-oscillatory kr<kr_min regime.  If the tail potential itself
-        # is already asymptotic, keep the propagated interacting solution and
-        # relax only the conditioning preference on kr.  Replacing the state
-        # by a free wave here creates an artificial phase jump at
-        # E=(kr_min/r_match)^2/2 and removes the interacting threshold
-        # continuum (as well as any genuine resonant structure).
+        # Exact reference functions remain valid in the non-oscillatory regime.
+        # Retain the interacting solution and relax kr, not the potential test.
         slice_rel = _contiguous_tail_slice(mask_v, min_points)
         if slice_rel is not None:
             meta["kr_constraint_relaxed"] = True
@@ -1528,8 +1718,12 @@ def _build_asymptotic_basis_from_meta(rm: np.ndarray,
         backend = str(meta.get("coulomb_backend", "none")).lower()
         if backend == "scipy":
             rho = k * rm
-            return coulombf(l, eta, rho), coulombg(l, eta, rho)
-        return _coulomb_asymptotic_basis(rm, k, l, eta)
+            return coulombf(l, eta, rho), -coulombg(l, eta, rho)
+        f, g = _coulomb_asymptotic_basis(rm, k, l, eta)
+        # Use an irregular basis tending to -cos(theta), as for rho*y_l.
+        # Then atan2(-c_G, c_F) is the physical relative phase in both bases
+        # (DLMF 33.2, 33.11); normalization is unchanged by this sign choice.
+        return f, -g
 
     if kind == "shifted":
         k_use = float(meta.get("k_use", k))
@@ -1797,8 +1991,7 @@ def _prepare_match_plan_for_energy(r: np.ndarray,
                 free_i1.append(int(base_i1))
         basis_meta_list = [basis_meta_shared] * (l_cap + 1)
     else:
-        # (2) General path: select the potential-valid run once and batch all
-        # l-dependent kr indices before resolving each window's basis.
+        # (2) Select the potential-valid run once and batch l-dependent kr indices.
         k = np.sqrt(2.0 * energy)
         rm_base = np.asarray(r[base_i0:base_i1], dtype=float)
         v_tail_base = np.asarray(v_eff[base_i0:base_i1], dtype=float) if v_eff is not None else None
@@ -1813,12 +2006,11 @@ def _prepare_match_plan_for_energy(r: np.ndarray,
             run_start, run_end = map(int, valid_runs[-1])
             starts.fill(run_start)
             if match_kr_min is not None:
-                kr_min = np.maximum(float(match_kr_min), np.arange(l_cap + 1, dtype=float) + 1)
+                kr_min = np.maximum(
+                    float(match_kr_min), np.arange(l_cap + 1, dtype=float) + 1,
+                )
                 starts = np.maximum(run_start, np.searchsorted(rm_base, kr_min / k))
-                # All channels share the same potential-valid runs. If the
-                # rightmost long run is too short after imposing kr, every
-                # earlier run also ends too early. Relax only kr, exactly as
-                # in the scalar selector; never relax the potential criterion.
+                # Retain the potential criterion when kr leaves too few points.
                 starts[run_end - starts < min_points] = run_start
         auto_free_from_tol = (
             asym_mode == "auto"
@@ -1833,9 +2025,8 @@ def _prepare_match_plan_for_energy(r: np.ndarray,
         elif auto_free_from_tol:
             # Every selected window already satisfies the potential criterion.
             # Their free-basis metadata differ neither with l nor with window
-            # length. Batch the bookkeeping, not the matching approximation:
-            # retain each kr-constrained slice and the original Bessel l_max
-            # (Miller normalization depends on that maximum order).
+            # length. Preserve the original Bessel l_max because Miller
+            # normalization depends on that maximum order.
             ends = [int(base_i0 + run_end)] * (l_cap + 1)
             match_slices = list(zip((base_i0 + starts).tolist(), ends))
             fallback_flags = [False] * (l_cap + 1)
@@ -2358,6 +2549,56 @@ def _density_domain_l_cap(energy, r, v_eff, density_rmax, ceiling, tol):
 
 
 def _free_channel_remainder(r: np.ndarray, energy: float, l_cap: int) -> np.ndarray:
+    """Reuse only the analytic, potential-independent angular remainder."""
+    cache = _FREE_BASIS_CACHE.get()
+    return (_free_channel_remainder_uncached(r, energy, l_cap) if cache is None
+            else cache.remainder(r, energy, l_cap))
+
+
+@njit(cache=True)
+def _free_channel_remainder_miller(r, energy, cap):
+    """Evaluate the free remainder by Miller recurrence (DLMF 10.51.1).
+
+    The qualified domain is cap >= ceil(max(k*r)) + 2. Normalize with j0
+    or j1 and evaluate the same two-order identity as the SciPy path.
+    This changes special-function evaluation, not angular selection.
+    """
+    k = math.sqrt(2 * energy)
+    last = cap + 1
+    longest = last + int(max(50., k * r[-1] + 25.))
+    scratch = np.empty(longest + 2)
+    result = np.empty(len(r))
+    for i in range(len(r)):
+        z = k * r[i]
+        if z == 0.:
+            result[i] = 0.
+            continue
+        top = last + int(max(50., z + 25.))
+        scratch[top + 1] = 0.
+        scratch[top] = 1.
+        for n in range(top, 0, -1):
+            previous = ((2. * n + 1.) / z) * scratch[n] - scratch[n + 1]
+            factor = 1.
+            if abs(previous) > 1e200:
+                factor = 1e-200
+            elif 0. < abs(previous) < 1e-200:
+                factor = 1e200
+            if factor != 1.:
+                for j in range(n, top + 2):
+                    scratch[j] *= factor
+                previous *= factor
+            scratch[n - 1] = previous
+        j0 = _spherical_j0_exact(z)
+        j1 = _spherical_j1_exact(z)
+        scale = j0 / scratch[0] if abs(j0) >= abs(j1) else j1 / scratch[1]
+        a, b = scratch[cap] * scale, scratch[cap + 1] * scale
+        value = z**2 * (a**2 + b**2) - 2. * (cap + 1) * z * a * b
+        result[i] = k / math.pi**2 * value
+    return result
+
+
+def _free_channel_remainder_uncached(r: np.ndarray, energy: float,
+                                     l_cap: int) -> np.ndarray:
     """Return the omitted free spectral density [a0^-3 Ha^-1], before FD.
 
     With z=kr, DLMF 10.60.12 and the recurrence 10.51.1 give
@@ -2371,7 +2612,19 @@ def _free_channel_remainder(r: np.ndarray, energy: float, l_cap: int) -> np.ndar
     if energy <= 0.0:
         return np.zeros_like(r, dtype=float)
     k = np.sqrt(2.0 * energy)
-    z = k * np.asarray(r)
+    radius = np.asarray(r)
+    if (
+        radius.ndim == 1 and radius.size and radius.dtype == np.float64
+        and np.isfinite(energy) and np.all(np.isfinite(radius))
+        and np.all(radius >= 0) and np.all(np.diff(radius) >= 0)
+        and isinstance(l_cap, (int, np.integer))
+        and np.isfinite(k * radius[-1])
+        # Larger orders retain SciPy: measured Miller work grows too costly.
+        and l_cap <= 256
+        and l_cap >= math.ceil(k * radius[-1]) + 2
+    ):
+        return _free_channel_remainder_miller(radius, float(energy), int(l_cap))
+    z = k * radius
     j = spherical_jn(l_cap, z)
     jp = spherical_jn(l_cap + 1, z)
     remainder = z**2 * (j**2 + jp**2) - 2.0 * (l_cap + 1) * z * j * jp
@@ -2417,7 +2670,11 @@ def _scattering_density_and_phase(v_eff: np.ndarray,
                                   _propagated: list[np.ndarray] | None = None,
                                   _matching_l_cap: int | None = None,
                                   _phase_channel: int | None = None,
-                                  free_completion: bool = False) -> tuple[np.ndarray | None, np.ndarray]:
+                                  free_completion: bool = False,
+                                  origin_points: int = 0,
+                                  nuclear_charge: float | None = None,
+                                  *, _channel_dos=None
+) -> tuple[np.ndarray | None, np.ndarray]:
     """
     Continuum density and phase shifts at a single energy.
 
@@ -2450,7 +2707,9 @@ def _scattering_density_and_phase(v_eff: np.ndarray,
       native angular checks. It changes neither their acceptance nor phases.
     """
     free_completion = _validate_free_completion(free_completion)
-    numerov_geom = numerov_geom if numerov_geom is not None else _prepare_numerov_geometry(r, v_eff)
+    numerov_geom = (numerov_geom if numerov_geom is not None
+                    else _prepare_numerov_geometry(
+                        r, v_eff, origin_points, nuclear_charge))
     r_eval = np.asarray(numerov_geom["r"], dtype=float)
     v_eval = np.asarray(numerov_geom["v_eff"], dtype=float)
     t_eval = time.perf_counter() if perf_accum is not None else 0.0
@@ -2520,6 +2779,7 @@ def _scattering_density_and_phase(v_eff: np.ndarray,
     inv_r2 = np.asarray(numerov_geom["inv_r2"], dtype=float)
     w_base = np.asarray(numerov_geom["r8"], dtype=float) * float(energy) + np.asarray(numerov_geom["v_term"], dtype=float)
     origin_charge = float(np.asarray(numerov_geom.get("origin_charge", 0.0)))
+    seeds = origin_seeds(r_eval, energy, l_cap, numerov_geom.get("origin"))
 
     if _phase_channel is not None and l_cap == original_l_cap:
         # Central-potential channels are independent (StarrettSaumon2014,
@@ -2541,11 +2801,13 @@ def _scattering_density_and_phase(v_eff: np.ndarray,
                              else _numerov_propagate_sqrt_wbase_batch_numba)
                 u = propagate(r_eval, r_quarter, inv_r, w_base,
                               np.array([l], dtype=np.int64), grid_step,
-                              rescale_limit=rescale, origin_charge=origin_charge)[0]
+                              rescale_limit=rescale, origin_charge=origin_charge,
+                              origin_values=None if seeds is None else seeds[l:l+1])[0]
             else:
                 u = _numerov_propagate_sqrt_wbase_numba(
                     r_eval, r_quarter, inv_r, w_base, l, grid_step,
-                    rescale_limit=rescale, origin_charge=origin_charge)
+                    rescale_limit=rescale, origin_charge=origin_charge,
+                    origin_values=None if seeds is None else seeds[l])
             if perf_accum is not None:
                 perf_accum["propagate_s"] += time.perf_counter() - t_stage
             t_stage = time.perf_counter() if perf_accum is not None else 0.0
@@ -2580,6 +2842,7 @@ def _scattering_density_and_phase(v_eff: np.ndarray,
             grid_step,
             rescale_limit=rescale_limit,
             origin_charge=origin_charge,
+            origin_values=None if seeds is None else seeds[l_start:],
         )
         if perf_accum is not None:
             perf_accum["propagate_s"] = float(perf_accum.get("propagate_s", 0.0) + (time.perf_counter() - t_stage))
@@ -2612,6 +2875,7 @@ def _scattering_density_and_phase(v_eff: np.ndarray,
                 grid_step,
                 rescale_limit=rescale_limit,
                 origin_charge=origin_charge,
+                origin_values=None if seeds is None else seeds[l],
             )
             if perf_accum is not None:
                 perf_accum["propagate_s"] = float(perf_accum.get("propagate_s", 0.0) + (time.perf_counter() - t_stage))
@@ -2634,6 +2898,16 @@ def _scattering_density_and_phase(v_eff: np.ndarray,
         if perf_accum is not None:
             perf_accum["match_s"] = float(perf_accum.get("match_s", 0.0) + (time.perf_counter() - t_stage))
         delta_vec[l] = delta
+        if _channel_dos is not None and l in _channel_dos[1]:
+            # Final-window diagnostics use the same matched waves and spherical
+            # integration weights as the accepted WS basis, before occupation.
+            weights, spectra = _channel_dos
+            wave = u_override if u_override is not None else u
+            amplitude = 1.0 if u_override is not None else scale
+            degeneracy = 2 * (2*l + 1) / (4*np.pi)
+            spectra[l][energy] = float(
+                degeneracy * amplitude**2 * (weights @ (wave * wave))
+            )
         # Add l-channel contribution.
         t_stage = time.perf_counter() if perf_accum is not None else 0.0
         factor = (2.0 * (2 * l + 1)) / (4.0 * np.pi)
@@ -2692,7 +2966,9 @@ def _scattering_density_and_phase(v_eff: np.ndarray,
                 _propagated=propagated,
                 _matching_l_cap=original_l_cap,
                 _phase_channel=_phase_channel,
+                _channel_dos=_channel_dos,
                 free_completion=free_completion,
+                origin_points=origin_points, nuclear_charge=nuclear_charge,
             )
 
     if free_completion:
@@ -2706,7 +2982,7 @@ def _scattering_density_and_phase(v_eff: np.ndarray,
 
 def transport_cross_section_from_deltas(k: float, delta_vec: np.ndarray) -> float:
     """
-    Compute the momentum-transport cross section from phase shifts (Eq. C4).
+    Compute the transport cross section (:cite:t:`StarrettSaumon2013`, Eq. C4).
 
     Parameters
     ----------
@@ -2768,7 +3044,9 @@ def _prepare_phase_shift_transport_spectrum(
         if sigma_tr <= 0.0 or k_val <= 0.0:
             tau_k[i] = 0.0
         else:
-            # 1/tau = n_i * v * sigma_tr, with v = k in atomic units.
+            # The collision rate is n_i*v*sigma_tr (v=k in atomic units).
+            # Starrett and Saumon (2013), Eq. (C3), misprints sigma_tr in
+            # the numerator of the time rather than the rate.
             tau_k[i] = 1.0 / (n_i * k_val * sigma_tr)
 
     for arr in (e_arr, k_arr, tau_k):
@@ -2856,7 +3134,9 @@ def _scattering_density_at_energy(v_eff: np.ndarray,
                                   apply_occ: bool = True,
                                   l_cap_strategy: str = "match",
                                   numerov_geom: dict[str, np.ndarray] | None = None,
-                                  free_completion: bool = False) -> np.ndarray:
+                                  free_completion: bool = False,
+                                  origin_points: int = 0,
+                                  nuclear_charge: float | None = None) -> np.ndarray:
     """
     Continuum density contribution at a single energy.
 
@@ -2889,6 +3169,7 @@ def _scattering_density_at_energy(v_eff: np.ndarray,
         l_cap_strategy=l_cap_strategy,
         numerov_geom=numerov_geom,
         free_completion=free_completion,
+        origin_points=origin_points, nuclear_charge=nuclear_charge,
     )
     return n_e
 
@@ -2923,8 +3204,10 @@ def _init_scatter_worker(v_eff: np.ndarray,
                          density_rmax: float | None = None,
                          partial_wave_tol: float = 1e-7,
                          l_max_soft: int | None = None,
-                         free_completion: bool = False) -> None:
-    numerov_geom = _prepare_numerov_geometry(r, v_eff)
+                         free_completion: bool = False,
+                         origin_points: int = 0,
+                         nuclear_charge: float | None = None) -> None:
+    numerov_geom = _prepare_numerov_geometry(r, v_eff, origin_points, nuclear_charge)
     _SCATTER_MP["v_eff"] = np.asarray(numerov_geom["v_eff"], dtype=float)
     _SCATTER_MP["r"] = np.asarray(numerov_geom["r"], dtype=float)
     _SCATTER_MP["numerov_geom"] = numerov_geom
@@ -3023,7 +3306,9 @@ def continuum_density_scattering(v_eff: np.ndarray,
                                  apply_occ: bool = True,
                                  l_max_soft: int | None = None,
                                  partial_wave_tol: float = 1e-7,
-                                 free_completion: bool = False) -> np.ndarray:
+                                 free_completion: bool = False,
+                                 origin_points: int = 0,
+                                 nuclear_charge: float | None = None) -> np.ndarray:
     """
     Continuum density using Numerov scattering solutions in V_eff(r).
 
@@ -3052,7 +3337,10 @@ def continuum_density_scattering(v_eff: np.ndarray,
     failed density/transport remainder checks restore the original range.
     """
     free_completion = _validate_free_completion(free_completion)
-    _validate_completion_cache(energy_cache, free_completion)
+    origin_points = validate_origin_points(origin_points)
+    _validate_completion_cache(
+        energy_cache, free_completion, origin_points, nuclear_charge
+    )
     r = np.asarray(r)
     v_eff = np.asarray(v_eff)
     e_grid = np.asarray(e_grid)
@@ -3064,6 +3352,7 @@ def continuum_density_scattering(v_eff: np.ndarray,
     # Allocate per-energy density contributions.
     n_e_r = np.zeros((e_grid.size, r.size), dtype=float)
     cache = energy_cache if energy_cache is not None else {}
+    numerov_geom = _prepare_numerov_geometry(r, v_eff, origin_points, nuclear_charge)
     # Parallel branch: distribute energies across processes.
     if n_jobs is not None and int(n_jobs) > 1:
         if cache:
@@ -3100,16 +3389,18 @@ def continuum_density_scattering(v_eff: np.ndarray,
                 partial_wave_tol,
                 l_max_soft,
                 free_completion,
+                origin_points,
+                nuclear_charge,
             ),
         ) as pool:
             results = pool.map(_scatter_worker, [float(e) for e in e_grid])
         # Collect per-energy densities.
         for i, (e_val, n_e, delta_vec) in enumerate(results):
             n_e_r[i] = n_e
-            cache[e_val] = _energy_result(n_e, delta_vec, free_completion)
+            cache[e_val] = _energy_result(
+                n_e, delta_vec, free_completion, origin_points, nuclear_charge)
     else:
         # Serial branch with optional cache reuse.
-        numerov_geom = _prepare_numerov_geometry(r, v_eff)
         for i, e in enumerate(e_grid):
             e_val = float(e)
             if e_val in cache:
@@ -3145,8 +3436,10 @@ def continuum_density_scattering(v_eff: np.ndarray,
                 l_max_soft=l_max_soft,
                 partial_wave_tol=partial_wave_tol,
                 free_completion=free_completion,
+                origin_points=origin_points, nuclear_charge=nuclear_charge,
             )
-            cache[e_val] = _energy_result(n_e, delta_vec, free_completion)
+            cache[e_val] = _energy_result(
+                n_e, delta_vec, free_completion, origin_points, nuclear_charge)
             n_e_r[i] = n_e
 
     # Energy integration (A3) to get n_cont(r).
@@ -3217,7 +3510,14 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
                                           partial_wave_tol: float = 1e-7,
                                           l_max_soft: int | None = None,
                                           _density_only: bool = False,
-                                          free_completion: bool = False) -> tuple[np.ndarray, dict]:
+                                          free_completion: bool = False,
+                                          origin_points: int = 0,
+                                          nuclear_charge: float | None = None,
+                                          *,
+                                          resonance_search: bool = False,
+                                          resonance_radius: float | None = None,
+                                          _resonance_ws_weights=None
+) -> tuple[np.ndarray, dict]:
     """
     Adaptive energy integration for scattering continuum using Simpson refinement.
 
@@ -3238,8 +3538,9 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
     - "phase-root" (alias "theta-scout"): explicitly scout the
       sign-invariant S-matrix function
       ``T_l=sin(2 delta_l)`` for ``l>=resonance_theta_l_min``.  Bracketed
-      zeros are located with Brent's method and symmetric local Simpson panels
-      are carved around them.  This is a non-relativistic phase-root guard
+      zeros are located with Brent's method and eight-point Gauss panels
+      resolve their windows and smooth gaps. Sampled density maxima supplement
+      phase brackets hidden by a background phase. This is a non-relativistic guard
       inspired by, but not mathematically identical to, the relativistic
       supplementary resonance detector of Wilson et al., JQSRT 99, 658-679
       (2006), Sec. 6.  The default "simpson" path is unchanged.
@@ -3252,6 +3553,14 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
     near_zero_log_grid adds a few logarithmic anchors between e_min and the
     first ordinary base node.  It protects l=0 threshold quadrature without
     classifying an s-wave threshold crossing as a shape resonance.
+
+    resonance_search selects the pocket-screened method. It retains
+    ordinary Simpson background quadrature, verifies phase-based peak hints
+    only in l>=1 trapping pockets, and replaces confirmed windows with checked
+    Gauss4/8 quadrature of actual spectra. The caller enables it only for full.
+    resonance_radius (bohr) limits the density projection used to recognize a
+    broad near-threshold peak; it does not truncate propagation or integration.
+    An unresolved confirmed window raises RuntimeError at its refinement limit.
 
     energy_cache can be supplied to reuse (n_e, delta) evaluations across
     repeated calls with the same V_eff and energy bounds.
@@ -3286,7 +3595,10 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
     inserts, moves, or removes energy nodes.
     """
     free_completion = _validate_free_completion(free_completion)
-    _validate_completion_cache(energy_cache, free_completion)
+    origin_points = validate_origin_points(origin_points)
+    _validate_completion_cache(
+        energy_cache, free_completion, origin_points, nuclear_charge
+    )
     r = np.asarray(r)
     v_eff = np.asarray(v_eff)
     if not 0 < partial_wave_tol < 1:
@@ -3302,6 +3614,10 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
         grid_step = float(np.sqrt(r[1]) - np.sqrt(r[0]))
 
     adaptive_mode = str(adaptive_mode).lower().strip()
+    resonance_search = resonance_search and adaptive_mode == "simpson"
+    if resonance_search:
+        delta_tol = None
+        resonance_tol = None
     use_bisection = adaptive_mode in ("bisection", "bisection_simpson", "bisection-local")
     use_theta_detector = adaptive_mode in ("phase-root", "theta-scout", "theta-local")
     delta_tol_local = None if (use_bisection or use_theta_detector) else delta_tol
@@ -3346,6 +3662,10 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
     theta_scout_budget_exhausted = False
     theta_scout_min_spacing: float | None = None
     theta_scout_max_spacing: float | None = None
+    theta_density_peak_candidates = 0
+    theta_density_peak_evals = 0
+    theta_density_peak_unresolved = 0
+    theta_density_peak_energies: list[float] = []
     near_zero_anchors: set[float] = set()
     cache_hits = 0
     n_eval_new = 0
@@ -3355,7 +3675,7 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
         n_jobs = int(n_jobs)
     # Potential-dependent factors belong to this integration, not individual
     # energies or a later SCF iterate. Workers already prepare their own once.
-    numerov_geom = None if use_parallel else _prepare_numerov_geometry(r, v_eff)
+    numerov_geom = _prepare_numerov_geometry(r, v_eff, origin_points, nuclear_charge)
     # Every energy and phase-error panel sees this same frozen potential.
     # Only the kr constraint depends on energy; do not repeat tail statistics.
     match_radius = None
@@ -3372,8 +3692,8 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
     t_wall = time.perf_counter() if bool(collect_perf) else 0.0
     perf_accum = _init_scatter_perf_accum() if bool(collect_perf) and not use_parallel else None
     pool = None
-    # The Wilson-inspired phase-root mode refines explicitly carved resonance
-    # windows while retaining adaptive integration in the smooth gaps,
+    # The Wilson-inspired phase-root mode resolves explicit resonance windows
+    # while retaining adaptive integration in the smooth gaps,
     # so it can safely use a smaller local minimum width/deeper recursion than
     # the ordinary global Simpson path.
     refine_min_width = float(e_min_width)
@@ -3464,7 +3784,7 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
 
     def _estimate_energy_cost(e_val: float) -> float:
         """
-        Cheap per-energy work estimate for shard balancing.
+        Estimate the cost per energy when distributing work across processes.
 
         The dominant cost is the partial-wave loop, so use the current
         energy-dependent l_cap(E) estimate as the primary proxy.
@@ -3543,6 +3863,7 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
             _matching_l_cap=active_l_cap(e) if reuse_wave_cap else None,
             **({"_phase_channel": phase_channel} if phase_channel is not None else {}),
             free_completion=free_completion,
+            origin_points=origin_points, nuclear_charge=nuclear_charge,
         )
         if n_e is None:
             # Only the requested phase is valid. Never make this appear to be
@@ -3550,9 +3871,12 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
             phase_cache[(e, phase_channel)] = delta_vec
             n_phase_eval += 1
         else:
-            cache[e] = _energy_result(n_e, delta_vec, free_completion)
+            cache[e] = _energy_result(
+                n_e, delta_vec, free_completion, origin_points, nuclear_charge)
             n_eval_new += 1
         return n_e, delta_vec
+
+    channel_dos = None
 
     def eval_energy_batch(energies: list[float] | np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
         """
@@ -3596,6 +3920,11 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
                         match_allow_shift,
                         match_fallback,
                         prop_rescale_limit,
+                        **(
+                            {"_channel_dos": channel_dos}
+                            if channel_dos is not None
+                            else {}
+                        ),
                         apply_occ=apply_occ,
                         l_cap_strategy=l_cap_strategy,
                         perf_accum=perf_accum,
@@ -3605,8 +3934,10 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
                         l_max_soft=l_max_soft,
                         _matching_l_cap=active_l_cap(e_val) if reuse_wave_cap else None,
                         free_completion=free_completion,
+                        origin_points=origin_points, nuclear_charge=nuclear_charge,
                     )
-                    cache[e_val] = _energy_result(n_e, delta_vec, free_completion)
+                    cache[e_val] = _energy_result(
+                        n_e, delta_vec, free_completion, origin_points, nuclear_charge)
                 n_eval_new += len(missing_unique)
             else:
                 if parallel_mode == "shard":
@@ -3631,7 +3962,8 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
                 else:
                     results = pool.map(_scatter_worker, missing_unique)
                 for e_val, n_e, delta_vec in results:
-                    cache[e_val] = _energy_result(n_e, delta_vec, free_completion)
+                    cache[e_val] = _energy_result(
+                        n_e, delta_vec, free_completion, origin_points, nuclear_charge)
                 n_eval_new += len(missing_unique)
 
         cache_hits += max(len(e_list) - len(missing_unique), 0)
@@ -3701,6 +4033,7 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
     def locate_theta_roots(
         scout_nodes: np.ndarray,
         scout_deltas: list[np.ndarray],
+        scale_nodes: np.ndarray | None = None,
     ) -> list[dict[str, float | int]]:
         """Locate bracketed sign-invariant resonance roots.
 
@@ -3715,6 +4048,8 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
         nonlocal theta_rejected
 
         nodes = np.asarray(scout_nodes, dtype=float)
+        scales = (nodes if scale_nodes is None
+                  else np.asarray(scale_nodes, dtype=float))
         if nodes.size < 2:
             return []
         theta_rows = [phase_root_resonance_scout(d) for d in scout_deltas]
@@ -3772,19 +4107,27 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
                     continue
 
                 # Estimate the local energy scale from Theta'(E_r).  For a
-                # Breit-Wigner-like shape resonance, 1/|Theta'| is its HWHM
-                # to leading order.  A finite probe that overestimates an
+                # Breit-Wigner phase (Texier 2002, Eq. 17), |Theta'|=2/HWHM
+                # at the centre when the background phase is constant. The
+                # existing 1/|Theta'| window scale is therefore half its HWHM.
+                # A finite probe that overestimates an
                 # ultra-narrow width is safe: it merely carves a wider panel.
+                # Supplementary peak samples narrow a root bracket, not the
+                # original scale against which a crossing is judged sharp.
                 panel_width = eb - ea
+                if scale_nodes is not None:
+                    scale_index = int(np.clip(
+                        np.searchsorted(scales, e_root, side="right") - 1,
+                        0, scales.size - 2,
+                    ))
+                    panel_width = float(scales[scale_index + 1] - scales[scale_index])
                 h_probe = max(8.0 * root_tol_local, 0.05 * panel_width)
                 slope = np.nan
                 previous_slope = np.nan
                 # A single panel-scale secant can overestimate an ultra-narrow
                 # resonance width by orders of magnitude.  Halve the probe
-                # until the local derivative stabilizes.  Broad crossings
-                # converge after one comparison; narrow ones spend a handful
-                # of cheap scalar phase evaluations but greatly reduce the
-                # subsequent density-quadrature window.
+                # until the local derivative stabilizes. Resolving a narrow crossing
+                # here limits the energy range for the density quadrature.
                 for _ in range(18):
                     e_left = max(ea, e_root - h_probe)
                     e_right = min(eb, e_root + h_probe)
@@ -3847,14 +4190,71 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
             deduped = sorted(selected, key=lambda item: float(item["energy"]))
         return deduped
 
+    def supplement_density_peaks(nodes, values, roots):
+        """Expose paired phase roots hidden by a nonzero background phase.
+
+        A sampled maximum of interior spectral weight supplies a bounded
+        search interval. Its refined maximum only adds phase samples: the
+        existing invariant crossing and sharpness checks still decide which
+        intervals receive resonance quadrature. No line shape is fitted.
+        This numerical guard cannot find a peak absent from all scouts.
+        """
+        nonlocal theta_density_peak_candidates
+        nonlocal theta_density_peak_evals
+        nonlocal theta_density_peak_unresolved
+
+        radius = r[:density_end]
+        if radius.size < 2:
+            return nodes, values
+        # This positive trapezoidal measure ranks peaks; it does not replace
+        # the accepted radial charge integral or enter the density result.
+        weights = np.zeros_like(radius)
+        weights[:-1] += np.diff(radius) / 2
+        weights[1:] += np.diff(radius) / 2
+        weights *= radius**2
+
+        def weight_at(energy):
+            nonlocal theta_density_peak_evals
+            theta_density_peak_evals += 1
+            density, _ = eval_energy_single(float(energy))
+            return -float(weights @ density[:density_end])
+
+        measures = np.array([weights @ n[:density_end] for n, _ in values])
+        peaks = np.flatnonzero(
+            (measures[1:-1] > (1 + e_tol) * measures[:-2])
+            & (measures[1:-1] > (1 + e_tol) * measures[2:])
+        ) + 1
+        added = []
+        for index in peaks:
+            if any(nodes[index-1] <= root["energy"] <= nodes[index+1]
+                   for root in roots):
+                continue
+            theta_density_peak_candidates += 1
+            result = minimize_scalar(
+                weight_at, bounds=(float(nodes[index - 1]), float(nodes[index + 1])),
+                method="bounded",
+                options={"xatol": float(theta_root_tol), "maxiter": 32},
+            )
+            if not result.success:
+                theta_density_peak_unresolved += 1
+            added.append(float(result.x))
+            theta_density_peak_energies.append(float(result.x))
+        if not added:
+            return nodes, values
+        # Keep the original bracket scale for the sharpness test. Optimizer
+        # probes are cached evaluations, not independent scout boundaries.
+        merged = np.array(sorted(set(nodes) | set(added)))
+        return merged, [cache[float(energy)] for energy in merged]
+
     quadrature_weights: dict[float, float] = {}
     quadrature_panels: list[tuple[float, float]] = []
+    quadrature_gauss_panels: list[tuple[float, float]] = []
 
     def accept_panel(ea: float, eb: float) -> None:
         """Retain the accepted Simpson rule, not the mesh of scout evaluations.
 
-        Inner-mu SCF reuses unoccupied A3 wave functions (Starrett2014,
-        Eq. A3). Replacing this rule by trapezoids on all cached nodes loses
+        The SCF chemical-potential iteration reuses the A3 scattering basis
+        before occupation weighting (Starrett and Saumon 2014, Eq. A3). Replacing this rule by trapezoids on all cached nodes loses
         the accuracy tested here, and gives resonance scouts unintended weight.
         """
         step = (eb - ea) / 6.0
@@ -3867,6 +4267,64 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
         # resonance. Exclude channels not evaluated at all three energies.
         end = min(active_l_cap(ea), active_l_cap(em), active_l_cap(eb)) + 1
         return delta_metric(da[:end], dm[:end]) + delta_metric(dm[:end], db[:end])
+
+    def integrate_gauss_panel(ea, eb, depth=0):
+        """Integrate a phase-root energy panel with the eight-point rule.
+
+        Four/eight-point comparisons subdivide only this panel. Retain
+        panel boundaries so an inner-mu solve can re-integrate occupation
+        against exactly the same polynomial basis.
+        """
+        half, mid = (eb-ea)/2, (eb+ea)/2
+        rules = []
+        for x, w in _LOCAL_GAUSS_RULES:
+            energies, weights = mid + half*x, half*w
+            rows = np.stack([n for n, _ in eval_energy_batch(energies.tolist())])
+            rules.append(weights @ rows)
+        error = np.linalg.norm((rules[1]-rules[0])[:density_end]) / (
+            np.linalg.norm(rules[1][:density_end]) + 1e-12
+        )
+        if (error > e_tol and depth < refine_depth_limit
+                and eb-ea > refine_min_width):
+            return (integrate_gauss_panel(ea, mid, depth+1)
+                    + integrate_gauss_panel(mid, eb, depth+1))
+        quadrature_gauss_panels.append((ea, eb))
+        for energy, weight in zip(energies, weights):
+            quadrature_weights[float(energy)] = float(weight)
+        return rules[1]
+
+    def integrate_resonance_panel(ea, eb, depth=0):
+        """Integrate a confirmed peak panel, rejecting unresolved spectra."""
+        half, mid = (eb - ea) / 2, (eb + ea) / 2
+        rules = []
+        for x, w in _LOCAL_GAUSS_RULES:
+            energies, weights = mid + half * x, half * w
+            if eb - ea < 1e8 * np.spacing(eb):
+                energies, weights = narrow_panel_weights(ea, eb, energies)
+            rows = np.stack([n for n, _ in eval_energy_batch(energies.tolist())])
+            rules.append(weights @ rows)
+        error = np.linalg.norm((rules[1] - rules[0])[:density_end]) / (
+            np.linalg.norm(rules[1][:density_end]) + 1e-12
+        )
+        if (
+            error > min(e_tol, 2e-6)
+            and depth < resonance_depth_limit
+            and eb - ea > max(resonance_min_width, 16 * abs(np.spacing(mid)))
+        ):
+            return integrate_resonance_panel(
+                ea, mid, depth + 1
+            ) + integrate_resonance_panel(mid, eb, depth + 1)
+        if not np.isfinite(error) or error > min(e_tol, 2e-6):
+            raise ResonanceQuadratureError(
+                "Resonance quadrature did not converge on "
+                f"[{ea:.17g}, {eb:.17g}] Ha: Gauss4/8 error={error:.3e}."
+            )
+        quadrature_gauss_panels.append((ea, eb))
+        for energy, weight in zip(energies, weights):
+            quadrature_weights[float(energy)] = quadrature_weights.get(
+                float(energy), 0.0
+            ) + float(weight)
+        return rules[1]
 
     def integrate_interval(e0: float,
                            e1: float,
@@ -4216,6 +4674,15 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
             # identity to small/nonzero potentials or the full-SCF gamma path.
             theta_roots = ([] if _density_only and not np.any(v_eff)
                            else locate_theta_roots(scout_nodes, scout_deltas))
+            if not (_density_only and not np.any(v_eff)):
+                supplemented, values = supplement_density_peaks(
+                    scout_nodes, scout_vals, theta_roots,
+                )
+                if supplemented.size > scout_nodes.size:
+                    theta_roots = locate_theta_roots(
+                        supplemented, [phase for _, phase in values],
+                        scale_nodes=scout_nodes,
+                    )
 
             if resonance_window_min is None:
                 resonance_window_min = max(6.0 * refine_min_width, 32.0 * float(theta_root_tol))
@@ -4274,9 +4741,9 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
                         item["cluster_energy"] = center
                         item["cluster_channels"] = channels
 
-                # Construct disjoint panels centred on each root cluster.  A
-                # centred first Simpson evaluation is essential: otherwise an
-                # ultra-narrow peak could again fall between all evaluations.
+                # Construct disjoint windows centred on each root cluster.
+                # Root and width anchors keep a narrow peak from falling
+                # between every local quadrature evaluation.
                 theta_windows: list[tuple[float, float]] = []
                 for i_root, cluster in enumerate(theta_root_clusters):
                     center = float(cluster["energy"])
@@ -4334,36 +4801,45 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
                     endpoints: list[float] = []
                     for sa, sb in coarse_segments + windows:
                         endpoints.extend([sa, sb])
-                    # Prime the exact centres as well.  They are then reused by
-                    # the first adaptive Simpson evaluation of each window.
+                    # Retain complete density/phase cache entries at the roots.
                     endpoints.extend(
                         float(cluster["energy"]) for cluster in theta_root_clusters
                     )
                     endpoints.extend(float(item["energy"]) for item in roots_by_energy)
                     eval_energy_batch(endpoints)
 
-                    # Apply the same error-controlled Simpson rule both inside
-                    # and outside the carved panels.  The known resonance
-                    # centre is the midpoint of each window, so it cannot be
-                    # skipped; retaining adaptivity in the gaps prevents the
-                    # scout mode from degrading otherwise-smooth continuum
-                    # quadrature relative to the ordinary Simpson path.
+                    # Once a resonance partition is established, use the same
+                    # high-order rule in its smooth gaps. A low-order gap can
+                    # otherwise dominate the error of a resolved resonance.
                     n_r_local = np.zeros_like(r, dtype=float)
-                    intervals = []
-                    for sa, sb in coarse_segments + windows:
-                        na, da = cache[sa]
-                        nb, db = cache[sb]
-                        intervals.append((sa, sb, na, nb, da, db, 0))
-                    if use_parallel:
-                        n_r_local += integrate_intervals_parallel(intervals)
-                    else:
-                        for sa, sb, na, nb, da, db, depth in intervals:
-                            n_r_local += integrate_interval(sa, sb, na, nb, da, db, depth)
+                    for sa, sb in coarse_segments:
+                        n_r_local += integrate_gauss_panel(sa, sb)
+                    for cluster in theta_root_clusters:
+                        if "window_lo" not in cluster:
+                            continue
+                        center, width = cluster["energy"], cluster["width_est"]
+                        low, high = cluster["window_lo"], cluster["window_hi"]
+                        anchors = center + width*np.array(
+                            [-4., -1., -.25, 0., .25, 1., 4.],
+                        )
+                        # A background phase shifts the pi/2 crossing away
+                        # from the density maximum. Keep both known features.
+                        anchors = np.r_[anchors, theta_density_peak_energies]
+                        cuts = np.unique(np.r_[
+                            low, anchors[(anchors > low) & (anchors < high)], high,
+                        ])
+                        for sa, sb in zip(cuts[:-1], cuts[1:]):
+                            n_r_local += integrate_gauss_panel(float(sa), float(sb))
                     return n_r_local
 
-            # No root (or no usable centred window): retain the safe global
-            # Simpson fallback rather than returning a coarse integral.
+            # Smooth spectra require the same integration accuracy even when
+            # no usable resonance window is found. The embedded rule retains
+            # local error refinement without adding phase-search work.
             use_theta_detector = False
+            n_r_local = np.zeros_like(r, dtype=float)
+            for sa, sb in zip(e_base[:-1], e_base[1:]):
+                n_r_local += integrate_gauss_panel(float(sa), float(sb))
+            return n_r_local
 
         if use_bisection:
             e_nodes = _build_integration_nodes(e0, e1, int(n_e_base), e_base_grid)
@@ -4531,24 +5007,141 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
                     partial_wave_tol,
                     l_max_soft,
                     free_completion,
+                    origin_points,
+                    nuclear_charge,
                 ),
             ) as pool:
                 n_r = _do_integration()
         else:
             n_r = _do_integration()
+        # The ordinary parallel pool is closed before local confirmation.
+        pool = None
+
+        local_resonance = dict(
+            roots=[],
+            channels=[],
+            probes=0,
+            scout_s=0.0,
+            local_s=0.0,
+            added_probe_solves=0,
+            local_solves=0,
+            changed=[],
+        )
+        if resonance_search:
+            from ._resonance_scout import locate
+            from ._resonance_quadrature import narrow_panel_weights, replace_windows
+
+            start = time.perf_counter()
+            base = _build_integration_nodes(e0, e1, int(n_e_base), e_base_grid)
+            available = np.unique(np.r_[base, (base[:-1] + base[1:]) / 2])
+            nodes = np.array([e for e in available if e in cache])
+            before = n_eval_new + n_phase_eval
+
+            def probe(energy, ell):
+                key = (energy, ell)
+                if key in phase_cache:
+                    return phase_cache[key]
+                if energy in cache:
+                    return cache[energy][1]
+                value = eval_energy(energy, phase_channel=ell)[1]
+                cache.pop(energy, None)
+                phase_cache[key] = value
+                return value
+
+            search_min = max(1e-6, e_min)
+            roots, work = locate(
+                r,
+                v_eff,
+                nodes,
+                active_l_cap,
+                eval_energy_batch,
+                probe,
+                lambda: (n_eval_new, n_phase_eval),
+                theta_l_min,
+                search_min,
+                resonance_radius,
+                tuple(e for e in cache if search_min <= e <= e1),
+            )
+            for root in roots:
+                c, w = root["energy"], 2 * root["width_est"]
+                j = base.searchsorted(c)
+                left = min(max(0, j - 6), max(0, base.searchsorted(c - 64 * w) - 1))
+                right = max(
+                    min(len(base) - 1, j + 5),
+                    min(len(base) - 1, base.searchsorted(c + 64 * w)),
+                )
+                root["window_lo"], root["window_hi"] = (
+                    float(base[left]),
+                    float(base[right]),
+                )
+            after = n_eval_new + n_phase_eval
+            local_resonance.update(
+                roots=roots,
+                channels=work["channels"],
+                probes=work["additional_phase_requests"],
+                added_probe_solves=after - before,
+                scout_s=time.perf_counter() - start,
+            )
+
+            def rule(a, b, gauss):
+                mid, half = (a + b) / 2, (b - a) / 2
+                if gauss:
+                    x, w = _LOCAL_GAUSS_RULES[1]
+                    return mid + half * x, half * w
+                return np.array([a, mid, b]), half * (np.array([1.0, 4.0, 1.0]) / 3)
+
+            resonance_depth_limit = max(int(e_max_depth), 18)
+            resonance_min_width = 16 * np.finfo(float).eps
+            start = time.perf_counter()
+            before = n_eval_new
+            if _resonance_ws_weights is not None:
+                spectra = {root["l"]: {} for root in roots}
+                if roots:
+                    safe_r = np.asarray(numerov_geom["r"])
+                    channel_dos = (_resonance_ws_weights / safe_r**2, spectra)
+            if roots:
+                changed = replace_windows(
+                    n_r,
+                    quadrature_panels,
+                    quadrature_gauss_panels,
+                    quadrature_weights,
+                    cache,
+                    roots,
+                    integrate_resonance_panel,
+                    rule,
+                    search_min=search_min,
+                )
+                local_resonance["changed"] = changed
+            if _resonance_ws_weights is not None:
+                from ._peak_summary import measure_peaks
+
+                local_resonance["peak_summary"] = measure_peaks(roots, spectra)
+            local_resonance.update(
+                local_solves=n_eval_new - before, local_s=time.perf_counter() - start
+            )
+
     finally:
         # Recursive local functions own their own closure cell. Break that
         # cycle on success and failure so the per-energy density arrays need
         # not wait for cyclic GC after this call. Never clear a caller's cache.
         del integrate_interval
+        del integrate_gauss_panel
+        del integrate_resonance_panel
 
     quad_energies = sorted(quadrature_weights)
     meta = {
         "quadrature_energies": quad_energies,
+        "local_resonance": local_resonance,
         "free_completion": free_completion,
+        "origin_points": origin_points,
+        "nuclear_charge": nuclear_charge,
         "quadrature_weights": [quadrature_weights[e] for e in quad_energies],
         "quadrature_panels": sorted(quadrature_panels),
-        "quadrature_rule": "accepted_simpson_panels",
+        "quadrature_rule": (
+            "simpson_with_local_gauss8" if quadrature_gauss_panels and quadrature_panels
+            else "accepted_gauss8_panels" if quadrature_gauss_panels
+            else "accepted_simpson_panels"
+        ),
         "density_rmax": None if density_rmax is None else float(r[density_end-1]),
         "partial_wave_tol": float(partial_wave_tol),
         "l_max_soft": l_max_soft,
@@ -4619,11 +5212,17 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
             None if theta_scout_max_spacing is None else float(theta_scout_max_spacing)
         ),
         "theta_scout_limitation": "finite_mesh_no_arbitrary_subgrid_guarantee",
+        "theta_density_peak_candidates": theta_density_peak_candidates,
+        "theta_density_peak_evals": theta_density_peak_evals,
+        "theta_density_peak_unresolved": theta_density_peak_unresolved,
+        "theta_density_peak_energies": theta_density_peak_energies,
         "near_zero_log_grid": bool(near_zero_enabled),
         "near_zero_log_anchor_count": int(len(near_zero_anchors)),
         "near_zero_log_anchors": sorted(near_zero_anchors),
         "apply_occ": bool(apply_occ),
     }
+    if quadrature_gauss_panels:
+        meta["quadrature_gauss_panels"] = sorted(quadrature_gauss_panels)
     if bool(collect_perf):
         wall_s = time.perf_counter() - t_wall
         meta.update(_scatter_perf_meta(perf_accum, wall_s))
@@ -4830,6 +5429,14 @@ class QuantumContinuumScattering(ContinuumModel):
             resonance_r_fractions = params.get("resonance_r_fractions", (0.25, 0.5, 0.75))
             resonance_floor = float(params.get("resonance_floor", 1e-8))
             adaptive_mode = str(params.get("adaptive_mode", "bisection"))
+            sample_unoccupied = (
+                bool(params.get("sample_unoccupied_spectrum", False))
+                and adaptive_mode.strip().lower() == "simpson"
+                and energy_cache is None
+            )
+            density_only = energy_cache is None and not sample_unoccupied
+            if sample_unoccupied:
+                energy_cache = {}
             # Bisection defaults: favor total phase shifts and tighter windows.
             if adaptive_mode == "bisection":
                 delta_mode_default = "sum"
@@ -4866,7 +5473,7 @@ class QuantumContinuumScattering(ContinuumModel):
             if resonance_theta_refine_depth is not None:
                 resonance_theta_refine_depth = int(resonance_theta_refine_depth)
             # Adaptive integration (refine around resonances/phase jumps).
-            n_r, _ = continuum_density_scattering_adaptive(
+            n_r, quadrature = continuum_density_scattering_adaptive(
                 v_eff,
                 r,
                 mu,
@@ -4895,6 +5502,8 @@ class QuantumContinuumScattering(ContinuumModel):
                 density_rmax=params.get("density_rmax"),
                 partial_wave_tol=float(params.get("partial_wave_tol", 1e-7)),
                 free_completion=params.get("free_completion", False),
+                origin_points=params.get("origin_points", 0),
+                nuclear_charge=params.get("nuclear_charge"),
                 l_max_soft=params.get("l_max_soft"),
                 e_max_depth=e_max_depth,
                 e_min_width=e_min_width,
@@ -4929,6 +5538,7 @@ class QuantumContinuumScattering(ContinuumModel):
                 resonance_theta_max_roots=resonance_theta_max_roots,
                 resonance_theta_refine_depth=resonance_theta_refine_depth,
                 energy_cache=energy_cache,
+                apply_occ=not sample_unoccupied,
                 n_jobs=n_jobs,
                 adaptive_parallel_mode=adaptive_parallel_mode,
                 adaptive_shards=adaptive_shards,
@@ -4936,8 +5546,22 @@ class QuantumContinuumScattering(ContinuumModel):
                 # This method returns density only. A supplied cache instead
                 # promises all sampled phases to its owner (e.g. gamma), so
                 # retain the ordinary scout searches in that case.
-                _density_only=energy_cache is None,
+                _density_only=density_only,
+                resonance_search=bool(params.get("resonance_search", False)),
+                resonance_radius=params.get("resonance_radius"),
             )
+            if sample_unoccupied:
+                from ..ks_dft import _occupied_simpson_weights
+
+                # Integrate the Fermi factor against the spectral interpolant
+                # in each accepted panel, without solving more wave functions.
+                energies = np.asarray(quadrature["quadrature_energies"])
+                weights = _occupied_simpson_weights(
+                    energies, quadrature["quadrature_panels"], mu, temperature,
+                    gauss_panels=quadrature.get("quadrature_gauss_panels"),
+                )
+                spectra = np.stack([energy_cache[float(e)][0] for e in energies])
+                n_r = weights @ spectra
         else:
             # Fixed energy grid integration.
             e_grid = np.linspace(e_min, e_max, n_e)
@@ -4970,6 +5594,8 @@ class QuantumContinuumScattering(ContinuumModel):
                 l_max_soft=params.get("l_max_soft"),
                 partial_wave_tol=float(params.get("partial_wave_tol", 1e-7)),
                 free_completion=params.get("free_completion", False),
+                origin_points=params.get("origin_points", 0),
+                nuclear_charge=params.get("nuclear_charge"),
             )
 
         if tail_match and tail_match_target in ("cont", "both"):

@@ -169,7 +169,8 @@ def _ui_zero_t_constraints(nbar_e0: float) -> tuple[float, float, float]:
     this module as diagnostic approximations for the explicit Eq. (32)/(33)
     forms in that paper.
 
-    References: Utsumi and Ichimaru [UI82]; Chabrier [C90], Sec. 3.3.
+    Gregori et al. [G07], Eqs. (8), (14)--(15), give the zero-temperature
+    contact value and compressibility coefficients used here.
     """
     nbar = float(nbar_e0)
     if nbar <= 0.0:
@@ -205,7 +206,8 @@ def _gee_utsumi_ichimaru_from_constraints(
     """
     Evaluate the UI functional form for supplied exact-limit coefficients.
 
-    Reference: Utsumi and Ichimaru [UI82].
+    Utsumi and Ichimaru [UI82]; the parametrization is given in
+    Gregori et al. [G07], Eqs. (11)--(13).
     """
     a_fit = 0.029
     b_fit = (
@@ -232,9 +234,11 @@ def _gee_utsumi_ichimaru_from_constraints(
 
 def _iit_fex_over_gamma(gamma_e: float, theta: float) -> float:
     """
-    IIT Eq. (3.83) coupling-integrated XC free energy.
+    Return F_xc / (N k_B T Gamma) for the unpolarized electron gas.
 
-    Reference: Ichimaru, Iyetomi, and Tanaka [IIT87], Eq. (3.83).
+    :cite:t:`IchimaruEtAl1987Chapter`, pp. 7--8, Eqs. (8)--(13), give the
+    interaction energy and the five coefficients. Integrating Eq. (8) from
+    zero coupling to Gamma at fixed theta gives the closed form below.
     """
     gamma_e = float(gamma_e)
     theta = float(theta)
@@ -314,10 +318,10 @@ def iit_exchange_correlation_free_energy_per_electron_au(
     """
     IIT finite-temperature XC free energy per electron in Hartree.
 
-    This is the unpolarized parametrization of Ichimaru, Iyetomi, and
-    Tanaka [IIT87], Eq. (3.83), used by Chabrier [C90], Sec. 3.3. The
-    coefficient transcription was cross-checked against ABINIT's independent
-    ``xciit`` implementation.
+    :cite:t:`Chabrier1990`, p. 1621, identifies Eq. (3.83) of
+    :cite:t:`IchimaruEtAl1987` as the free-energy fit used in Eq. (34).
+    In atomic units, multiplying the reduced free energy by
+    ``Gamma * k_B T = 1/r_s`` gives Hartree per electron.
     """
     nbar = float(nbar_e0)
     t_e = float(t_e_ha)
@@ -343,14 +347,16 @@ def chabrier1990_gamma0(
     log_density_step: float = 2.0e-3,
 ) -> float:
     """
-    Finite-temperature UI small-k coefficient from Chabrier [C90], Eq. (34).
+    Finite-temperature UI small-k coefficient, Chabrier [C90], Eqs. (27a), (34).
 
     For ``q=k/k_F``, ``G(q) = gamma_0 q^2 + O(q^4)``.  The exact
     compressibility relation is evaluated as
 
     ``gamma_0 = -k_F^2/(4*pi) * d^2[f_xc(n,T)]/dn^2``
 
-    in atomic units, with ``f_xc`` the IIT XC free-energy density.  A
+    in atomic units, with ``f_xc`` the IIT XC free-energy density. The
+    factor ``k_F^2`` converts the curvature printed in Eq. (34) to the
+    dimensionless coefficient of ``(k/k_F)^2`` in Eq. (27a). A
     five-point fourth-order stencil in log density keeps the derivative at
     fixed physical temperature and avoids subtracting densities of very
     different scale.
@@ -476,7 +482,7 @@ def gee_jellium_chabrier1990(
 
 def gee_jellium_vashistasingwi(k: np.ndarray, nbar_e0: float) -> np.ndarray:
     """
-    Vashishta-Singwi LFC form used by Chabrier 1990 Eq. (32).
+    Vashishta--Singwi form of Chabrier (1990), Eq. (32), with zero-T coefficients.
 
       G_VS(q) = A * [1 - exp(-q^2 / B)],  q = k / k_F
 
@@ -498,7 +504,7 @@ def gee_jellium_vashistasingwi(k: np.ndarray, nbar_e0: float) -> np.ndarray:
 
 def gee_jellium_chabrier_hubbard(k: np.ndarray, nbar_e0: float) -> np.ndarray:
     """
-    Chabrier 1990 finite-T Hubbard-form diagnostic, Eq. (33).
+    Hubbard form of Chabrier (1990), Eq. (33), with zero-T coefficients.
 
       G_H(q) = A q^2 / (q^2 + B),  q = k / k_F
 
@@ -521,8 +527,8 @@ def _gbin_0_finite_t(t_ee_ha: float) -> float:
     """
     Finite-temperature binary part g_bin(0) used in the Gregori/Geldart-Vosko fit.
 
-    Physical reference: the finite-temperature construction used by Gregori
-    et al. [G07].  Implementation adapted from JaXRTS [JAXRTS]; see the module
+    Gregori et al. [G07], Eqs. (5) and (7). Implementation adapted
+    from JaXRTS [JAXRTS]; see the module
     provenance notice and ``THIRD_PARTY_NOTICES.md``.
     """
     t_ee = float(t_ee_ha)
@@ -561,8 +567,7 @@ def gee_jellium_geldartvosko(
 
     The original interacting-electron-gas screening calculation is [GV66].
     The effective temperature, contact-value, and fit formulas implemented
-    here follow the finite-temperature construction in Gregori et al. [G07];
-    this function is therefore not a verbatim zero-temperature GV formula.
+    here follow Gregori et al. [G07], Eqs. (4)--(7) and (9)--(10).
     The numerical implementation is adapted from JaXRTS [JAXRTS], translated
     from JAX quantities to NumPy atomic units.
     """
@@ -622,7 +627,7 @@ def gee_jellium_gregori2007(
 
     Here `G0` is the zero-temperature Utsumi--Ichimaru form [UI82] and `GT`
     is the finite-temperature Geldart--Vosko branch [GV66] as assembled by
-    Gregori et al. [G07].
+    Gregori et al. [G07], Eq. (16).
 
     Physical references: Utsumi--Ichimaru [UI82], Geldart--Vosko [GV66], and
     Gregori et al. [G07].  Implementation adapted from JaXRTS [JAXRTS]; see

@@ -1,5 +1,9 @@
 """Scale-aware, condition-bounded least squares for SCF extrapolation.
 
+The Eyert history update follows Starrett et al. (2019), Eqs. (59)–(63),
+doi:10.1016/j.cpc.2018.10.002. Otter normalizes the radial history columns
+and bounds the condition number when solving for the coefficients.
+
 The nonlinear map, step safeguards and convergence tests belong to the caller.
 This helper changes extrapolation weights only and cannot certify a physical
 solution. Its regularization parameter is dimensionless, applied after history

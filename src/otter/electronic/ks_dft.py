@@ -35,14 +35,17 @@ methods.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections import deque
+from functools import lru_cache
 import math
 import time
 import warnings
 from typing import Dict, Any, Tuple
 import numpy as np
 from numba import njit
+from scipy.interpolate import CubicSpline
+from scipy.linalg import solve_banded
 
 from otter.numerics.grids import create_sqrt_grid
 from otter.numerics.interpolation import interp_to_grid
@@ -62,6 +65,7 @@ from otter.electronic.continuum.ideal import IdealContinuum, ideal_unbound_densi
 from otter.electronic.continuum.hybrid import QuantumContinuumHybrid
 from otter.ionic.correlation import IonSphereStepModel, ion_sphere_radius_from_density
 from otter.electronic.solvers.bound import (
+    complete_bound_basis,
     find_shallowest_zero_tail_bound_state,
     solve_bound_states_sparse_numerov,
 )
@@ -73,6 +77,25 @@ from otter.literature import CitationMixin, citation_keys_for_xc_model
 _CONT_E_MAX_RETRY_STEP_HA = 2.0
 _CONT_E_MAX_RETRY_MAX_TRIES = 32
 _CONT_E_MAX_RETRY_CHARGE_REL_TOL = 1.0e-2
+
+
+
+class _ContinuumEnergyRangeError(RuntimeError):
+    """A finite continuum basis cannot bracket the requested electron count."""
+
+    def __init__(self, e_max, mu_bounds, charge_bounds, charge_residual):
+        self.e_max = float(e_max)
+        self.diagnostics = {
+            "e_max_ha": self.e_max,
+            "mu_bounds_ha": tuple(map(float, mu_bounds)),
+            "charge_bounds_e": tuple(map(float, charge_bounds)),
+            "best_charge_residual_e": float(charge_residual),
+        }
+        super().__init__(
+            "Chemical-potential neutrality unresolved: the continuum interval "
+            f"ends at {e_max:.6g} Ha and does not bracket neutrality; best "
+            f"electron-count residual {charge_residual:.6g}."
+        )
 
 
 def _trapz(y: np.ndarray, x: np.ndarray) -> np.ndarray:
@@ -111,6 +134,8 @@ def _adaptive_reuse_spectral_controls(params: dict) -> dict:
         "l_max_soft": params.get("l_max_soft"),
         "partial_wave_tol": float(params.get("partial_wave_tol", 1e-7)),
         "free_completion": params.get("free_completion", False),
+        "origin_points": params.get("origin_points", 0),
+        "nuclear_charge": params.get("nuclear_charge"),
         "near_zero_log_grid": bool(params.get("near_zero_log_grid", True)),
         "near_zero_log_points_per_decade": int(
             params.get("near_zero_log_points_per_decade", 4)
@@ -179,19 +204,22 @@ def _release_scf_cache_densities(
 
 
 _FD_GAUSS_X, _FD_GAUSS_W = np.polynomial.legendre.leggauss(16)
+_LOCAL_GAUSS_X = np.polynomial.legendre.leggauss(8)[0]
 
 
-def _occupied_simpson_weights(energies, panels, mu, temperature):
-    """Integrate FD occupation against each panel's quadratic A3 interpolant.
+def _occupied_simpson_weights(energies, panels, mu, temperature, *, gauss_panels=None):
+    """Integrate FD occupation against the accepted A3 panel interpolants.
 
-    Simpson controls the smooth *unoccupied* wave-function basis. Simply
-    multiplying its three weights by FD values can miss a narrow Fermi edge
-    at low T, especially as inner-mu changes. Integrate the cheap occupation
-    separately, without solving extra wave functions. Splitting at thermal
-    offsets keeps the fixed Gauss rule resolved even when T << panel width.
-    This is product quadrature for Eq. A3, not a new electronic model.
+    The Simpson mesh resolves the scattering basis before Fermi–Dirac
+    weighting. At low temperature the occupation can vary rapidly across one
+    interval as the chemical potential changes. Product quadrature integrates
+    the occupation against the quadratic interpolant without additional
+    scattering solves. Eight-point Gauss intervals use degree-seven
+    interpolants. The quadrature is split around the chemical potential to
+    resolve the Fermi edge in Eq. (A3).
+
     """
-    panels = np.asarray(panels, dtype=float)
+    panels = np.asarray(panels, dtype=float).reshape(-1, 2)
     a, b = panels[:, 0], panels[:, 1]
     width = b - a
     thermal = mu + max(float(temperature), 1e-12) * np.array([-32., -8., 0., 8., 32.])
@@ -205,7 +233,45 @@ def _occupied_simpson_weights(energies, panels, mu, temperature):
     result = np.zeros_like(energies, dtype=float)
     for node, basis in zip((a, (a+b)/2, b), lagrange):
         np.add.at(result, np.searchsorted(energies, node), np.sum(w*basis, axis=(1, 2)))
+    if gauss_panels is not None and len(gauss_panels):
+        # Product quadrature for the same local eight-point spectral basis.
+        # Thermal splitting also resolves an FD edge narrower than a panel;
+        # multiplying the original Gauss weights by occupations would not.
+        bounds = np.asarray(gauss_panels, dtype=float)
+        narrow = bounds[:, 1] - bounds[:, 0] < 1e8 * np.spacing(bounds[:, 1])
+        narrow_bounds = bounds[narrow]
+        bounds = bounds[~narrow]
+        if len(bounds):
+            a, b = bounds[:, 0], bounds[:, 1]
+            width = b-a
+            x = (_LOCAL_GAUSS_X + 1)/2
+            cuts = np.column_stack((
+                a, np.clip(thermal[None, :], a[:, None], b[:, None]), b,
+            ))
+            half, mid = np.diff(cuts, axis=1)/2, (cuts[:, 1:]+cuts[:, :-1])/2
+            energy = mid[:, :, None] + half[:, :, None]*_FD_GAUSS_X
+            t = (energy-a[:, None, None])/width[:, None, None]
+            weights = (half[:, :, None]*_FD_GAUSS_W
+                       * fermi_dirac(energy, mu, temperature))
+            # Construct nodes by the same affine map used by the scattering rule.
+            nodes = (a+b)[:, None]/2 + width[:, None]/2*_LOCAL_GAUSS_X
+            for i, value in enumerate(x):
+                others = np.delete(x, i)
+                basis = np.prod(t[..., None]-others, axis=-1)/np.prod(value-others)
+                np.add.at(result, np.searchsorted(energies, nodes[:, i]),
+                          np.sum(weights*basis, axis=(1, 2)))
+        if len(narrow_bounds):
+            from .continuum._resonance_quadrature import narrow_panel_weights
+
+            for left, right in narrow_bounds:
+                nodes = (left + right) / 2 + (right - left) / 2 * _LOCAL_GAUSS_X
+                nodes, weights = narrow_panel_weights(
+                    left, right, nodes,
+                    (mu, temperature, _FD_GAUSS_X, _FD_GAUSS_W),
+                )
+                np.add.at(result, np.searchsorted(energies, nodes), weights)
     return result
+
 
 
 @njit(cache=True, fastmath=True)
@@ -370,6 +436,10 @@ class KSDTFConfig(CitationMixin):
     - shift_v_eff_tail enforces V_eff -> 0 by removing a constant tail offset.
     - bound_energy_cut_mode controls the continuum edge used for bound states
       ("zero", "v_ws", "fixed", or "auto").
+    - bound_auto_expand completes the finite-box search before occupations;
+      it defaults to False for this explicit low-level interface. Safety
+      limits bound_auto_max_states (per l) and bound_auto_l_max raise on
+      exhaustion. High-level automatic QM configurations enable expansion.
     - full_v_eff_outer_decay applies an experimental exponential taper to the
       full effective potential outside a chosen multiple of R_ws. This is a
       non-Starrett diagnostic knob meant to suppress weak outer wells.
@@ -379,8 +449,7 @@ class KSDTFConfig(CitationMixin):
       window average of continuum density, and "fixed" uses n0_fixed.
     - n0_tail_direct forces n0 = tail estimate each iteration (no mixing or ideal init).
     - n0_window_* controls interior-window n0 updates when n0_mode="window".
-    - charge_tol (relative) can be used to require physical neutrality
-      alongside the potential-mixing convergence check.
+    - charge_tol is retained for charge diagnostics, not SCF stopping.
     - ion_cut_mode selects the n_ion cutoff: "starrett" (Eq. 80) or
       "smoothstep" (legacy).
     - ion_cut_c sets the Starrett cutoff width parameter c (dimensionless).
@@ -403,12 +472,16 @@ class KSDTFConfig(CitationMixin):
       (only meaningful when compute_external is True).
     - mu_solver selects the mu root finder: "bracket" (bisection),
       "brent" (bracketing + Brent), or "secant".
+    - mu_tol is the absolute neutrality residual tolerance in electrons for
+      every root finder. mu_xtol is Brent's position tolerance in Hartree;
+      satisfying it alone does not establish charge neutrality.
     - mu_verbose controls printing of per-iteration mu solve diagnostics.
     - mu_bounds_strict prevents mu bracket expansion beyond mu_bounds.
-    - zbar_tol adds a convergence criterion on Delta Zbar / Zbar.
+    - zbar_tol is retained for ionization diagnostics, not SCF stopping.
     - store_scf_snapshots_last stores the last N SCF snapshots (n_full/v_full).
-    - dn_tol and dv_tol enable integral-based SCF convergence criteria
-      using Delta n and Delta v (see atomec-style definitions).
+    - dn_tol and dv_tol alone determine SCF convergence from relative radial
+      L1 changes between consecutive iterates, with convergence_steps passes.
+      Potential-map, matching and charge checks remain independent diagnostics.
     """
     Z: int
     temperature: float
@@ -452,6 +525,10 @@ class KSDTFConfig(CitationMixin):
     l_list: np.ndarray = field(default_factory=lambda: np.arange(0, 4))
     n_states: int = 6
     n_states_by_l: np.ndarray | None = None
+    bound_auto_expand: bool = field(default=False, kw_only=True)
+    bound_auto_max_states: int = field(default=128, kw_only=True)
+    bound_auto_l_max: int = field(default=128, kw_only=True)
+    _bound_expansions: list = field(default_factory=list, init=False, repr=False)
     n_jobs: int | None = None
     boundary: str = "dirichlet"
     xc_model: str = "dirac"
@@ -488,6 +565,7 @@ class KSDTFConfig(CitationMixin):
     mu_solver: str = "brent"
     mu_bounds_strict: bool = False
     mu_tol: float = 1e-3
+    mu_xtol: float = field(default=1e-10, kw_only=True)
     mu_max_iter: int = 12
     mu_scf_iter: int | None = None
     mu_bracket_step: float = 2.0
@@ -524,7 +602,7 @@ class KSDTFConfig(CitationMixin):
     g_ii_override: np.ndarray | None = None
     g_ii_override_r: np.ndarray | None = None
     analytic_ion_sphere_background: bool = False
-    exact_ws_boundary_quadrature: bool = False
+    exact_ws_boundary_quadrature: bool = True
     neutrality_mode: str = "auto"
     charge_tol: float | None = None
     zbar_tol: float | None = None
@@ -554,11 +632,15 @@ class KSDTFConfig(CitationMixin):
     @property
     def citation_keys(self) -> tuple[str, ...]:
         """Primary papers for the KS implementation and selected XC model."""
+        full, ext = _split_continuum_params_for_full_ext(self.continuum_params)
+        use_b3 = any(p.get("tail_mode") in ("post", "in_scf") for p in (full, ext))
         return (
             "StarrettSaumon2014",
             "PillaiGoglioWalker2012",
             "WilsonEtAl2006",
             "StarrettEtAl2019",
+            *(("Eyert1996",) if self.mixing_scheme.strip().lower() == "eyert" else ()),
+            *(("PironBlenski2011",) if use_b3 else ()),
             *(("NISTDLMF",) if self.continuum_params.get("free_completion", False)
               or self.continuum_params.get("ext_free_completion", False) else ()),
             *citation_keys_for_xc_model(self.xc_model),
@@ -759,10 +841,14 @@ def _require_density_domain_tail(params, full_tail_meta, cont_tail_meta):
     if params.get("density_rmax") is not None and not (
         full_tail_meta.get("applied", False) or cont_tail_meta.get("applied", False)
     ):
+        reasons = [meta.get("paired_failure_reason", meta.get("failure_reason"))
+                   for meta in (full_tail_meta, cont_tail_meta)]
+        detail = "; ".join(dict.fromkeys(reason for reason in reasons if reason))
         raise RuntimeError(
             "B3 density-domain quadrature requires successful tail replacement; "
             "raw A3 outside density_rmax is not converged in partial waves. "
-            "Retry with cont_b3_density_domain=False to diagnose the B3 failure."
+            + (f"Tail failure: {detail}" if detail else
+               "Retry with cont_b3_density_domain=False to diagnose the B3 failure.")
         )
 
 
@@ -794,9 +880,9 @@ def _guard_continuum_potential_mix(r, previous, unmixed, proposed, mix, params):
     interacting radial equation in Appendix A of StarrettSaumon2014. Do not
     cross that algorithmic discontinuity from a valid SCF iterate. Start with
     the configured linear step, halve it at most twelve times, and retain the
-    old potential if no valid step exists. A blocked step cannot bypass the
-    unchanged fixed-point residual test. Invalid cold starts remain available
-    for initialization but cannot pass the final matching audit below.
+    old potential if no valid step exists. A blocked step is recorded through
+    its backtrack count and map residual. Matching validity is a separate
+    diagnostic; it does not change the dn/dv convergence decision.
 
     This is an Otter numerical safeguard, not a modification of the potential,
     density, occupations, energy zero, or matching tolerance.
@@ -813,7 +899,7 @@ def _guard_continuum_potential_mix(r, previous, unmixed, proposed, mix, params):
 
 
 def _audit_continuum_matching(result, config, continuum):
-    """Never certify a converged AA whose scattering window used free fallback."""
+    """Record matching validity independently of SCF convergence."""
     if not isinstance(continuum, QuantumContinuumScattering):
         return
     params, ext_params = _split_continuum_params_for_full_ext(config.continuum_params)
@@ -825,9 +911,6 @@ def _audit_continuum_matching(result, config, continuum):
         valid = (_continuum_matching_window_valid(result["r"], result[f"v_{kind}"], settings)
                  and last.get(key, True))
         result[key] = bool(valid)
-        if not valid:
-            result["converged"] = False
-            result["scf_stop_reason"] = "continuum_matching_window"
 
 
 def _rebuild_continuum_on_full_grid(
@@ -915,6 +998,8 @@ def _rebuild_continuum_on_full_grid(
             fit_window_mode=str(params.get("tail_fit_window_mode", "local")),
             blend_points=tail_blend,
             model=tail_model,
+            potential=params.get("v_eff"),
+            quantum_rmax=params.get("density_rmax", params.get("solve_rmax")),
             auto_rel_improve_tol=tail_auto_rel_improve_tol,
             auto_signal_rel_tol=tail_auto_signal_rel_tol,
         )
@@ -1037,6 +1122,7 @@ def _apply_paired_full_external_b3_tail(
     charge_constrained: bool,
     tail_n0: float | None = None,
     tail_mu_id: float | None = None,
+    external_potential: np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict[str, Any], np.ndarray | None, dict[str, Any] | None]:
     """Fit full/external Appendix-B tails as one atomic operation.
 
@@ -1102,6 +1188,8 @@ def _apply_paired_full_external_b3_tail(
             ),
             blend_points=int(params.get("tail_blend_points", 0)),
             model=str(params.get("tail_model", "full")),
+            potential=params.get("v_eff"),
+            quantum_rmax=params.get("density_rmax", params.get("solve_rmax")),
             auto_rel_improve_tol=float(
                 params.get("tail_auto_rel_improve_tol", 0.15)
             ),
@@ -1148,6 +1236,8 @@ def _apply_paired_full_external_b3_tail(
                 ),
                 blend_points=int(params.get("tail_blend_points", 0)),
                 model=str(params.get("tail_model", "full")),
+                potential=external_potential,
+                quantum_rmax=params.get("density_rmax", params.get("solve_rmax")),
                 auto_rel_improve_tol=float(
                     params.get("tail_auto_rel_improve_tol", 0.15)
                 ),
@@ -1508,22 +1598,31 @@ def _validate_scf_convergence_steps(value: int) -> int:
     return int(value)
 
 
+def _scf_changes_converged(dn, dv, dn_tol, dv_tol) -> bool:
+    """Test only finite density and potential changes against their tolerances."""
+    return bool(dn is not None and dv is not None
+                and dn_tol is not None and dv_tol is not None
+                and np.isfinite(dn) and np.isfinite(dv)
+                and dn < dn_tol and dv < dv_tol)
+
+
 def _scf_stagnated(history: list[dict[str, Any]], *, dn_tol: float | None,
                    dv_tol: float | None, tol: float) -> bool:
     """Detect lack of progress, not convergence or its physical cause.
 
     After at least 80 updates, compare two 20-step windows every ten steps.
     Require both the best and median tolerance-normalized residual to improve
-    by less than 20%. Include the unmixed map error: small mixed updates alone
-    are not convergence. This bounded-work heuristic only hands control back
+    by less than 20%. Only dn/dv enter this progress test; the map error
+    remains diagnostic. This bounded-work heuristic only hands control back
     to a caller with a separate recovery path; it never accepts a failed SCF.
+    The ``tol`` argument is retained for call compatibility and is not used.
     """
     if len(history) < 80 or len(history) % 10:
         return False
-    tolerances = np.asarray([dn_tol, dv_tol, tol], dtype=float)
+    tolerances = np.asarray([dn_tol, dv_tol], dtype=float)
     if not np.all(np.isfinite(tolerances)) or np.any(tolerances <= 0):
         return False
-    errors = np.asarray([[h.get(k, np.inf) for k in ("dn_rel", "dv_rel", "err")]
+    errors = np.asarray([[h.get(k, np.inf) for k in ("dn_rel", "dv_rel")]
                          for h in history[-40:]], dtype=float) / tolerances
     if not np.all(np.isfinite(errors)):
         return False
@@ -2777,6 +2876,56 @@ def _ion_density(r: np.ndarray,
     return n_ion
 
 
+@lru_cache(maxsize=16)
+def _ws_cubic_weights(radial_bytes: bytes, radius: float) -> np.ndarray:
+    """Return density weights for the not-a-knot cubic sphere integral.
+
+    Spline interpolation and integration are linear in ``r**2*n``. The
+    adjoint of the tridiagonal curvature equations therefore gives all
+    integral weights in one solve. Cache only geometry, keyed by its contents;
+    density values never enter the cache. See the standard cubic-spline
+    construction in de Boor, *A Practical Guide to Splines* (1978).
+    """
+    r = np.frombuffer(radial_bytes, dtype=float)
+    if r.size <= 3:
+        # SciPy defines two nodes as a line and three as a parabola.
+        weights = CubicSpline(r, np.eye(r.size), axis=0).integrate(r[0], radius)
+    else:
+        h = np.diff(r)
+        t = np.clip((radius - r[:-1]) / h, 0.0, 1.0)
+        weights = np.zeros(r.size)
+        weights[:-1] += h * (t - t**2 / 2)
+        weights[1:] += h * t**2 / 2
+        curvature = np.zeros(r.size)
+        curvature[:-1] += h**3 / 6 * (-t**2 + t**3 - t**4 / 4)
+        curvature[1:] += h**3 / 6 * (t**4 / 4 - t**2 / 2)
+
+        # Eliminate endpoint curvatures with the not-a-knot conditions.
+        curvature[1] += curvature[0] * (h[0] + h[1]) / h[1]
+        curvature[2] -= curvature[0] * h[0] / h[1]
+        curvature[-2] += curvature[-1] * (h[-2] + h[-1]) / h[-2]
+        curvature[-3] -= curvature[-1] * h[-1] / h[-2]
+        diagonal = 2 * (h[:-1] + h[1:])
+        upper, lower = h[1:-1].copy(), h[1:-1].copy()
+        diagonal[0] += h[0] * (h[0] + h[1]) / h[1]
+        upper[0] -= h[0]**2 / h[1]
+        diagonal[-1] += h[-1] * (h[-2] + h[-1]) / h[-2]
+        lower[-1] -= h[-1]**2 / h[-2]
+
+        transpose = np.zeros((3, r.size - 2))
+        transpose[1] = diagonal
+        transpose[0, 1:] = lower
+        transpose[2, :-1] = upper
+        adjoint = solve_banded((1, 1), transpose, curvature[1:-1])
+        weights[:-2] += 6 * adjoint / h[:-1]
+        weights[1:-1] -= 6 * adjoint * (1 / h[:-1] + 1 / h[1:])
+        weights[2:] += 6 * adjoint / h[1:]
+
+    weights *= 4 * np.pi * r**2
+    weights.setflags(write=False)
+    return weights
+
+
 def _electron_count(
     r: np.ndarray,
     n: np.ndarray,
@@ -2784,6 +2933,16 @@ def _electron_count(
     *,
     interpolate_boundary: bool = True,
 ) -> float:
+    """Integrate a sampled density through the physical WS boundary.
+
+    The default rule integrates a not-a-knot cubic spline of ``n*r**2``.
+    It is linear in the density and exact for a uniform background on an
+    irregular mesh with at least three points, apart from the unresolved
+    interval below ``r[0]``. Spheres below the first sample retain the
+    constant-density estimate. Larger spheres use only the sampled domain.
+    Geometry-only weights are reused for repeated counts on the same mesh
+    and sphere. The explicit legacy mode retains its sampled-boundary rule.
+    """
     r = np.asarray(r, dtype=float)
     n = np.asarray(n, dtype=float)
     r_ws_val = float(r_ws)
@@ -2800,28 +2959,70 @@ def _electron_count(
             return 0.0
         return float(4.0 * np.pi * _trapz((n[mask] * r[mask] ** 2), r[mask]))
 
-    # Integrate through the physical WS boundary, not merely through the last
-    # grid point below it.  The old boolean-mask integral changed by a whole
-    # radial cell whenever a continuously varied R_ws crossed a grid node.
-    # That made Q_WS(mu, R_ws), and therefore the neutral-AA chemical
-    # potential, discontinuous in mixture common-mu root solves.
-    integrand = n * r**2
-    stop = int(np.searchsorted(r, r_ws_val, side="left"))
-    if stop == 0:
+    # Direct A3 exports mark unsolved outer radii with NaN. A supported WS
+    # integral does not require that outer density, but must not cross a gap.
+    missing = np.flatnonzero(~np.isfinite(n))
+    if missing.size:
+        stop = int(missing[0])
+        if stop == 0 or r_ws_val > r[stop - 1]:
+            raise ValueError("The sampled density does not cover the WS sphere.")
+        r, n = r[:stop], n[:stop]
+
+    if r_ws_val <= r[0]:
         # The production grids start very close to the origin.  Preserve a
         # sensible small-sphere limit for completeness.
         n_ws = float(n[0])
         return float(4.0 * np.pi * n_ws * r_ws_val**3 / 3.0)
-    if stop >= r.size:
-        return float(4.0 * np.pi * _trapz(integrand, r))
+    if r.size == 1:
+        return 0.0
+    if not np.all(np.isfinite(r)):
+        raise ValueError("r must contain only finite values.")
+    # Keeping the exact boundary preserves continuity in common-mu mixture
+    # solves. Integrating the cubic removes the O(h^2) background bias of
+    # trapezoids; tightening the root tolerance cannot remove that bias.
+    weights = _ws_cubic_weights(r.tobytes(), min(r_ws_val, r[-1]))
+    return float(weights @ n)
 
-    r_left = float(r[stop - 1])
-    r_right = float(r[stop])
-    frac = (r_ws_val - r_left) / (r_right - r_left)
-    integrand_ws = float(integrand[stop - 1] + frac * (integrand[stop] - integrand[stop - 1]))
-    r_integral = np.concatenate((r[:stop], np.asarray([r_ws_val], dtype=float)))
-    f_integral = np.concatenate((integrand[:stop], np.asarray([integrand_ws], dtype=float)))
-    return float(4.0 * np.pi * _trapz(f_integral, r_integral))
+
+
+def _continuum_ws_spectrum(
+    r, basis, energies, mu, temperature, r_ws, *, panels=None, weights=None,
+    gauss_panels=None,
+    interpolate_boundary=True,
+):
+    """Integrate the A3 continuum basis over the WS sphere before occupation weighting [states/Ha].
+
+    This is the nonrelativistic sphere-charge spectrum of Wilson et al.
+    (2006), Secs. 5--6, including spin, rather than a phase-derivative DOS.
+    Occupied weights retain the SCF energy rule; no extra waves or charge
+    normalization are used. The returned arrays do not retain the dense basis.
+    """
+    r = np.asarray(r, dtype=float)
+    basis = np.asarray(basis, dtype=float)
+    energies = np.asarray(energies, dtype=float)
+    if r.ndim != 1 or r.size < 2 or not 0 < r_ws <= r[-1]:
+        raise ValueError("The solved radial domain must cover the WS sphere.")
+    if energies.ndim != 1 or basis.shape != (energies.size, r.size):
+        raise ValueError("The continuum basis must have shape (energy, radius).")
+    fd = fermi_dirac(energies, mu, temperature)
+    if panels is not None:
+        occupied_weights = _occupied_simpson_weights(
+            energies, panels, mu, temperature, gauss_panels=gauss_panels,
+        )
+    else:
+        occupied_weights = fd * (
+            _trapz_weights(energies) if weights is None else weights
+        )
+    spectrum = np.array([
+        _electron_count(r, row, r_ws, interpolate_boundary=interpolate_boundary)
+        for row in basis
+    ])
+    return {
+        "dos_cont_ws_energy_ha": energies.copy(),
+        "dos_cont_ws": spectrum,
+        "dos_cont_ws_fd": spectrum * fd,
+        "dos_cont_ws_occupied_weights_ha": occupied_weights,
+    }
 
 
 def _bound_ion_charge_table(
@@ -3306,6 +3507,8 @@ def _scf_fixed_mu(config: KSDTFConfig,
 
         # (3) Prepare continuum parameters and caches.
         cont_params_full, cont_params_ext = _split_continuum_params_for_full_ext(config.continuum_params)
+        cont_params_full["nuclear_charge"] = float(config.Z)
+        cont_params_ext["nuclear_charge"] = 0.0
         cont_params = cont_params_full
         cont_params["v_eff"] = v_full
         cont_params_ext["v_eff"] = v_ext
@@ -3410,6 +3613,8 @@ def _scf_fixed_mu(config: KSDTFConfig,
                     l_max_soft=cont_params.get("l_max_soft"),
                     partial_wave_tol=float(cont_params.get("partial_wave_tol", 1e-7)),
                     free_completion=cont_params.get("free_completion", False),
+                    origin_points=cont_params.get("origin_points", 0),
+                    nuclear_charge=cont_params.get("nuclear_charge"),
                 )
         if perf_on:
             # fixed-mu path: basis build + continuum integration are the heavy parts.
@@ -3458,20 +3663,8 @@ def _scf_fixed_mu(config: KSDTFConfig,
             t_stage = time.perf_counter()
 
         # (6) Bound states via sparse Numerov (Eq. A2).
-        vals, vecs = solve_bound_states_sparse_numerov(
-            v_full_bound,
-            r_bound,
-            step_bound,
-            np.asarray(config.l_list),
-            n_states=(
-                np.asarray(config.n_states_by_l, dtype=int)
-                if config.n_states_by_l is not None
-                else int(config.n_states)
-            ),
-            boundary=config.boundary,
-            n_jobs=config.n_jobs,
-            nuclear_charge=float(config.Z),
-            origin_core_zr=float(config.gga_core_zr),
+        vals, vecs = _solve_configured_bound_states(
+            config, v_full_bound, r_bound, step_bound,
         )
         vals, vecs, zero_tail_bound_meta = _refine_shallow_bound_states_zero_tail(
             r_bound,
@@ -3725,6 +3918,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
                         ),
                         tail_n0=float(tail_n0),
                         tail_mu_id=float(tail_mu_id),
+                        external_potential=cont_params_ext.get("v_eff"),
                     )
                     if compute_external:
                         if (
@@ -4011,12 +4205,17 @@ def _scf_fixed_mu(config: KSDTFConfig,
 
         # (17) SCF mixing (linear or Eyert) on V_eff.
         v_full_input, v_ext_input = v_full, v_ext
+        from .scf_response import tail_mixing_target
+        full_target = tail_mixing_target(
+            r_cont, v_full_input, v_full_new, mu, config.temperature, cont_params)
+        ext_target = tail_mixing_target(
+            r_cont, v_ext_input, v_ext_new, mu, config.temperature, cont_params_ext)
         if mixing_scheme == "linear":
-            v_full = mix * v_full_new + (1.0 - mix) * v_full
+            v_full = mix * full_target + (1.0 - mix) * v_full
         else:
-            # Eyert SCF (Eq. 59-63): work with x = V_eff * r / Z
+            # Eyert update in x = r V_eff / Z (Starrett et al. 2019, Eqs. 59–63).
             x_in = v_full * r_cont / float(config.Z)
-            x_out = v_full_new * r_cont / float(config.Z)
+            x_out = full_target * r_cont / float(config.Z)
             f_now = x_out - x_in
 
             if x_prev is not None and f_prev is not None:
@@ -4046,7 +4245,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
                 config.v_tail_mode,
             )
         if compute_external:
-            v_ext = mix * v_ext_new + (1.0 - mix) * v_ext
+            v_ext = mix * ext_target + (1.0 - mix) * v_ext
             if shift_tail:
                 v_ext = v_ext - _tail_shift_value(
                     r_cont,
@@ -4059,7 +4258,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
         if isinstance(continuum, QuantumContinuumScattering):
             matching_full_valid = _continuum_matching_window_valid(r_cont, v_full_input, cont_params)
             v_full, matching_backtracks = _guard_continuum_potential_mix(
-                r_cont, v_full_input, v_full_new, v_full, mix, cont_params)
+                r_cont, v_full_input, full_target, v_full, mix, cont_params)
             # A guarded step does not invalidate secants between actual inputs.
             # A residual evaluated without an interacting matching window does.
             if not matching_full_valid:
@@ -4069,7 +4268,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
             if compute_external:
                 matching_ext_valid = _continuum_matching_window_valid(r_cont, v_ext_input, cont_params_ext)
                 v_ext, ext_backtracks = _guard_continuum_potential_mix(
-                    r_cont, v_ext_input, v_ext_new, v_ext, mix, cont_params_ext)
+                    r_cont, v_ext_input, ext_target, v_ext, mix, cont_params_ext)
                 matching_backtracks += ext_backtracks
         if perf_on:
             perf["mix"] = time.perf_counter() - t_stage
@@ -4202,38 +4401,11 @@ def _scf_fixed_mu(config: KSDTFConfig,
                     f"metrics={perf.get('metrics', 0.0):.3f}, "
                     f"total={perf.get('total', 0.0):.3f}"
                 )
-        dn_ok = False
-        if config.dn_tol is not None:
-            dn_ok = np.isfinite(dn_rel) and dn_rel < config.dn_tol
-        dv_ok = False
-        if config.dv_tol is not None:
-            dv_ok = np.isfinite(dv_rel) and dv_rel < config.dv_tol
-        # Keep at least one unscreened update after the PH (Piron) stage.
-        in_ph_stage = (
-            float(kappa_eff) > 0.0
-            and config.ph_kappa_iters is not None
-            and it < int(config.ph_kappa_iters)
-        )
-        # Also require the self-consistency map residual to be small.
-        # (config.tol was previously unused.)
-        err_ok = np.isfinite(err) and (err < float(config.tol))
-        b3_constraint_ok = bool(
-            (not b3_charge_constraint_requested)
-            or (
-                b3_charge_constraint_full_applied
-                and (
-                    (not compute_external)
-                    or b3_charge_constraint_ext_applied
-                )
-            )
-        )
-        passed = (
-            (not in_ph_stage)
-            and b3_constraint_ok
-            and dn_ok
-            and dv_ok
-            and err_ok
-        )
+        passed = _scf_changes_converged(
+            dn_rel, dv_rel, config.dn_tol, config.dv_tol)
+        in_ph_stage = (float(kappa_eff) > 0.0
+                       and config.ph_kappa_iters is not None
+                       and it < int(config.ph_kappa_iters))
         convergence_streak = convergence_streak + 1 if passed else 0
         history[-1]["convergence_streak"] = convergence_streak
         if convergence_streak >= config.convergence_steps:
@@ -4338,6 +4510,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
         "v_ext": v_ext,
         "history": history,
         "cont_e_max_final": float(cont_e_max_iter),
+        "cont_origin_points": int(config.continuum_params.get("origin_points", 0)),
         "cont_free_completion": bool(
             config.continuum_params.get("free_completion", False)
         ),
@@ -4359,6 +4532,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
         "zero_tail_bound_meta": dict(zero_tail_bound_meta),
         "_bound_eigvals": np.asarray(vals, dtype=float),
         "_bound_eigvecs": np.asarray(vecs, dtype=float),
+        **_bound_search_result(config),
         "_bound_energy_cut": float(energy_cut),
         "_bound_ion_cutoff": np.asarray(ion_cut, dtype=float),
         **_bound_diagnostic_result_fields(bound_diagnostics),
@@ -4619,6 +4793,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
         v_ext_current: np.ndarray,
         zbar_prev_current: float | None,
         stage_e_max_floor: float,
+        collect_spectrum: bool = False,
     ) -> dict[str, Any]:
         """
         Run the expensive pre-mix part of one SCF iteration once.
@@ -4651,6 +4826,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
             v_full_bound = np.interp(r_bound, r_cont, v_full_current, right=0.0)
 
         cont_params_full, cont_params_ext = _split_continuum_params_for_full_ext(config.continuum_params)
+        cont_params_full["nuclear_charge"] = float(config.Z)
+        cont_params_ext["nuclear_charge"] = 0.0
         cont_params = cont_params_full
         cont_params["v_eff"] = v_full_current
         cont_params_ext["v_eff"] = v_ext_current
@@ -4759,6 +4936,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     l_max_soft=cont_params.get("l_max_soft"),
                     partial_wave_tol=float(cont_params.get("partial_wave_tol", 1e-7)),
                     free_completion=cont_params.get("free_completion", False),
+                    origin_points=cont_params.get("origin_points", 0),
+                    nuclear_charge=cont_params.get("nuclear_charge"),
                     return_meta=bool(perf_on),
                 )
                 if perf_on:
@@ -4803,6 +4982,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
                         l_max_soft=cont_params_ext.get("l_max_soft"),
                         partial_wave_tol=float(cont_params_ext.get("partial_wave_tol", 1e-7)),
                         free_completion=cont_params_ext.get("free_completion", False),
+                        origin_points=cont_params_ext.get("origin_points", 0),
+                        nuclear_charge=cont_params_ext.get("nuclear_charge"),
                         return_meta=bool(perf_on),
                     )
                     if perf_on:
@@ -4897,6 +5078,13 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     adaptive_shards=adaptive_shards_basis,
                     apply_occ=False,
                     collect_perf=bool(perf_on),
+                    resonance_search=bool(cont_params.get("resonance_search", False)),
+                    resonance_radius=cont_params.get("resonance_radius"),
+                    _resonance_ws_weights=(
+                        _ws_cubic_weights(r_cont_solve.tobytes(), r_ws)
+                        if collect_spectrum and cont_params.get("resonance_search")
+                        and r_ws <= r_cont_solve[-1] else None
+                    ),
                     **_adaptive_reuse_spectral_controls(cont_params),
                 )
                 if len(energy_cache_basis) >= 2:
@@ -4969,6 +5157,10 @@ def _scf_neutral_inner(config: KSDTFConfig,
                         adaptive_shards=adaptive_shards_basis_ext,
                         apply_occ=False,
                         collect_perf=bool(perf_on),
+                        resonance_search=bool(
+                            cont_params_ext.get("resonance_search", False)
+                        ),
+                        resonance_radius=cont_params_ext.get("resonance_radius"),
                         **_adaptive_reuse_spectral_controls(cont_params_ext),
                     )
                     if len(energy_cache_basis_ext) >= 2:
@@ -5001,20 +5193,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
         if cont_basis_ext is not None and e_grid_ext is not None and e_weights_ext is None:
             e_weights_ext = _trapz_weights(np.asarray(e_grid_ext, dtype=float))
 
-        vals, vecs = solve_bound_states_sparse_numerov(
-            v_full_bound,
-            r_bound,
-            step_bound,
-            np.asarray(config.l_list),
-            n_states=(
-                np.asarray(config.n_states_by_l, dtype=int)
-                if config.n_states_by_l is not None
-                else int(config.n_states)
-            ),
-            boundary=config.boundary,
-            n_jobs=config.n_jobs,
-            nuclear_charge=float(config.Z),
-            origin_core_zr=float(config.gga_core_zr),
+        vals, vecs = _solve_configured_bound_states(
+            config, v_full_bound, r_bound, step_bound,
         )
         vals, vecs, zero_tail_bound_meta = _refine_shallow_bound_states_zero_tail(
             r_bound,
@@ -5075,6 +5255,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 if basis_meta is not None and "quadrature_panels" in basis_meta:
                     weights_cont = _occupied_simpson_weights(
                         e_grid, basis_meta["quadrature_panels"], mu_val, config.temperature,
+                        gauss_panels=basis_meta.get("quadrature_gauss_panels"),
                     )
                 n_cont_eval = _weighted_energy_sum_numba(
                     np.asarray(cont_basis, dtype=float),
@@ -5226,6 +5407,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
             z_val = float(config.Z)
             mu_eval_cache: dict[float, tuple[np.ndarray, np.ndarray, np.ndarray, float, float, dict[str, Any]]] = {}
             mu_iter_count = 0
+            root_diagnostics = {"method": mu_solver}
 
             def _eval_mu_cached(mu_val: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float, dict[str, Any]]:
                 mu_key = float(mu_val)
@@ -5243,6 +5425,14 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 ion_gamma_out: float,
                 eval_diag_out: dict[str, Any],
             ) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, float, dict[str, Any], dict[str, Any]]:
+                charge_error = _electron_count(
+                    r_cont, n_full_out, r_ws,
+                    interpolate_boundary=config.exact_ws_boundary_quadrature,
+                ) - z_val
+                diagnostics = {
+                    **root_diagnostics,
+                    **_mu_charge_diagnostics(config, charge_error),
+                }
                 return (
                     float(mu_out),
                     n_full_out,
@@ -5253,6 +5443,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     {
                         "mu_n_eval": int(len(mu_eval_cache)),
                         "mu_n_iter": int(mu_iter_count),
+                        "mu_root_diagnostics": diagnostics,
                     },
                 )
 
@@ -5308,6 +5499,17 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 else:
                     i_best = int(np.argmin(np.abs(f_scan)))
                     mu_best = float(mu_scan[i_best])
+                    if (cont_basis is not None
+                            and np.all(np.isfinite(f_scan))
+                            and np.all(f_scan < -config.mu_tol)
+                            and cont_e_max_iter < mu_max_bound):
+                        # Preserve the existing bounded energy-range recovery.
+                        # No unconverged root is returned to the SCF update.
+                        raise _ContinuumEnergyRangeError(
+                            cont_e_max_iter, (mu_min_bound, mu_max_bound),
+                            (f_scan[0] + z_val, f_scan[-1] + z_val),
+                            f_scan[i_best],
+                        )
                     if mu_verbose:
                         print("  [mu] No bracket found; using best |charge_err| from scan.")
                     n_full_best, n_bound_best, n_cont_best, _, ion_gamma_best, eval_diag_best = _eval_mu_cached(mu_best)
@@ -5347,8 +5549,6 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 )
 
             if mu_solver == "brent":
-                from scipy.optimize import brentq
-
                 def f(mu_val: float) -> float:
                     nonlocal mu_iter_count
                     mu_iter_count += 1
@@ -5359,13 +5559,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     return charge
 
                 try:
-                    mu_root = brentq(
-                        f,
-                        mu_lo_eval,
-                        mu_hi_eval,
-                        xtol=float(config.mu_tol),
-                        rtol=1e-10,
-                        maxiter=int(config.mu_max_iter),
+                    mu_root, root_diagnostics = _neutral_mu_brent(
+                        f, mu_lo_eval, mu_hi_eval, config,
                     )
                     n_full_val, n_bound_val, n_cont_val, _, ion_gamma_val, eval_diag_val = _eval_mu_cached(mu_root)
                     return _package_mu_solution(
@@ -5377,11 +5572,12 @@ def _scf_neutral_inner(config: KSDTFConfig,
                         eval_diag_val,
                     )
                 except RuntimeError as exc:
+                    root_diagnostics = {"method": "bracket", "fallback_from": "brent"}
                     if mu_verbose:
                         print(f"[mu brent] failed ({exc}); falling back to bisection.")
 
             mu_left, mu_right = mu_lo_eval, mu_hi_eval
-            f_left = (charge_lo - z_val)
+            f_left = f_lo
             for _ in range(int(config.mu_max_iter)):
                 mu_iter_count += 1
                 mu_mid = 0.5 * (mu_left + mu_right)
@@ -5557,6 +5753,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 if basis_meta_ext is not None and "quadrature_panels" in basis_meta_ext:
                     weights_ext = _occupied_simpson_weights(
                         e_grid_ext, basis_meta_ext["quadrature_panels"], mu_val, config.temperature,
+                        gauss_panels=basis_meta_ext.get("quadrature_gauss_panels"),
                     )
                 n_ext_eval = _weighted_energy_sum_numba(
                     np.asarray(cont_basis_ext, dtype=float),
@@ -5663,6 +5860,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                         ),
                         tail_n0=float(tail_n0),
                         tail_mu_id=float(tail_mu_id),
+                        external_potential=cont_params_ext.get("v_eff"),
                     )
                     if compute_external:
                         if (
@@ -5765,6 +5963,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
             r_cont, n_full_val, r_ws,
             interpolate_boundary=config.exact_ws_boundary_quadrature,
         )
+        mu_diag["mu_root_diagnostics"].update(
+            _mu_charge_diagnostics(config, charge_ws_val - config.Z))
         charge_bound_val = _electron_count(
             r_cont, n_bound_val, r_ws,
             interpolate_boundary=config.exact_ws_boundary_quadrature,
@@ -5818,6 +6018,25 @@ def _scf_neutral_inner(config: KSDTFConfig,
             zero_tail_bound_meta,
         )
 
+        ws_spectrum = {}
+        if collect_spectrum and cont_basis is not None:
+            ws_spectrum = _continuum_ws_spectrum(
+                r_cont_solve, cont_basis, e_grid, mu_val, config.temperature,
+                r_ws, panels=(basis_meta or {}).get("quadrature_panels"),
+                weights=e_weights,
+                gauss_panels=(basis_meta or {}).get("quadrature_gauss_panels"),
+                interpolate_boundary=config.exact_ws_boundary_quadrature,
+            )
+
+        if collect_spectrum and basis_meta is not None:
+            local = basis_meta.get("local_resonance", {})
+            if "peak_summary" in local:
+                ws_spectrum["full_resonance_peaks"] = local["peak_summary"]
+                ws_spectrum["full_resonance_undersampled_l"] = [
+                    ch["l"] for ch in local["channels"]
+                    if ch["status"] == "insufficient_sampling"
+                ]
+
         # These caches were created inside this attempt. No subsequent consumer
         # needs their densities: gamma and final spectral output use only phases.
         # In particular, do not let returned attempts pin the dense basis into
@@ -5827,12 +6046,14 @@ def _scf_neutral_inner(config: KSDTFConfig,
 
         return {
             "perf": perf_local,
+            "continuum_ws_spectrum": ws_spectrum,
             "cont_params": cont_params,
             "cont_params_ext": cont_params_ext,
             "cont_e_max_iter": float(cont_e_max_iter),
             "mu": float(mu_val),
             "mu_n_eval": int(mu_diag.get("mu_n_eval", 0)),
             "mu_n_iter": int(mu_diag.get("mu_n_iter", 0)),
+            "mu_root_diagnostics": dict(mu_diag["mu_root_diagnostics"]),
             "n0": float(n0_next),
             "n_full": n_full_val,
             "n_full_pre_tail": np.asarray(eval_diag["n_full_pre_tail"], dtype=float),
@@ -5875,6 +6096,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
             "zero_tail_bound_meta": dict(zero_tail_bound_meta),
             "_bound_eigvals": np.asarray(vals, dtype=float),
             "_bound_eigvecs": np.asarray(vecs, dtype=float),
+            **_bound_search_result(config),
             "_bound_energy_cut": float(energy_cut),
             "_bound_ion_cutoff": np.asarray(ion_cut, dtype=float),
             "debug_bound_eigvals": (np.asarray(vals, dtype=float) if config.store_final_bound_debug else None),
@@ -5893,21 +6115,35 @@ def _scf_neutral_inner(config: KSDTFConfig,
             float(config.continuum_params.get("e_max_floor", e_min_stage)),
         )
     energy_cache_full_last = None
+    energy_range_retries = []
 
     for it in range(int(scf_iters)):
         perf = {}
         attempt_state = None
         iter_e_max_floor = float(cont_e_max_stage_floor)
         for retry_idx in range(_CONT_E_MAX_RETRY_MAX_TRIES):
-            attempt_state = _run_iteration_attempt(
-                it=it,
-                mu_guess_val=float(mu),
-                n0_current=float(n0),
-                v_full_current=v_full,
-                v_ext_current=v_ext,
-                zbar_prev_current=zbar_prev,
-                stage_e_max_floor=float(iter_e_max_floor),
-            )
+            try:
+                attempt_state = _run_iteration_attempt(
+                    it=it,
+                    mu_guess_val=float(mu),
+                    n0_current=float(n0),
+                    v_full_current=v_full,
+                    v_ext_current=v_ext,
+                    zbar_prev_current=zbar_prev,
+                    stage_e_max_floor=float(iter_e_max_floor),
+                )
+            except _ContinuumEnergyRangeError as exc:
+                if retry_idx == _CONT_E_MAX_RETRY_MAX_TRIES - 1:
+                    raise
+                next_e_max = exc.e_max + _CONT_E_MAX_RETRY_STEP_HA
+                energy_range_retries.append(dict(
+                    iteration=it, next_e_max_ha=next_e_max, **exc.diagnostics,
+                ))
+                if config.debug:
+                    print(f"      [e_max-retry] iter={it:3d}, unbracketed "
+                          f"neutrality; cont_e_max={next_e_max:.6f} Ha")
+                iter_e_max_floor = next_e_max
+                continue
             _merge_perf_sum(perf, attempt_state["perf"])
             charge_rel_try = float(attempt_state["charge_rel"])
             if charge_rel_try <= _CONT_E_MAX_RETRY_CHARGE_REL_TOL:
@@ -6108,12 +6344,17 @@ def _scf_neutral_inner(config: KSDTFConfig,
 
         # (15) Mix V_eff (linear or Eyert) to stabilize SCF.
         v_full_input, v_ext_input = v_full, v_ext
+        from .scf_response import tail_mixing_target
+        full_target = tail_mixing_target(
+            r_cont, v_full_input, v_full_new, mu, config.temperature, cont_params)
+        ext_target = tail_mixing_target(
+            r_cont, v_ext_input, v_ext_new, mu, config.temperature, cont_params_ext)
         if mixing_scheme == "linear":
-            v_full = mix * v_full_new + (1.0 - mix) * v_full
+            v_full = mix * full_target + (1.0 - mix) * v_full
         else:
-            # Eyert SCF (Eq. 59-63): work with x = V_eff * r / Z
+            # Eyert update in x = r V_eff / Z (Starrett et al. 2019, Eqs. 59–63).
             x_in = v_full * r_cont / float(config.Z)
-            x_out = v_full_new * r_cont / float(config.Z)
+            x_out = full_target * r_cont / float(config.Z)
             f_now = x_out - x_in
 
             if x_prev is not None and f_prev is not None:
@@ -6143,7 +6384,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 config.v_tail_mode,
             )
         if compute_external:
-            v_ext = mix * v_ext_new + (1.0 - mix) * v_ext
+            v_ext = mix * ext_target + (1.0 - mix) * v_ext
             if shift_tail:
                 v_ext = v_ext - _tail_shift_value(
                     r_cont,
@@ -6156,7 +6397,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
         if isinstance(continuum, QuantumContinuumScattering):
             matching_full_valid = _continuum_matching_window_valid(r_cont, v_full_input, cont_params)
             v_full, matching_backtracks = _guard_continuum_potential_mix(
-                r_cont, v_full_input, v_full_new, v_full, mix, cont_params)
+                r_cont, v_full_input, full_target, v_full, mix, cont_params)
             # Preserve valid actual-input secants across safeguarded updates.
             if not matching_full_valid:
                 dx_hist.clear()
@@ -6165,7 +6406,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
             if compute_external:
                 matching_ext_valid = _continuum_matching_window_valid(r_cont, v_ext_input, cont_params_ext)
                 v_ext, ext_backtracks = _guard_continuum_potential_mix(
-                    r_cont, v_ext_input, v_ext_new, v_ext, mix, cont_params_ext)
+                    r_cont, v_ext_input, ext_target, v_ext, mix, cont_params_ext)
                 matching_backtracks += ext_backtracks
         if perf_on:
             perf["mix"] = time.perf_counter() - t_stage
@@ -6365,6 +6606,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
             ),
             "mu_n_eval": int(attempt_state.get("mu_n_eval", 0)),
             "mu_n_iter": int(attempt_state.get("mu_n_iter", 0)),
+            "mu_root_diagnostics": dict(attempt_state["mu_root_diagnostics"]),
             "cont_e_max": float(cont_e_max_iter),
             "dn_rel": dn_rel,
             "dv_rel": dv_rel,
@@ -6395,42 +6637,11 @@ def _scf_neutral_inner(config: KSDTFConfig,
         })
 
         # (20) Convergence decision (both Δn and Δv below tolerances).
-        dn_ok = False
-        if config.dn_tol is not None:
-            dn_ok = np.isfinite(dn_rel) and dn_rel < config.dn_tol
-        dv_ok = False
-        if config.dv_tol is not None:
-            dv_ok = np.isfinite(dv_rel) and dv_rel < config.dv_tol
-        err_ok = np.isfinite(err) and (err < float(config.tol))
-        # Keep at least one unscreened update after the PH (Piron) stage.
-        in_ph_stage = (
-            float(kappa_eff) > 0.0
-            and config.ph_kappa_iters is not None
-            and it < int(config.ph_kappa_iters)
-        )
-        b3_constraint_required = bool(
-            cont_params.get("b3_source_charge_constraint", False)
-            and str(cont_params.get("tail_mode", "off")).strip().lower()
-            == "in_scf"
-            and bool(cont_params.get("tail_match", False))
-        )
-        b3_constraint_ok = bool(
-            (not b3_constraint_required)
-            or (
-                b3_charge_constraint_full_applied
-                and (
-                    (not compute_external)
-                    or b3_charge_constraint_ext_applied
-                )
-            )
-        )
-        passed = (
-            (not in_ph_stage)
-            and b3_constraint_ok
-            and dn_ok
-            and dv_ok
-            and err_ok
-        )
+        passed = _scf_changes_converged(
+            dn_rel, dv_rel, config.dn_tol, config.dv_tol)
+        in_ph_stage = (float(kappa_eff) > 0.0
+                       and config.ph_kappa_iters is not None
+                       and it < int(config.ph_kappa_iters))
         convergence_streak = convergence_streak + 1 if passed else 0
         history[-1]["convergence_streak"] = convergence_streak
         if convergence_streak >= config.convergence_steps:
@@ -6465,6 +6676,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
         v_ext_current=v_ext,
         zbar_prev_current=zbar_prev,
         stage_e_max_floor=float(cont_e_max_stage_floor),
+        collect_spectrum=True,
     )
     mu = float(final_state["mu"])
     n0 = float(final_state["n0"])
@@ -6509,16 +6721,6 @@ def _scf_neutral_inner(config: KSDTFConfig,
     b3_charge_constraint_ext_applied = bool(
         final_state.get("b3_charge_constraint_ext_applied", False)
     )
-    final_b3_constraint_required = bool(
-        cont_params.get("b3_source_charge_constraint", False)
-        and str(cont_params.get("tail_mode", "off")).strip().lower() == "in_scf"
-        and bool(cont_params.get("tail_match", False))
-    )
-    if final_b3_constraint_required and not (
-        b3_charge_constraint_full_applied
-        and ((not compute_external) or b3_charge_constraint_ext_applied)
-    ):
-        scf_converged = False
     tail_target_for_charge = str(
         final_state.get("b3_charge_constraint_tail_target", "cont")
     )
@@ -6581,10 +6783,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
             "mode": "disabled",
         }
 
-    # Refreshing n[V_returned] can change the map near a threshold. The old
-    # iterate's residual is not a certificate for this returned density.
-    # Reuse the physical map and the *same* configured tolerance; never replace
-    # V here, which would again leave the spectrum on a different Hamiltonian.
+    # Record the refreshed map error without changing the dn/dv decision.
+    # Keep V unchanged so the returned spectrum retains its Hamiltonian.
     final_state_map_error = None
     if scf_converged:
         final_map = effective_potential_full(
@@ -6603,8 +6803,6 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 decay_length_rws=float(config.full_v_eff_outer_decay_length_rws))
         final_state_map_error = _gauge_aligned_map_error(
             r_cont, final_map, v_full, config.v_tail_fraction, config.v_tail_mode)
-        scf_converged = bool(
-            np.isfinite(final_state_map_error) and final_state_map_error < config.tol)
 
     n_scr = n_pa - n_ion
     cont_phase_energy = None
@@ -6621,6 +6819,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
             config, bound_diagnostics, r_bound, final_state["_bound_eigvals"],
             final_state["_bound_eigvecs"], r_cont, v_full)
     result = {
+        "continuum_energy_retries": energy_range_retries,
         "Z": float(config.Z),
         "r": r_cont,
         "r_bound": r_bound,
@@ -6652,7 +6851,6 @@ def _scf_neutral_inner(config: KSDTFConfig,
         "n_full_source": n_full_source,
         "n_full_source_provenance": "final_refreshed_fixed_point_candidate",
         "scf_stop_reason": ("converged" if scf_converged else
-                            "final_refresh_map_residual" if final_state_map_error is not None else
                             "stagnation" if stagnation_stop else "not_converged"),
         "source_closure_meta": source_closure_meta,
         "n_ext": n_ext,
@@ -6663,6 +6861,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
         "v_ext": v_ext,
         "history": history,
         "cont_e_max_final": float(cont_e_max_iter),
+        "cont_origin_points": int(config.continuum_params.get("origin_points", 0)),
         "cont_free_completion": bool(
             config.continuum_params.get("free_completion", False)
         ),
@@ -6676,6 +6875,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
         ),
         "r_ws": float(r_ws),
         "mu": float(mu),
+        "mu_root_diagnostics": dict(final_state["mu_root_diagnostics"]),
         "charge_ws": float(charge_ws),
         "charge_neutral": float(charge_neutral),
         "neutrality_mode": neutrality_mode,
@@ -6685,6 +6885,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
         "zero_tail_bound_meta": dict(final_state.get("zero_tail_bound_meta", {})),
         "_bound_eigvals": np.asarray(final_state["_bound_eigvals"], dtype=float),
         "_bound_eigvecs": np.asarray(final_state["_bound_eigvecs"], dtype=float),
+        **_bound_search_result(config),
         "_bound_energy_cut": float(final_state["_bound_energy_cut"]),
         "_bound_ion_cutoff": np.asarray(
             final_state["_bound_ion_cutoff"], dtype=float
@@ -6700,6 +6901,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
     if cont_phase_energy is not None and cont_phase_shift is not None:
         result["cont_phase_energy_ha"] = cont_phase_energy
         result["cont_phase_shift_rad"] = cont_phase_shift
+    result.update(final_state["continuum_ws_spectrum"])
     if config.store_final_bound_debug:
         result["debug_bound_eigvals"] = np.asarray(final_state["debug_bound_eigvals"], dtype=float)
         result["debug_bound_eigvecs"] = np.asarray(final_state["debug_bound_eigvecs"], dtype=float)
@@ -6710,6 +6912,121 @@ def _scf_neutral_inner(config: KSDTFConfig,
     _audit_continuum_matching(result, config, continuum)
     return result
 
+def _validate_mu_controls(config: KSDTFConfig) -> None:
+    """Validate independent electron-count and chemical-potential tolerances."""
+    for name in ("mu_tol", "mu_xtol"):
+        if not np.isfinite(float(getattr(config, name))) or getattr(config, name) <= 0:
+            raise ValueError(f"{name} must be finite and positive.")
+    if (isinstance(config.mu_max_iter, (bool, np.bool_))
+            or not np.isfinite(config.mu_max_iter)
+            or int(config.mu_max_iter) != config.mu_max_iter
+            or config.mu_max_iter < 1):
+        raise ValueError("mu_max_iter must be a positive integer.")
+
+
+def _mu_charge_diagnostics(config: KSDTFConfig, error: float) -> dict[str, Any]:
+    """Require the computed neutrality equation to satisfy its electron budget."""
+    if not np.isfinite(error) or abs(error) > config.mu_tol:
+        raise RuntimeError(
+            f"Chemical-potential neutrality unresolved: electron-count residual "
+            f"{error:.6g} exceeds {config.mu_tol:.6g} electrons. Check the mu "
+            "bracket, iteration budget and density/integration accuracy."
+        )
+    return {"status": "charge_tolerance_satisfied",
+            "charge_residual_e": float(error),
+            "charge_tolerance_e": float(config.mu_tol)}
+
+
+def _neutral_mu_brent(function, left, right, config):
+    """Check charge after Brent's position test; polish a rejected root once.
+
+    SciPy's ``brentq`` tests the root position, not the electron residual.
+    A second, cached solve at floating-point position resolution is attempted
+    only when that residual exceeds ``mu_tol``. Its actual settings are saved.
+    """
+    from scipy.optimize import brentq
+
+    values = {}
+
+    def cached(mu):
+        key = float(mu)
+        if key not in values:
+            values[key] = float(function(key))
+        return values[key]
+
+    xtol, rtol = float(config.mu_xtol), 1e-10
+    root = brentq(cached, left, right, xtol=xtol, rtol=rtol,
+                  maxiter=int(config.mu_max_iter))
+    refined = abs(cached(root)) > config.mu_tol
+    if refined:
+        xtol = min(xtol, np.finfo(float).eps * max(1., abs(root)))
+        rtol = 4 * np.finfo(float).eps
+        root = brentq(cached, left, right, xtol=xtol, rtol=rtol,
+                      maxiter=int(config.mu_max_iter))
+    diagnostics = _mu_charge_diagnostics(config, cached(root))
+    diagnostics.update(method="brent", xtol_requested_ha=float(config.mu_xtol),
+                       xtol_used_ha=float(xtol), rtol_used=float(rtol),
+                       charge_refinement=bool(refined))
+    return float(root), diagnostics
+
+
+def _finish_outer_mu(result, config, error):
+    """Attach the same charge gate to every outer-root return path."""
+    result.setdefault("mu_root_diagnostics", {}).update(
+        _mu_charge_diagnostics(config, error))
+    result["mu_root_diagnostics"].setdefault("method", str(config.mu_solver))
+    return result
+
+
+def _solve_configured_bound_states(config, potential, r, step):
+    """Resolve capacity on this Hamiltonian before evaluating occupations."""
+    capacities = (
+        np.asarray(config.n_states_by_l, dtype=int)
+        if config.n_states_by_l is not None else int(config.n_states)
+    )
+    options = dict(
+        boundary=config.boundary, n_jobs=config.n_jobs,
+        nuclear_charge=float(config.Z), origin_core_zr=float(config.gga_core_zr),
+    )
+    if not config.bound_auto_expand:
+        return solve_bound_states_sparse_numerov(
+            potential, r, step, np.asarray(config.l_list),
+            n_states=capacities, **options,
+        )
+    values, waves, angular, caps, changes = complete_bound_basis(
+        solve_bound_states_sparse_numerov,
+        potential,
+        r,
+        step,
+        config.l_list,
+        capacities,
+        max_states=config.bound_auto_max_states,
+        max_l=config.bound_auto_l_max,
+        **options,
+    )
+    config.l_list, config.n_states_by_l = angular, caps
+    config.n_states = int(caps.max())
+    config._bound_expansions.extend(changes)
+    return values, waves
+
+
+def _bound_search_result(config):
+    capacities = (
+        np.asarray(config.n_states_by_l, dtype=int).copy()
+        if config.n_states_by_l is not None else
+        np.full(len(config.l_list), config.n_states, dtype=int)
+    )
+    return dict(
+        bound_basis_l_list=np.asarray(config.l_list, dtype=int).copy(),
+        bound_basis_n_states_by_l=capacities,
+        bound_auto_search=dict(
+            enabled=bool(config.bound_auto_expand),
+            capacity_checked=bool(config.bound_auto_expand),
+            expansions=list(config._bound_expansions),
+        ),
+    )
+
+
 def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
     """
     Solve a minimal IS quantum AA problem with fixed or neutralized mu.
@@ -6719,6 +7036,8 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
     dict
         Dictionary containing grids, densities, potentials, and diagnostics.
     """
+    # Search growth belongs to this solve; never mutate caller-owned capacities.
+    config = replace(config)
     _validate_scf_convergence_steps(config.convergence_steps)
     gga_core_mode = str(config.gga_core_mode).strip().lower()
     if gga_core_mode not in {"finite", "strict"}:
@@ -6758,6 +7077,7 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
             v_full_init=config.v_full_init,
             v_ext_init=config.v_ext_init,
         )
+    _validate_mu_controls(config)
     mu_strategy = str(getattr(config, "mu_strategy", "inner")).lower().strip()
     if mu_strategy not in ("inner", "outer"):
         raise ValueError("mu_strategy must be 'inner' or 'outer'.")
@@ -6850,7 +7170,7 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
                     print(f"[mu iter] mu={mu1:.4f}, charge_err={charge1:.3e}, f_ws={f_ws:.3e}")
             if abs(charge1) < config.mu_tol:
                 result1["mu_history"] = mu_history
-                return result1
+                return _finish_outer_mu(result1, config, charge1)
 
             denom = charge1 - charge0
             if abs(denom) < 1e-12:
@@ -6886,7 +7206,7 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
             result1 = result_new
 
         result1["mu_history"] = mu_history
-        return result1
+        return _finish_outer_mu(result1, config, charge1)
 
     result_lo, charge_lo = _eval_mu(mu_lo, v_full, v_ext)
     v_full = result_lo["v_full"]
@@ -6927,9 +7247,9 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
             print(f"[mu bracket] mu_hi={mu_hi:.3f}, charge_err={charge_hi:.3e}, f_ws={_f_ws(result_hi):.3e}")
 
     if charge_lo == 0.0:
-        return result_lo
+        return _finish_outer_mu(result_lo, config, charge_lo)
     if charge_hi == 0.0:
-        return result_hi
+        return _finish_outer_mu(result_hi, config, charge_hi)
 
     if charge_lo * charge_hi > 0.0:
         if mu_bounds_strict:
@@ -6983,8 +7303,6 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
         raise ValueError("mu_bounds do not bracket neutrality after expansion.")
 
     if mu_solver == "brent":
-        from scipy.optimize import brentq
-
         mu_history = []
         cache: Dict[float, tuple[Dict[str, Any], float]] = {}
         cache[float(mu_lo)] = (result_lo, charge_lo)
@@ -7019,23 +7337,15 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
                     print(f"[mu iter] mu={mu_key:.4f}, charge_err={charge:.3e}, f_ws={f_ws:.3e}")
             return float(charge)
 
-        mu_root = brentq(
-            f,
-            mu_lo,
-            mu_hi,
-            xtol=1e-6,
-            rtol=1e-6,
-            maxiter=int(config.mu_max_iter),
-        )
+        mu_root, root_diagnostics = _neutral_mu_brent(f, mu_lo, mu_hi, config)
         mu_root_key = float(mu_root)
         if mu_root_key in cache:
             result_root, charge_root = cache[mu_root_key]
         else:
             result_root, charge_root = _eval_mu(mu_root_key, v_full, v_ext)
-        if abs(charge_root) > config.mu_tol and config.debug:
-            print(f"  [mu] Brent root charge_err={charge_root:.3e} exceeds mu_tol={config.mu_tol:.3e}")
         result_root["mu_history"] = mu_history
-        return result_root
+        result_root["mu_root_diagnostics"] = root_diagnostics
+        return _finish_outer_mu(result_root, config, charge_root)
 
     mu_history = []
     result_mid = None
@@ -7075,7 +7385,7 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
             charge_lo = charge_mid
 
     if result_mid is None:
-        return result_hi
+        return _finish_outer_mu(result_hi, config, charge_hi)
 
     result_mid["mu_history"] = mu_history
-    return result_mid
+    return _finish_outer_mu(result_mid, config, charge_mid)

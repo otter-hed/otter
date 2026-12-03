@@ -36,7 +36,7 @@
     "version": "0.3.0",
     "git_commit": "32e3a3616667c23baf35b3b2f8a991bbb4c4688c",
     "worktree_clean_at_generation": false,
-    "script_relative_path": "docs/examples/plot_al_full_workflow.py",
+    "script_relative_path": "benchmarks/runners/regenerate_al_full_workflow.py",
     "script_sha256": "3a5e4b9909838cd28a73d656f8001a80ebf23fd80befd182a2e00ad881f4b695",
     "notebook_sha256": "0337a99ef4da50a8c166c0bdaabf1ad07b6cae47c7b39dd44fc95c0790be2765",
     "source_sha256": {
@@ -87,7 +87,7 @@
     },
     "generated_at_utc": "2026-09-10T17:24:06.832926+00:00",
     "note": "One default-config Colab solve; identical gallery configuration and plotted arrays verified. Dirty source identified by hashes, not HEAD alone.",
-    "script_sha256_current": "40c388d3ce549c82314efa03b57a03a9008076f4be5a27c7f0684d746801fbb3",
+    "script_sha256_current": "4890fa51f379a872ea913de9956d1d93ad98144f98b1e5c0ff49d47355e7f73a",
     "interface_documentation_update": "Revise the species-access explanation only. Executable code, generation hashes and numerical data are unchanged.",
     "access_only_update": "Use the unified electronic species access path. Calculation inputs, figure construction, generation hashes and numerical data are unchanged.",
     "display_only_update": "Removed the backend-name display filter; calculation and figure construction unchanged. Generation hashes and numerical data retained.",
@@ -95,7 +95,8 @@
     "species_axis_migration": {
       "previous_current_sha256": "d26226e5d9a67bf1bb4a693c9faee4493d20c4cf393abe138d2d798fbbe1c70c",
       "change": "Update species/pair indexing and API documentation. Numerical settings, plotted values, recorded output and generation provenance are unchanged."
-    }
+    },
+    "script_relative_path_at_generation": "docs/examples/plot_al_full_workflow.py"
   },
   "configuration": {
     "temperature_ev": 1.0,

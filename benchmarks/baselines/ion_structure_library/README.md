@@ -20,8 +20,7 @@ Run the fast, offline comparison with:
 python benchmarks/runners/plot_ion_structure_library.py
 ```
 
-To stage an expensive fresh calculation without changing these accepted
-files:
+To recalculate the benchmark and write a separate set of output files:
 
 ```bash
 python benchmarks/runners/regenerate_ion_structure_library.py
@@ -35,7 +34,5 @@ kept under the candidate output's `md_work` directory.  Edit
 `STATE_GROUPS_TO_RUN = ("be_wunsch",)` in the producer to recompute only this
 case.  Accepted baselines are never overwritten by that script.
 
-The generated literature overlays are validation aids, not a claim that every
-reference method is expected to coincide with Otter.  See the adjacent
-reference-data package for citation, units, exclusions, and the public-release
-source and reuse notice.
+The reference-data manifest lists the source, units and reuse conditions for
+each comparison curve.

@@ -1,6 +1,8 @@
 Workflow results and portable NPZ files
 =======================================
 
+.. py:module:: otter.io.state
+
 :func:`otter.solve_plasma_workflow` returns electronic results and, when
 ``ion_temperature_ev`` is set, QOZ/HNC results. Convergence diagnostics are
 included in each result. :func:`otter.save_plasma_state` exports selected
@@ -235,7 +237,7 @@ Profiles use the same indexing for any composition:
        n_i_bulk = ion["n_i"][i]
        n_i_cell = ion["n_i_aa"][i]
 
-``n_i`` contains bulk partial ion densities; ``n_i_aa`` contains the inverse
+``n_i`` gives the bulk number density of each ion species. ``n_i_aa`` contains the inverse
 AA-cell volumes. They need not coincide in a mixture. ``zstar`` uses the latter.
 Per-species charge-normalization diagnostics in ``charge_fix`` also have shape
 ``(N_s,)``. Global HNC convergence flags and residuals remain scalars.
@@ -387,7 +389,7 @@ with the same ionic grids.
 
 ``multiply_fd=True`` multiplies the wavefunction amplitude by the FD factor,
 not its square root. It affects the returned wavefunctions only; stored
-wavefunctions, ionic densities and AA threshold status are unchanged. For matched
+wavefunctions, the electron densities assigned to the orbitals and the AA threshold status are unchanged. For matched
 shallow states, normalization includes the analytic exterior tail; the
 exported radial interval alone need not contain unit probability.
 
@@ -427,7 +429,7 @@ The ``orbital_densities`` group adds orbital profiles to the electronic summary:
    )
    state = load_plasma_state("Al_orbitals.npz")
 
-The file stores unweighted :math:`R_{nl}`. Ionic densities include FD,
+The file stores unweighted :math:`R_{nl}`. Orbital electron densities include FD,
 degeneracy, :math:`M(E)`, and :math:`f_{\rm cut}`. Display factors are excluded.
 Per-level form factors are produced on the original full QOZ grid before
 any export window is applied; loading reads the stored values directly.
@@ -475,7 +477,7 @@ are exported within their numerical bound grid. TF has no orbital fields;
 per-level form factors require an ionic grid.
 
 Plotting code is included in ``examples/bound_orbitals.py`` (in-memory arrays)
-and ``docs/examples/plot_al_full_workflow.py`` (standard NPZ export).
+and ``examples/runners/plot_al_full_workflow.py`` (standard NPZ export).
 
 Export profiles
 ---------------
@@ -633,6 +635,50 @@ threshold status as applicable). A successful load validates the file, not
 the physical accuracy of the calculation. ``solver_history`` exports HNC
 correlations and residual history, not the complete electronic SCF trajectory.
 
+Every profile retains recorded final matching-window and bound-search
+diagnostics in each electronic convergence entry. These include actual
+angular channels and capacities, saturation and automatic expansion records.
+Missing legacy evidence stays ``None``. Native full/external NPZ files also
+preserve available diagnostics in ``meta_json``. Exporting or loading a
+partial bound spectrum does not qualify it for production ion structure.
+
+To inspect a portable NPZ:
+
+.. code-block:: python
+
+   import json
+   from otter import load_plasma_state
+
+   state = load_plasma_state("state.npz")
+   meta = json.loads(state["metadata_json"].item())
+   for aa in meta["convergence"]["electronic"]:
+       print(aa["species"], aa["stage2_converged"], aa.get("external_converged"))
+       print(aa.get("full_resonance_peaks"), aa.get("pa_charge_residual"))
+
+Each entry reports the recorded iteration counts and last relative density
+and potential changes (``full_final_dn_rel``, ``full_final_dv_rel`` and their
+``ext_`` counterparts). ``cont_stage2_e_max_final`` gives the actual cutoff in Ha.
+The box radius (``r_max_bohr``) and resolved full and external propagation cutoffs
+(``full_r_dft_max_bohr``, ``ext_r_dft_max_bohr``) are in Bohr.
+``mu_charge_residual_e`` measures the full neutrality-root error in electrons.
+``full_resonance_peaks`` lists the SCF channel, seed, peak energy and FWHM
+(energies in Ha). ``full_resonance_undersampled_l`` lists eligible channels
+with too few samples to search. An empty peak list with an empty undersampled
+list records a completed search with zero detections. A missing list
+or unresolved width means the measurement is unavailable.
+These SCF values are measured on the solver's own mesh. The
+:ref:`independently sampled spectrum <resonance-spectrum-npz>` records its
+measurements separately on finer energy grids.
+
+For a paired solve, ``q_pa_all`` integrates the full density minus the external
+density over the native box. ``pa_charge_residual`` gives this integral minus
+the nuclear charge in electrons. It is a finite-box diagnostic. With
+``ext_enabled=False`` the PA charge is undefined, even if a legacy file
+contains external placeholder arrays. Portable metadata then gives
+``None`` and native numeric PA fields use NaN. Older archives may omit fields.
+Direct AA files store diagnostics in ``meta_json``. For native mixture files,
+decode ``meta_json`` and read ``electronic_convergence`` by element.
+
 .. _species-and-pair-axes:
 
 Portable species and pair axes
@@ -776,6 +822,16 @@ the ionic partition is not the same split.
 The direct positive-energy A3 density can have a shorter numerical domain.
 Its grid and values are stored in ``species_i_n_free_r_bohr`` and
 ``species_i_n_free_r``.
+
+Density of states
+-----------------
+
+The ``electronic_spectra`` group saves each species' available SCF spectra
+on their native energy grids. For example, ``species_0_dos_cont_ws_energy_ha``
+and ``species_0_dos_cont_ws`` give the continuum energy (Ha) and DOS inside
+the Wigner–Seitz sphere (states/Ha). A calculation with independently sampled
+resonance windows can save their DOS and phases together with the full state;
+see :ref:`resonance-spectrum-npz`.
 
 Bound levels and orbital densities
 ----------------------------------

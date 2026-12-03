@@ -151,10 +151,11 @@ def test_bisection_retains_a_sampled_physical_pi_wide_resonance(monkeypatch):
     assert meta["n_windows"] > 0
 
 
-def test_phase_root_scout_integrates_subgrid_l1_resonance(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("ell", [1, 2, 3, 4])
+def test_phase_root_scout_integrates_subgrid_resonance(
+    monkeypatch: pytest.MonkeyPatch, ell: int,
 ) -> None:
-    """A narrow l=1 peak between all base nodes agrees with a dense reference."""
+    """A narrow p, d, f or g peak agrees with a dense reference."""
     e_root = 0.531234
     gamma = 1.0e-5
     strength = 0.4
@@ -162,19 +163,21 @@ def test_phase_root_scout_integrates_subgrid_l1_resonance(
     def evaluator(energy: float, l_max: int):
         lorentzian = (gamma / np.pi) / ((energy - e_root) ** 2 + gamma**2)
         phases = np.zeros(l_max + 1)
-        # sin(2 delta_1) changes sign smoothly at the Breit-Wigner centre.
-        phases[1] = np.arctan2(gamma, e_root - energy)
+        # The selected angular channel crosses pi/2 at the resonance centre.
+        phases[ell] = np.arctan2(gamma, e_root - energy)
         return 1.0 + strength * lorentzian, phases
 
     plain, plain_meta = _run_synthetic(
         monkeypatch,
         evaluator,
         adaptive_mode="simpson",
+        l_max=ell,
     )
     caught, caught_meta = _run_synthetic(
         monkeypatch,
         evaluator,
         adaptive_mode="phase-root",
+        l_max=ell,
         resonance_theta_root_tol=1.0e-10,
         resonance_theta_refine_depth=22,
     )
@@ -191,7 +194,7 @@ def test_phase_root_scout_integrates_subgrid_l1_resonance(
     assert abs(caught_value - reference) / reference < 3.0e-3
     assert int(caught_meta["theta_candidates"]) >= 1
     assert len(caught_meta["theta_roots"]) == 1
-    assert int(caught_meta["theta_roots"][0]["l"]) == 1
+    assert int(caught_meta["theta_roots"][0]["l"]) == ell
     assert abs(float(caught_meta["theta_roots"][0]["energy"]) - e_root) < 1.0e-8
     assert int(caught_meta["n_eval"]) > int(plain_meta["n_eval"])
 
@@ -253,6 +256,71 @@ def test_phase_root_scout_rejects_equivalent_pi_phase_branch(
     assert float(value[0]) == pytest.approx(1.0)
     assert meta["theta_roots"] == []
     assert bool(meta["theta_fallback"])
+
+
+@pytest.mark.parametrize("background", [-1.1, -0.6, 0.6, 1.1])
+def test_density_peak_recovers_phase_roots_hidden_by_background(
+    monkeypatch, background,
+):
+    """A background phase can put both invariant zeros inside one scout cell."""
+    center, gamma = 0.531234, 1e-5
+
+    def spectrum(energy, l_max):
+        phases = np.zeros(l_max + 1)
+        phases[2] = background + np.arctan2(gamma, center-energy)
+        return 1 + .4*gamma/np.pi/((energy-center)**2+gamma**2), phases
+
+    value, meta = _run_synthetic(monkeypatch, spectrum, adaptive_mode="phase-root")
+    assert len(meta["theta_roots"]) == 1
+    root = meta["theta_roots"][0]
+    assert root["l"] == 2
+    expected = center - gamma*np.tan(background)
+    assert root["energy"] == pytest.approx(expected, abs=1e-8)
+    assert value[0] == pytest.approx(1.4, rel=4e-3)
+    assert meta["theta_density_peak_evals"] <= 32
+
+
+def test_density_peak_scout_adds_no_work_to_monotone_spectrum(monkeypatch):
+    def spectrum(energy, l_max):
+        return np.sqrt(energy), np.zeros(l_max+1)
+
+    _, meta = _run_synthetic(monkeypatch, spectrum, adaptive_mode="phase-root")
+    assert meta["theta_density_peak_evals"] == 0
+    assert meta["theta_density_peak_candidates"] == 0
+    assert meta["theta_roots"] == []
+    assert bool(meta["theta_fallback"])
+
+
+def test_detected_root_partition_keeps_smooth_gap_accuracy(monkeypatch):
+    """A resolved phase crossing must not leave low-order spectral gaps."""
+    def spectrum(energy, l_max):
+        phases = np.zeros(l_max + 1)
+        phases[2] = np.arctan2(.005, .531234 - energy)
+        return 1 + energy**7, phases
+
+    density, meta = _run_synthetic(
+        monkeypatch, spectrum, adaptive_mode="phase-root", e_tol=.1,
+    )
+    expected = 1 + (1.1**8 - .1**8)/8
+    assert len(meta["theta_roots"]) == 1
+    assert meta["quadrature_rule"] == "accepted_gauss8_panels"
+    assert meta["quadrature_panels"] == []
+    assert density[0] == pytest.approx(expected, abs=1e-12)
+
+
+def test_smooth_spectrum_keeps_gauss_accuracy_without_a_root(monkeypatch):
+    """An absent resonance must not select a lower-order density integral."""
+    def spectrum(energy, l_max):
+        return 1 + energy**7, np.zeros(l_max + 1)
+
+    density, meta = _run_synthetic(
+        monkeypatch, spectrum, adaptive_mode="phase-root", e_tol=.1,
+    )
+    expected = 1 + (1.1**8 - .1**8)/8
+    assert meta["theta_roots"] == []
+    assert meta["theta_density_peak_evals"] == 0
+    assert meta["quadrature_rule"] == "accepted_gauss8_panels"
+    assert density[0] == pytest.approx(expected, abs=1e-12)
 
 
 def test_density_only_zero_potential_omits_noisy_regular_roots(monkeypatch):

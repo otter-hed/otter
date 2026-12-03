@@ -108,7 +108,8 @@ def test_workflow_normalizes_vmhnc_and_rejects_mixture_use() -> None:
     )
     assert cfg.hnc_bridge_model == "rosenfeld_ashcroft"
     assert "RosenfeldAshcroft1979" in cfg.citation_keys
-    assert "LadoFoilesAshcroft1983" in cfg.citation_keys
+    assert "Rosenfeld1986" in cfg.citation_keys
+    assert "LadoFoilesAshcroft1983" not in cfg.citation_keys
     assert "Faussurier2004" in cfg.citation_keys
     assert "Wertheim1963" in cfg.citation_keys
     assert "Thiele1963" in cfg.citation_keys

@@ -1,7 +1,7 @@
 # CH1.36 complete mixture-workflow example
 
 This directory contains the checksum-gated, current-Otter result displayed by
-`docs/examples/plot_ch136_mixture_workflow.py`.
+`examples/runners/plot_ch136_mixture_workflow.py`.
 
 - composition: CH1.36
 - mass density: 5 g/cc
@@ -10,10 +10,12 @@ This directory contains the checksum-gated, current-Otter result displayed by
 - ion structure: multicomponent QOZ/HNC
 - response: finite-temperature Lindhard with Chabrier (1990) LFC
 
-The archive contains only Otter-computed arrays and scalar audits. It contains
-no digitized or third-party numerical data. Set
-`OTTER_RECOMPUTE_CH136_EXAMPLE=1` when running the gallery script to reproduce
-the result in `benchmarks/outputs/ch136_mixture_workflow_100kk/recomputed`.
+The archive contains the calculated structure factors, pair distributions and
+convergence diagnostics. Run `python benchmarks/runners/regenerate_ch136_workflow.py`
+from the repository root to regenerate the archive under
+`benchmarks/outputs/ch136_mixture_workflow_100kk/recomputed/`. The public
+example `examples/runners/plot_ch136_mixture_workflow.py` calculates the same
+thermodynamic state and plots its partial correlations.
 
 Method references:
 

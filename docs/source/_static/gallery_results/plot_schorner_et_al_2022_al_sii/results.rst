@@ -1,10 +1,10 @@
 .. Recorded validation output; presentation only, not solver input.
 
 .. image:: /_static/gallery_results/plot_schorner_et_al_2022_al_sii/figure_001.svg
-   :alt: Recorded result for plot_schorner_et_al_2022_al_sii
+   :alt: Aluminium ion structure factors for two states and two exchange-correlation models.
 
-Recorded terminal output
-~~~~~~~~~~~~~~~~~~~~~~~~
+Numerical results
+~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 

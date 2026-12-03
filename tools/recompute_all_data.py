@@ -29,6 +29,14 @@ class Task:
 
 
 TASKS: dict[str, Task] = {
+    "iron_resonance_dos": Task(
+        "examples/runners/plot_iron_resonance_dos.py", {},
+        ("benchmarks/outputs/iron_resonance_dos",),
+    ),
+    "carbon_resonance_dos": Task(
+        "benchmarks/runners/check_carbon_resonance.py", {},
+        ("benchmarks/outputs/carbon_resonance_dos",),
+    ),
     "doppner_be_ionization": Task(
         "benchmarks/runners/regenerate_doppner_2023_be_ionization.py",
         {},
@@ -50,21 +58,18 @@ TASKS: dict[str, Task] = {
         ("benchmarks/outputs/al_qm_tf/recomputed",),
     ),
     "al_rayleigh": Task(
-        "docs/examples/plot_al_rayleigh_weight.py",
-        {"OTTER_RECOMPUTE_AL_RAYLEIGH": "1"},
+        "benchmarks/runners/al_rayleigh_weight_records.py",
+        {},
         ("benchmarks/outputs/al_rayleigh_weight_10ev/recomputed",),
     ),
     "argha_carbon_sii": Task(
-        "benchmarks/examples/plot_argha_roy_carbon_sii.py",
+        "benchmarks/runners/argha_roy_carbon_sii_records.py",
         {"OTTER_RECOMPUTE_ARGHA_CARBON": "1"},
         ("benchmarks/outputs/argha_roy_carbon_sii/gallery_recomputed",),
     ),
     "carbon_ionization_levels": Task(
-        "benchmarks/examples/plot_bethkenhagen_et_al_2020_carbon_ionization.py",
-        {
-            "OTTER_RECOMPUTE_CARBON_IONIZATION": "1",
-            "OTTER_REUSE_ACCEPTED_CARBON_IONIZATION": "0",
-        },
+        "examples/runners/plot_carbon_ionization_levels.py",
+        {},
         ("benchmarks/outputs/carbon_ionization_levels",),
     ),
     "carbon_lfc": Task(
@@ -85,8 +90,8 @@ TASKS: dict[str, Task] = {
         ("benchmarks/outputs/ch2_hnc_md/hnc_recomputed",),
     ),
     "ch136_workflow": Task(
-        "docs/examples/plot_ch136_mixture_workflow.py",
-        {"OTTER_RECOMPUTE_CH136_EXAMPLE": "1"},
+        "benchmarks/runners/regenerate_ch136_workflow.py",
+        {},
         ("benchmarks/outputs/ch136_mixture_workflow_100kk/recomputed",),
     ),
     "ion_structure_library": Task(
@@ -98,9 +103,8 @@ TASKS: dict[str, Task] = {
         ("benchmarks/outputs/ion_structure_library/recomputed",),
     ),
     "johnson_al": Task(
-        "benchmarks/examples/plot_johnson_et_al_2025_two_temperature_al.py",
+        "benchmarks/runners/johnson_et_al_2025_two_temperature_al_records.py",
         {
-            "OTTER_RECOMPUTE_JOHNSON_AL": "1",
             "OTTER_RUN_JOHNSON_SAME_POTENTIAL_MD": "0",
         },
         (
@@ -109,26 +113,24 @@ TASKS: dict[str, Task] = {
         ),
     ),
     "schorner_al_sii": Task(
-        "benchmarks/examples/plot_schorner_et_al_2022_al_sii.py",
+        "benchmarks/runners/schorner_et_al_2022_al_sii_records.py",
         {
-            "OTTER_RECOMPUTE_SCHORNER_AL": "1",
             "OTTER_RUN_SCHORNER_SAME_POTENTIAL_MD": "0",
         },
         ("benchmarks/outputs/" "schorner_et_al_2022_al_sii/gallery_recomputed",),
     ),
     "starrett_fig3": Task(
-        "benchmarks/examples/plot_starrett_et_al_2014_mixtures_fig3.py",
-        {"OTTER_RECOMPUTE_STARRETT_FIG3": "1"},
+        "benchmarks/runners/gallery/plot_starrett_et_al_2014_mixtures_fig3.py",
+        {},
         ("benchmarks/outputs/" "starrett_et_al_2014_mixtures_fig3/gallery_recomputed",),
     ),
     "starrett_saumon_electronic": Task(
-        "benchmarks/examples/plot_starrett_saumon_2013_electronic.py",
-        {"OTTER_RECOMPUTE_STARRETT_SAUMON_ELECTRONIC": "1"},
+        "benchmarks/runners/starrett_saumon_2013_electronic_records.py", {},
         ("benchmarks/outputs/starrett_saumon_2013_electronic",),
     ),
     "starrett_single_species": Task(
-        "benchmarks/examples/plot_starrett_single_species_2013_2014.py",
-        {"OTTER_RECOMPUTE_STARRETT_SINGLE": "1"},
+        "benchmarks/runners/starrett_single_species_2013_2014_records.py",
+        {},
         ("benchmarks/outputs/" "starrett_single_species_2013_2014/gallery_recomputed",),
     ),
 }

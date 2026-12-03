@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -55,6 +57,51 @@ def test_main_extends_a_changed_density_grid_incrementally(
     module.main()
 
     assert observed == [staged_state, staged_state]
+
+
+def test_carbon_export_records_the_configured_b3_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _load_example_module()
+    configure = module._configuration
+    monkeypatch.setattr(
+        module,
+        "_configuration",
+        lambda rho: replace(configure(rho), b3_tail_model="three_column"),
+    )
+    monkeypatch.setattr(module, "DENSITIES_G_CC", np.array([1.0, 2.0]))
+    monkeypatch.setattr(module, "MAX_STATE_WORKERS", 1)
+    monkeypatch.setattr(module, "REUSE_ACCEPTED_POINTS_WHEN_RECOMPUTING", False)
+    monkeypatch.setattr(module, "RESUME_LOCAL_RESULTS", False)
+    monkeypatch.setattr(module, "POINT_CACHE_DIR", tmp_path / "points")
+    monkeypatch.setattr(module, "CANDIDATE_PATH", tmp_path / "carbon.npz")
+    monkeypatch.setattr(
+        module,
+        "_solve_density",
+        lambda rho: {
+            "rho_g_cc": rho,
+            "zbar": 4.0,
+            "zstar": 4.0,
+            "mu_ha": -1.0,
+            "continuum_edge_ha": 0.0,
+            "threshold_status": "resolved",
+            "threshold_representation": "finite_dirichlet_box",
+            "levels_ev": {"1s": -10.0},
+            "level_q_ion_ws": {"1s": 2.0},
+            "elapsed_s": 0.0,
+            "stage2_converged": True,
+            "stage2_error": 1e-8,
+            "stage2_iters": 12,
+            "point_source": "fresh_otter_solve",
+        },
+    )
+
+    module._compute_and_stage()
+
+    with np.load(tmp_path / "carbon.npz", allow_pickle=False) as archive:
+        assert archive["b3_tail_model"].item() == "three_column"
+    manifest = json.loads((tmp_path / "carbon.manifest.json").read_text())
+    assert manifest["configuration"]["b3_tail_model"] == "three_column"
 
 
 def test_failed_point_cache_keeps_nonconvergence_out_of_aa_results(

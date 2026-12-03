@@ -22,20 +22,27 @@ Use the workflow functions below to calculate electronic and ionic structure.
    load_plasma_state
    bound_wavefunctions
    ion_orbital_form_factors
+   rayleigh_weight
+
+.. autofunction:: otter.io.save_npz_atomic
+
+For repeated ion-temperature calculations on one mixture electronic state:
+
+.. currentmodule:: otter.workflows
+
+.. autosummary::
+   :toctree: ../_autosummary
+
+   PreparedMulticomponentIonStructure
+   prepare_multicomponent_ion_structure_from_electronic_result
 
 Workflow results and state files
 --------------------------------
 
-.. important::
-
-   **Access calculated arrays:**
-   :doc:`Workflow results and portable NPZ files
-   <../user_guide/state_exports>` is the canonical field reference.  It gives
-   in-memory and NPZ examples, species/pair indexing, shapes, units, metadata,
-   electronic profiles and levels, :math:`q(k)`, :math:`f(k)`, response and
-   LFC arrays, :math:`V_{Ie}(k)`, :math:`V_{ee}(k)`, :math:`V_{ab}(k)`,
-   :math:`g_{ab}(r)`, and :math:`S_{ab}(k)`, where :math:`a,b` label ionic
-   species.
+:doc:`Workflow results and portable NPZ files <../user_guide/state_exports>`
+lists field names, units, array dimensions and species indices. It shows how
+to read electron densities, form factors, pair potentials and correlation
+functions from a workflow result or a saved state.
 
 The stable state-file interface offers selective electronic-summary,
 electronic-level, ion-structure, and complete profiles.  The complete profile
@@ -50,6 +57,20 @@ response and LFC, interaction channels, :math:`V_{ab}`, :math:`g_{ab}`, and
 
    build_state_arrays
    validate_state_arrays
+
+Average-atom configuration
+--------------------------
+
+Use the :doc:`quantum defaults and overrides <../user_guide/quantum_defaults>`
+for parameter names, units and the resolved defaults of the full and external solves.
+
+.. currentmodule:: otter.electronic
+
+.. autosummary::
+   :toctree: ../_autosummary
+   :template: autosummary/aa_config.rst
+
+   FullExternalConfig
 
 Parameter-grid calculations
 ---------------------------
@@ -68,9 +89,8 @@ See :doc:`../user_guide/parameter_grids` for the file layout and examples.
 Scientific plotting
 -------------------
 
-Otter provides one shared Matplotlib style and a dual web/slide export path.
-By default :func:`save_figure` writes both a high-resolution PNG and an
-editable vector PDF.
+Use :func:`otter.plotting.style_context` to apply the figure style and
+:func:`otter.plotting.save_figure` to save a 300 dpi PNG and a vector PDF.
 
 .. currentmodule:: otter.plotting
 
@@ -83,6 +103,14 @@ editable vector PDF.
    grid_figsize
    add_panel_label
    save_figure
+
+.. py:data:: PALETTES
+
+   Named colour sequences accepted by the plotting style.
+
+.. py:data:: FIGURE_SIZES
+
+   Named figure dimensions in inches.
 
 Internal modules
 ----------------

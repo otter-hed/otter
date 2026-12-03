@@ -1,25 +1,12 @@
 # Starrett–Saumon single-species Otter baselines
 
-The standalone gallery controller requests both current-Otter QM (KS-DFT)
-and TF calculations for all six thermodynamic states. Eight of twelve
-calculations pass the full/external electronic, threshold-state, HNC, and
-independent transform-closure gates:
+The six equilibrium states cover Fe, H, C and W. Each was calculated with
+Kohn–Sham and Thomas–Fermi electrons. All 12 states in `manifest.json`
+passed the electronic-convergence, threshold-state, HNC and Fourier-transform
+closure checks on a 4096-point QOZ grid before padding.
 
-- Fe 10 eV: TF;
-- H 5 eV: QM and TF;
-- H 172 eV: QM and TF;
-- C 64.64 eV: QM and TF;
-- W 10 eV: TF on an 8192-point QOZ grid.
-
-Fe QM and W 60 eV TF remain above the transform-closure threshold after
-doubling the QOZ grid. W 10/60 eV QM do not reach a physical HNC fixed point.
-Those attempts and their numerical diagnostics are recorded in
-`manifest.json`; no failed iterate is saved as a baseline or plotted.
-
-The reference curves are local numerical extractions from C. E. Starrett and
-D. Saumon, *High Energy Density Physics* **10**, 35–42 (2014), DOI
-[10.1016/j.hedp.2013.12.001](https://doi.org/10.1016/j.hedp.2013.12.001),
-PII `S1574181813001900`.
+For the published figures, radial units and individual curve identifications,
+see the [reference data](../../../src/otter/data/reference_data/starrett_single_species_2013_2014/README.md).
 
 The extracted reference coordinates are published by maintainer decision
 with source attribution and license status `NOASSERTION`; they are not

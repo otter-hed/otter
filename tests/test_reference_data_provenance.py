@@ -37,7 +37,7 @@ def _json(path: Path) -> dict:
 def test_reference_files_are_checksummed_and_release_decision_is_recorded(
     benchmark_id: str,
 ) -> None:
-    directory = ROOT / "benchmarks" / "reference_data" / benchmark_id
+    directory = ROOT / "src" / "otter" / "data" / "reference_data" / benchmark_id
     manifest = _json(directory / "manifest.json")
 
     assert manifest["schema_version"] == "otter_reference_manifest_v1"
@@ -61,7 +61,7 @@ def test_reference_files_are_checksummed_and_release_decision_is_recorded(
 def test_johnson_units_and_accepted_baselines_are_explicit() -> None:
     benchmark_id = "johnson_et_al_2025_two_temperature_al"
     reference = _json(
-        ROOT / "benchmarks" / "reference_data" / benchmark_id / "manifest.json"
+        ROOT / "src" / "otter" / "data" / "reference_data" / benchmark_id / "manifest.json"
     )
     assert reference["publication"]["doi"] == "10.1103/5c29-kdx1"
     assert reference["units"]["column_1"] == "Bohr"
@@ -78,8 +78,7 @@ def test_johnson_units_and_accepted_baselines_are_explicit() -> None:
     manifest = _json(directory / "manifest.json")
     controller = (
         ROOT
-        / "benchmarks"
-        / "examples"
+        / "benchmarks/runners/gallery"
         / "plot_johnson_et_al_2025_two_temperature_al.py"
     )
     assert len(manifest["producer"]["current_controller_sha256"]) == 64
@@ -103,7 +102,7 @@ def test_johnson_baselines_compare_hnc_and_vmhnc_with_dft_md() -> None:
     """Every panel must carry two audited IS closures and a real DFT-MD overlap."""
     benchmark_id = "johnson_et_al_2025_two_temperature_al"
     baseline_dir = ROOT / "benchmarks" / "baselines" / benchmark_id
-    reference_dir = ROOT / "benchmarks" / "reference_data" / benchmark_id
+    reference_dir = ROOT / "src" / "otter" / "data" / "reference_data" / benchmark_id
     manifest = _json(baseline_dir / "manifest.json")
 
     for record in manifest["states"]:
@@ -210,7 +209,7 @@ def test_johnson_baselines_compare_hnc_and_vmhnc_with_dft_md() -> None:
 def test_argha_attribution_uncertainty_and_current_otter_states_are_explicit() -> None:
     benchmark_id = "argha_roy_carbon_sii"
     reference = _json(
-        ROOT / "benchmarks" / "reference_data" / benchmark_id / "manifest.json"
+        ROOT / "src" / "otter" / "data" / "reference_data" / benchmark_id / "manifest.json"
     )
     assert reference["origin_type"] == "author_provided_private_numerical_data"
     assert "Dr. Argha Roy" in reference["attribution"]
@@ -223,8 +222,7 @@ def test_argha_attribution_uncertainty_and_current_otter_states_are_explicit() -
     manifest = _json(directory / "manifest.json")
     controller = (
         ROOT
-        / "benchmarks"
-        / "examples"
+        / "benchmarks/runners/gallery"
         / "plot_argha_roy_carbon_sii.py"
     )
     assert len(manifest["producer"]["current_controller_sha256"]) == 64
@@ -259,7 +257,7 @@ def test_argha_attribution_uncertainty_and_current_otter_states_are_explicit() -
 def test_schorner_bridge_md_baselines_and_ordinate_correction() -> None:
     """The corrected DFT-MD overlay must carry two closures and direct MD S(k)."""
     benchmark_id = "schorner_et_al_2022_al_sii"
-    reference_dir = ROOT / "benchmarks" / "reference_data" / benchmark_id
+    reference_dir = ROOT / "src" / "otter" / "data" / "reference_data" / benchmark_id
     reference = _json(reference_dir / "manifest.json")
     assert reference["publication"]["doi"] == "10.1103/PhysRevB.105.174310"
     assert reference["publication"]["figure"] == "Figure 2"
@@ -283,7 +281,8 @@ def test_schorner_bridge_md_baselines_and_ordinate_correction() -> None:
     controller = ROOT / str(manifest["producer"]["script_relative_path"])
     # This is the controller hash recorded at baseline acceptance, not a
     # demand to rewrite historical provenance whenever its runner is fixed.
-    assert controller.is_file()
+    assert controller.name == "plot_schorner_et_al_2022_al_sii.py"
+    assert (ROOT / "benchmarks/runners/gallery" / controller.name).is_file()
     recorded_hash = manifest["producer"]["current_controller_sha256"]
     assert len(recorded_hash) == 64
     assert all(character in "0123456789abcdef" for character in recorded_hash)

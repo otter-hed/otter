@@ -1,22 +1,20 @@
 {
   "schema_version": "otter_benchmark_manifest_v1",
   "benchmark_id": "starrett_single_species_2013_2014",
-  "title": "Otter QM/TF versus Starrett TF single-species gii",
-  "description": "Six thermodynamic states and twelve current-Otter IS calculations. All QM/TF states pass the electronic, HNC, and transform-closure gates with the default 4096-point radial grid.",
-  "literature_source": {
-    "citation_key": "StarrettSaumon2014",
-    "citation": "C. E. Starrett and D. Saumon, High Energy Density Physics 10, 35-42 (2014)",
-    "doi": "10.1016/j.hedp.2013.12.001",
-    "pii": "S1574181813001900",
-    "url": "https://doi.org/10.1016/j.hedp.2013.12.001"
-  },
+  "title": "Single-species ion pair distributions of Fe, H, C and W",
+  "description": "Kohn–Sham and Thomas–Fermi ion-sphere calculations at six equilibrium states. All twelve calculations passed the electronic and HNC convergence checks and the Fourier-transform closure check on a 4096-point QOZ grid before padding.",
+  "literature_sources": [
+    "StarrettSaumon2013",
+    "StarrettSaumon2013Erratum",
+    "StarrettSaumon2014"
+  ],
   "data_rights": {
     "baseline_origin_type": "project_generated_numerical_output",
     "reference_data_in_separate_package": true,
     "reference_redistribution_status": "published_by_maintainer_with_attribution",
     "reference_license_declared": "NOASSERTION",
     "public_release_gate": "resolved",
-    "reference_manifest": "../../reference_data/starrett_single_species_2013_2014/manifest.json"
+    "reference_manifest": "../../../src/otter/data/reference_data/starrett_single_species_2013_2014/manifest.json"
   },
   "configuration": {
     "structure_model": "IS",

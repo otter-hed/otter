@@ -21,9 +21,7 @@ digitized publication curves (27 pair/state comparisons).
 Run the downloadable benchmark with
 
 ```bash
-python benchmarks/examples/plot_starrett_et_al_2014_mixtures_fig3.py
+python benchmarks/runners/gallery/plot_starrett_et_al_2014_mixtures_fig3.py
 ```
 
-Set `USE_PRECOMPUTED_DATA=False` in that file to run all nine current-Otter
-workflows.  New files are written below `benchmarks/outputs` and do not
-overwrite the bundled results.
+The script calculates all nine workflows and writes the results under `benchmarks/outputs`.

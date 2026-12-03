@@ -1,4 +1,4 @@
-"""SCF must not converge on a free-wave substitute for an interacting state."""
+"""Matching diagnostics remain separate from dn/dv SCF convergence."""
 import numpy as np
 import pytest
 
@@ -47,7 +47,7 @@ def test_guard_damps_whole_potential_without_clipping_or_tail_edit(window):
     np.testing.assert_array_equal(proposal, old+8./r)
 
 
-def test_blocked_guard_is_bounded_and_does_not_certify_convergence(window):
+def test_blocked_guard_is_bounded_and_preserves_potential(window):
     r, params = window
     old, raw = np.zeros_like(r), np.full_like(r, 1e12)
     output, steps = ks._guard_continuum_potential_mix(r, old, raw, raw, .15, params)
@@ -56,21 +56,22 @@ def test_blocked_guard_is_bounded_and_does_not_certify_convergence(window):
 
 
 @pytest.mark.parametrize("mu_mode", ["fixed", "neutral"])
-def test_final_audit_rejects_invalid_window_even_with_small_scf_residual(window, mu_mode):
+def test_final_audit_records_invalid_window_without_revoking_convergence(window, mu_mode):
     r, params = window
     config = ks.KSDTFConfig(Z=4, temperature=1., mu=1., r_ws=1.,
                            mu_mode=mu_mode, continuum_params=params, compute_external=False)
     result = dict(r=r, v_full=np.full_like(r, .3), converged=True,
                   final_state_map_error=1e-10, history=[dict(err=1e-10)])
     ks._audit_continuum_matching(result, config, QuantumContinuumScattering())
-    assert not result["converged"]
-    assert result["scf_stop_reason"] == "continuum_matching_window"
+    assert result["converged"]
+    assert not result["continuum_matching_window_full_valid"]
+    assert "scf_stop_reason" not in result
     assert result["final_state_map_error"] == 1e-10
-    # A later valid potential does not certify a density evaluated on fallback.
+    # A later valid potential does not erase the earlier matching diagnostic.
     result.update(v_full=np.zeros_like(r), converged=True,
                   history=[dict(continuum_matching_window_full_valid=False)])
     ks._audit_continuum_matching(result, config, QuantumContinuumScattering())
-    assert not result["converged"]
+    assert result["converged"]
 
 
 def test_audit_checks_external_but_leaves_ideal_model_unchanged(window):
@@ -84,7 +85,7 @@ def test_audit_checks_external_but_leaves_ideal_model_unchanged(window):
     ks._audit_continuum_matching(result, config, QuantumContinuumScattering())
     assert result["continuum_matching_window_full_valid"]
     assert not result["continuum_matching_window_ext_valid"]
-    assert not result["converged"]
+    assert result["converged"]
 
 
 def test_be65_default_full_scf_does_not_use_free_wave_branch():

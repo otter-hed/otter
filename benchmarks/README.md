@@ -1,24 +1,27 @@
 # Otter benchmarks
 
-Run a gallery's Python script from an installed Otter source checkout to
-calculate its states and export figures. No precomputed Otter NPZ is needed.
-For example:
+Download the runner from a benchmark page and run it with Otter installed.
+To run the same scripts from a source checkout:
 
 ```bash
-poetry run python benchmarks/examples/plot_doppner_2023_be_ionization.py
-poetry run python benchmarks/examples/plot_ch2_hnc_md.py
+poetry run python benchmarks/runners/gallery/plot_doppner_2023_be_ionization.py
+poetry run python benchmarks/runners/gallery/plot_ch2_hnc_md.py
 ```
 
 The second command includes LAMMPS MD and can take hours. LAMMPS and MPI must
 be installed; the Schörner LDA/PBE comparison also needs the Libxc extra.
-Each script's input block describes physical states and numerical controls.
-AA calculations retain the one-continuum-worker default.
+The input block gives the composition, density, temperatures and solver options.
+
+The Schörner, Argha Roy and single-species Starrett runners save new numerical
+results in the benchmark output directory under `states/`. Their batch producers
+write the checksummed candidate archives under `gallery_recomputed/`.
 
 ## Directory layout
 
-- `reference_data/`: cited literature coordinates and attribution manifests.
-- `examples/`: runnable calculation-and-plotting gallery scripts.
-- `runners/`: shared producers and local review utilities used by those scripts.
+- `src/otter/data/reference_data/` (in the Otter package): cited literature coordinates and attribution manifests.
+- `examples/`: scientific descriptions for the benchmark pages.
+- `runners/gallery/`: the standalone scripts linked on those pages.
+- `runners/`: batch calculation and review tools.
 - `outputs/`: locally generated numerical results, logs and figures (not public).
 - `baselines/`: private accepted numerical archives and provenance for development.
 
@@ -36,13 +39,18 @@ recalculation tasks, and `--only <name>` to select a task. This command produces
 candidate datasets; gallery scripts also render their figures. See
 [`tools/README.md`](../tools/README.md) for data promotion and documentation tools.
 
-MD producers use `tools/otter_lammps_md.py`, supporting single and multiple
-species, all pair potentials, runnable LAMMPS input, trajectories, RDF,
-density-mode structure factors, uncertainty and timing records. CH2's public
-driver is `tools/reproduce_ch2_hnc_md.py`.
+Run `poetry run pytest -q benchmarks/runners/test_resonance_workflows.py`
+to check hydrogen state reuse, DOS archiving and the iron resonance on two
+energy meshes. The independent carbon peak benchmark runs with
+`poetry run python benchmarks/runners/check_carbon_resonance.py`.
+
+The CH₂ runner uses `otter.ionic.md` to sample the Otter pair potentials
+with LAMMPS and calculate partial radial distribution functions and static
+structure factors. Run `benchmarks/runners/gallery/plot_ch2_hnc_md.py` to
+reproduce the comparison.
 
 Literature-derived data are not covered by Otter's software license unless
-their manifest explicitly says otherwise. Check `reference_data/README.md`
+their manifest explicitly says otherwise. Check the [reference-data notice](../src/otter/data/reference_data/README.md)
 and each dataset's attribution/reuse notice.
 
 Solver profiling and exploratory diagnostics belong in `tools/diagnostics/`,

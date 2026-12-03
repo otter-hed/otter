@@ -12,6 +12,7 @@ from functools import lru_cache
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import time
 from typing import Any
@@ -19,6 +20,11 @@ from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
 
+from otter.io.files import (
+    load_npz,
+    repository_root as _repository_root,
+    sha256_file as _sha256,
+)
 from otter.electronic import FullExternalConfig, solve_full_only
 from otter.numerics.constants import HA_TO_EV
 from otter.plotting import PALETTES, grid_figsize, save_figure, style_context
@@ -31,107 +37,20 @@ from otter.plotting import PALETTES, grid_figsize, save_figure, style_context
 # reuse below ensures that only densities absent from the accepted scan/cache
 # are calculated.
 RECOMPUTE_WITH_OTTER = True
-if os.environ.get("OTTER_RECOMPUTE_CARBON_IONIZATION", "0") == "1":
-    RECOMPUTE_WITH_OTTER = True
 RETRY_NONCONVERGED_POINTS = (
     os.environ.get("OTTER_RETRY_NONCONVERGED_CARBON_IONIZATION", "0") == "1"
 )
 
-ELEMENT = "C"
-TEMPERATURE_EV = 100.0
-# This user-editable grid is deliberately denser where shallow-state branches
-# change rapidly.  Points already present in the accepted scan are reused;
-# only newly requested densities are calculated.  The grid diagnoses
-# finite-grid level disappearance rather than an exact ionization threshold.
-DENSITIES_G_CC = np.asarray(
-    (
-        0.10,
-        0.15,
-        0.20,
-        0.25,
-        0.30,
-        0.35,
-        0.40,
-        0.45,
-        0.50,
-        0.55,
-        0.60,
-        0.65,
-        0.70,
-        0.75,
-        0.80,
-        0.90,
-        1.00,
-        1.05,
-        1.10,
-        1.15,
-        1.20,
-        1.25,
-        1.30,
-        1.40,
-        1.50,
-        1.60,
-        1.70,
-        1.80,
-        1.90,
-        2.00,
-        2.10,
-        2.20,
-        2.30,
-        2.35,
-        2.40,
-        2.50,
-        2.55,
-        2.60,
-        2.70,
-        2.80,
-        2.90,
-        3.00,
-        3.20,
-        3.50,
-        3.80,
-        4.00,
-        4.10,
-        4.20,
-        4.30,
-        4.40,
-        4.50,
-        4.60,
-        4.70,
-        4.80,
-        4.90,
-        5.00,
-        5.20,
-        5.40,
-        5.50,
-        5.60,
-        5.80,
-        6.00,
-        8.00,
-        10.0,
-        15.0,
-        20.0,
-        30.0,
-        50.0,
-        75.0,
-        100.0,
-        116.0,
-        136.0,
-        150.0,
-        185.0,
-        200.0,
-        216.0,
-        250.0,
-        270.0,
-        300.0,
-        320.0,
-        350.0,
-        370.0,
-        400.0,
-        450.0,
-    ),
-    dtype=float,
+ROOT = _repository_root(globals().get("__file__"))
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+
+from examples.runners.plot_carbon_ionization_levels import (
+    RHO_VALUES_G_CC as GALLERY_DENSITIES, ELEMENT, TE_EV as TEMPERATURE_EV,
+    DISPLAYED_SHELLS, configuration as _configuration, draw_chemical_potential, plot_bound_levels,
 )
+
+DENSITIES_G_CC = np.asarray(GALLERY_DENSITIES, dtype=float)
 
 # Serial by default to limit memory; each AA keeps its default one worker.
 MAX_STATE_WORKERS = int(os.environ.get("OTTER_CARBON_WORKERS", "1"))
@@ -140,9 +59,11 @@ RESUME_LOCAL_RESULTS = False
 REUSE_ACCEPTED_POINTS_WHEN_RECOMPUTING = (
     os.environ.get("OTTER_REUSE_ACCEPTED_CARBON_IONIZATION", "0") == "1"
 )
-AA_N_POINTS = FullExternalConfig.__dataclass_fields__["n_points"].default
-BOUND_ENERGY_CUT_MODE = FullExternalConfig.__dataclass_fields__["bound_energy_cut_mode"].default
-BOUND_ENERGY_CUT_VALUE = FullExternalConfig.__dataclass_fields__["bound_energy_cut"].default
+reference_config = _configuration(1.)
+AA_N_POINTS = reference_config.n_points
+BOUND_ENERGY_CUT_MODE = reference_config.bound_energy_cut_mode
+BOUND_ENERGY_CUT_VALUE = reference_config.bound_energy_cut
+
 
 SCHEMA = "otter_carbon_ionization_levels_v3"
 LEGACY_BASELINE_SCHEMAS = {
@@ -156,22 +77,8 @@ class DensityGridMismatchError(RuntimeError):
 
 
 ORBITAL_LETTERS = ("s", "p", "d", "f", "g", "h")
-DISPLAYED_SHELLS = ("1s", "2s", "2p", "3s", "3p", "3d")
 
 
-def _repository_root() -> Path:
-    """Locate source and reference inputs, independently of numerical outputs."""
-    candidates = [Path.cwd().resolve(), *Path.cwd().resolve().parents]
-    source_file = globals().get("__file__")
-    if source_file is not None:
-        candidates.extend(Path(source_file).resolve().parents)
-    for candidate in candidates:
-        if (candidate / "pyproject.toml").is_file() and (candidate / "src/otter").is_dir():
-            return candidate
-    raise FileNotFoundError("Run from an Otter source checkout with its dependencies installed.")
-
-
-ROOT = _repository_root()
 BASELINE_DIR = ROOT / "benchmarks" / "baselines" / "carbon_ionization_levels"
 BASELINE_PATH = BASELINE_DIR / "C_Te100eV_density_scan.npz"
 BASELINE_MANIFEST = BASELINE_DIR / "manifest.json"
@@ -181,23 +88,15 @@ POINT_CACHE_DIR = OUTPUT_DIR / "point_cache"
 FIGURE_DIR = OUTPUT_DIR / "figures"
 REFERENCE_DIR = (
     ROOT
-    / "benchmarks"
+    / "src" / "otter" / "data"
     / "reference_data"
     / "bethkenhagen_et_al_2020_carbon_ionization"
 )
 REFERENCE_MANIFEST = REFERENCE_DIR / "manifest.json"
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def _load_bethkenhagen_reference() -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """Load checksummed Fig. 3(a) ``Z_free`` model curves for context."""
+    """Load checksummed Fig. 3 ``Z_free`` model curves for context."""
     manifest = json.loads(REFERENCE_MANIFEST.read_text(encoding="utf-8"))
     if (
         manifest.get("schema_version") != "otter_reference_manifest_v1"
@@ -230,15 +129,6 @@ def _level_label(l_value: int, radial_index: int) -> str:
     if 0 <= int(l_value) < len(ORBITAL_LETTERS):
         return f"{principal_n}{ORBITAL_LETTERS[int(l_value)]}"
     return f"n={principal_n},l={int(l_value)}"
-
-
-def _configuration(rho_g_cc: float) -> FullExternalConfig:
-    return FullExternalConfig(
-        element=ELEMENT,
-        temperature_ev=float(TEMPERATURE_EV),
-        rho_g_cc=float(rho_g_cc),
-        run_mode="full",
-    )
 
 
 def _finite_levels(
@@ -433,7 +323,7 @@ def _calculation_fingerprint() -> str:
     digest = hashlib.sha256(
         json.dumps(asdict(_configuration(1.0)), sort_keys=True).encode()
     )
-    root = _repository_root()
+    root = _repository_root(globals().get("__file__"))
     for path in sorted((root / "src/otter/electronic").rglob("*.py")):
         digest.update(str(path.relative_to(root)).encode())
         digest.update(path.read_bytes())
@@ -563,8 +453,7 @@ def _accepted_seed_rows(densities: np.ndarray) -> list[dict[str, Any]]:
     ):
         raise RuntimeError("Cannot reuse an unreviewed carbon-ionization state.")
 
-    with np.load(BASELINE_PATH, allow_pickle=False) as archive:
-        old = {key: np.asarray(archive[key]) for key in archive.files}
+    old = load_npz(BASELINE_PATH)
     # Never mix a coarse archive into a production 4096-point regeneration,
     # and never reconstruct spatial Q_ion data from energies.
     if (
@@ -776,7 +665,7 @@ def _compute_scan() -> dict[str, np.ndarray]:
         "bound_zero_tail_refine": np.asarray(_configuration(1.0).bound_zero_tail_refine),
         "bound_energy_cut_mode": np.asarray(BOUND_ENERGY_CUT_MODE),
         "bound_energy_cut_value": np.asarray(BOUND_ENERGY_CUT_VALUE),
-        "b3_tail_model": np.asarray("full"),
+        "b3_tail_model": np.asarray(_configuration(1.0).b3_tail_model),
         "aa_n_points": np.asarray(AA_N_POINTS),
     }
 
@@ -1033,7 +922,7 @@ def _save_candidate(state: dict[str, np.ndarray]) -> Path:
             "bound_zero_tail_refine": _configuration(1.0).bound_zero_tail_refine,
             "bound_energy_cut_mode": BOUND_ENERGY_CUT_MODE,
             "bound_energy_cut_value": BOUND_ENERGY_CUT_VALUE,
-            "b3_tail_model": "full",
+            "b3_tail_model": str(state["b3_tail_model"].item()),
             "aa_n_points": AA_N_POINTS,
             "radial_resolution_policy": "production_2**12_no_coarse_seed_reuse",
         },
@@ -1112,8 +1001,7 @@ def _load_precomputed() -> dict[str, np.ndarray]:
         raise ValueError("Carbon ionization manifest names the wrong data file.")
     if state_entry.get("data_sha256") != _sha256(BASELINE_PATH):
         raise RuntimeError("Carbon ionization baseline checksum mismatch.")
-    with np.load(BASELINE_PATH, allow_pickle=False) as archive:
-        state = {key: np.asarray(archive[key]) for key in archive.files}
+    state = load_npz(BASELINE_PATH)
     state = _upgrade_accepted_state(state, manifest)
     requested_rho = np.asarray(DENSITIES_G_CC, dtype=float)
     stored_rho = np.asarray(state.get("rho_g_cc", ()), dtype=float)
@@ -1166,31 +1054,6 @@ def _plot(state: dict[str, np.ndarray]) -> None:
     rho = np.asarray(state["rho_g_cc"], dtype=float)
     zbar = np.asarray(state["zbar"], dtype=float)
     zstar = np.asarray(state["zstar"], dtype=float)
-    mu = np.asarray(state["mu_ha"], dtype=float)
-    all_labels = tuple(np.asarray(state["level_labels"], dtype=str))
-    displayed_indices = [
-        index for index, label in enumerate(all_labels)
-        if label in DISPLAYED_SHELLS
-    ]
-    labels = tuple(all_labels[index] for index in displayed_indices)
-    energies = np.asarray(
-        state["level_energy_relative_edge_ev"][:, displayed_indices],
-        dtype=float,
-    )
-    is_bound = np.asarray(
-        state["level_is_bound"][:, displayed_indices],
-        dtype=bool,
-    )
-    level_q_ion_ws = np.asarray(
-        state["level_q_ion_ws"][:, displayed_indices],
-        dtype=float,
-    )
-    q_ion_is_available = np.asarray(
-        state["level_q_ion_ws_is_available"][:, displayed_indices],
-        dtype=bool,
-    )
-    has_shell_q_ion = bool(np.asarray(state["level_q_ion_ws_available"]).item())
-    failed_rho = np.asarray(state["failed_rho_g_cc"], dtype=float)
     colors = PALETTES["bing"]
     reference_curves = _load_bethkenhagen_reference()
 
@@ -1258,24 +1121,9 @@ def _plot(state: dict[str, np.ndarray]) -> None:
         )
         ax_z.legend(ncol=2, fontsize=7.0, loc="best")
 
-        ax_mu.plot(
-            rho,
-            mu,
-            color=colors[2],
-            lw=2.3,
-            ls="-",
-            marker="o",
-            ms=3.8,
-            alpha=0.45,
-        )
-        ax_mu.axhline(0.0, color="0.35", ls=":", lw=0.9)
-        ax_mu.set(
-            xscale="log",
-            xlabel=r"$\rho$ [g cm$^{-3}$]",
-            ylabel=r"$\mu$ [Ha]",
-            title="Electron chemical potential",
-            xlim=(0.09, 500.0),
-        )
+        draw_chemical_potential(ax_mu, state)
+        ax_mu.set(xscale="log", xlim=ax_z.get_xlim(),
+                  xlabel=r"$\rho$ [g cm$^{-3}$]", title="Electron chemical potential")
         fig_ionization.suptitle(
             r"Carbon ionization at $T_e=100$ eV",
             y=0.985,
@@ -1286,123 +1134,7 @@ def _plot(state: dict[str, np.ndarray]) -> None:
             FIGURE_DIR / "carbon_ionization_100ev",
         )
 
-        fig_levels, (ax_core, ax_outer) = plt.subplots(
-            1,
-            2,
-            figsize=grid_figsize(1, 2),
-        )
-        core_indices = [
-            index for index, label in enumerate(labels) if label == "1s"
-        ]
-        outer_indices = [
-            index for index, label in enumerate(labels) if label != "1s"
-        ]
-        ax_core_qion = ax_core.twinx()
-        ax_outer_qion = ax_outer.twinx()
-        ax_core_qion.patch.set_visible(False)
-        ax_outer_qion.patch.set_visible(False)
-
-        def draw_levels(
-            axis: Any,
-            ion_charge_axis: Any,
-            indices: list[int],
-        ) -> None:
-            for index in indices:
-                energy_mask = is_bound[:, index]
-                axis.plot(
-                    rho[energy_mask],
-                    energies[energy_mask, index],
-                    color=colors[index % len(colors)],
-                    lw=2.3,
-                    ls="-",
-                    marker="o",
-                    ms=3.8,
-                    alpha=0.65,
-                    label=labels[index],
-                )
-                charge_mask = q_ion_is_available[:, index]
-                ion_charge_axis.plot(
-                    rho[charge_mask],
-                    level_q_ion_ws[charge_mask, index],
-                    color=colors[index % len(colors)],
-                    lw=1.5,
-                    ls=(0, (4, 2)),
-                    marker="x",
-                    ms=4.2,
-                    alpha=0.80,
-                    label=rf"$Q^{{\rm ion}}_{{{labels[index]}}}$",
-                )
-            axis.axhline(
-                0.0,
-                color="0.25",
-                ls=":",
-                lw=1.0,
-                label="continuum edge" if not indices else None,
-            )
-            axis.set_xscale("log")
-            axis.set_xlim(0.09, 500.0)
-            axis.set_xlabel(r"$\rho$ [g cm$^{-3}$]")
-
-            if axis is ax_outer:
-                ion_charge_axis.set_ylim(0.0, 0.55)
-            else:
-                ion_charge_axis.set_ylim(bottom=0.0)
-
-            axis.set_ylabel("energy [eV]", labelpad=2)
-            ion_charge_axis.set_ylabel(
-                r"$Q^{\rm ion}_{nl}$ [e]",
-                color="0.25",
-                labelpad=2,
-            )
-            ion_charge_axis.tick_params(axis="y", colors="0.25")
-            if indices:
-                energy_handles, energy_labels = axis.get_legend_handles_labels()
-                charge_handles, charge_labels = (
-                    ion_charge_axis.get_legend_handles_labels()
-                )
-                axis.legend(
-                    energy_handles + charge_handles,
-                    energy_labels + charge_labels,
-                    ncol=2,
-                    fontsize=8.0,
-                    loc="best",
-                )
-
-        draw_levels(ax_core, ax_core_qion, core_indices)
-        draw_levels(ax_outer, ax_outer_qion, outer_indices)
-        ax_core.set(title="Core level")
-        ax_outer.set(title="Outer levels")
-        if not outer_indices:
-            ax_outer.text(
-                0.5,
-                0.5,
-                "No outer bound level in this scan",
-                transform=ax_outer.transAxes,
-                ha="center",
-                va="center",
-            )
-        if not has_shell_q_ion:
-            ax_core_qion.set_visible(False)
-            ax_outer_qion.set_visible(False)
-            ax_outer.text(
-                0.98,
-                0.04,
-                "shell $Q^{\\rm ion}_{nl}$ requires\n4096-point regeneration",
-                transform=ax_outer.transAxes,
-                ha="right",
-                va="bottom",
-                fontsize=8.0,
-                color="0.35",
-            )
-        fig_levels.suptitle(
-            r"Carbon orbital levels at $T_e=100$ eV",
-            y=0.985,
-        )
-        fig_levels.tight_layout(rect=(0.0, 0.0, 1.0, 0.925))
-        save_figure(
-            fig_levels,
-            FIGURE_DIR / "carbon_bound_levels_100ev",
-        )
+    plot_bound_levels(state, FIGURE_DIR / "carbon_bound_levels_100ev")
     plt.show()
 
 
@@ -1446,4 +1178,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if ELEMENT != "C" or TEMPERATURE_EV != 100.:
+        raise ValueError("The archived Bethkenhagen scan requires carbon at 100 eV.")
+    if sys.argv[1:] == ["--scan-only"]:
+        _compute_and_stage()
+    else:
+        main()

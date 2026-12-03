@@ -13,7 +13,7 @@
     "worktree_clean_at_generation": false,
     "git_status_porcelain_sha256": "735aed4dd6543b1f3c57e19482cb230a2257d2f444d6ce8b0db0b9734ed135ff",
     "note": "The commit identifies HEAD only. If worktree_clean_at_generation is false, the script checksum and status hash document that uncommitted source was involved; the commit alone is not a reproducible producer snapshot.",
-    "script_sha256_current": "4f57024755c334794d3e71f8e80a9816bbe29e52ae77f9931780ca86820344fe",
+    "script_sha256_current": "eb42c163169f911e2fe965c3ea95115e43170338e0ece99da676c27185285c23",
     "version": "0.2.4",
     "packaging_version": "0.3.0",
     "validation_inventory": "benchmarks/baselines/validation_20260909.json",

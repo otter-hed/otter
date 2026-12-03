@@ -13,10 +13,8 @@ candidate archives and their manifest are written below
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
-import hashlib
 import json
 from pathlib import Path
-import subprocess
 import sys
 import time
 from typing import Any
@@ -25,10 +23,19 @@ import numpy as np
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+if __name__ == "__main__" and str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from benchmarks.runners.provenance import (
+    git_commit as _git_commit,
+    git_status as _git_status_porcelain,
+    text_sha256 as _text_sha256,
+)
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from otter.io.files import sha256_file as _sha256
 from otter.electronic.full_external import FullExternalConfig
 from otter import PlasmaWorkflowConfig, solve_plasma_workflow  # noqa: E402
 
@@ -45,43 +52,6 @@ K_RETAIN_MAX_BOHR_INV = 20.0
 OUTPUT_DIR = ROOT / "benchmarks" / "outputs" / "al_qm_tf" / "recomputed"
 SCHEMA = "otter_al_qm_tf_state_v2"
 STORAGE_PROFILE = "benchmark_analysis"
-
-
-def _git_commit() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
-
-
-def _git_status_porcelain() -> str:
-    """Return the source-tree status used for honest provenance metadata."""
-    try:
-        return subprocess.check_output(
-            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return "git metadata unavailable\n"
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _text_sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _producer_metadata() -> dict[str, Any]:
@@ -458,7 +428,7 @@ def regenerate(*, output_dir: Path = OUTPUT_DIR) -> list[Path]:
                 "data_sha256": _sha256(path),
             }
         )
-        print(f"[saved] {path.relative_to(ROOT)}", flush=True)
+        print(f"[saved] {path}", flush=True)
 
     manifest = {
         "schema_version": "otter_benchmark_manifest_v2",
@@ -523,7 +493,7 @@ def regenerate(*, output_dir: Path = OUTPUT_DIR) -> list[Path]:
         json.dumps(manifest, indent=2, sort_keys=False) + "\n",
         encoding="utf-8",
     )
-    print(f"[saved] {manifest_path.relative_to(ROOT)}", flush=True)
+    print(f"[saved] {manifest_path}", flush=True)
     return paths
 
 

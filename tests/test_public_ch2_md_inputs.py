@@ -3,8 +3,9 @@ import importlib.util
 from pathlib import Path
 
 import numpy as np
+import pytest
 
-PATH = Path(__file__).resolve().parents[1] / "tools/reproduce_ch2_hnc_md.py"
+PATH = Path(__file__).resolve().parents[1] / "benchmarks/runners/gallery/plot_ch2_hnc_md.py"
 SPEC = importlib.util.spec_from_file_location("public_ch2_md_inputs", PATH)
 driver = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(driver)
@@ -17,18 +18,18 @@ class Prepared:
 
 
 def test_composition_clock_and_fixed_physical_step():
-    omega, timestep, damping = driver.plasma_clock(Prepared())
+    omega, timestep, damping = driver.plasma_clock(Prepared(), driver.MD_SETTINGS["timestep_fs"])
     assert omega > 0 and 0 < timestep < damping
-    assert driver.CH2_FORMULA_UNITS*3 == 3072
-    cold = driver.md_controls(Prepared(), 5.)
-    hot = driver.md_controls(Prepared(), 100.)
+    assert driver.MD_SETTINGS["formula_units"]*3 == 3072
+    cold = driver.md_controls(Prepared(), 5., driver.MD_SETTINGS["timestep_fs"])
+    hot = driver.md_controls(Prepared(), 100., driver.MD_SETTINGS["timestep_fs"])
     assert cold["timestep_ps"] == hot["timestep_ps"] == 0.01e-3
     assert not cold["resolve_coulomb_core"] and hot["resolve_coulomb_core"]
     assert hot["r_min_bohr"] == driver.HOT_MD_R_MIN_BOHR
     assert hot["thermal_step_bohr"] > cold["thermal_step_bohr"]
-    duration = driver.PRODUCTION_OMEGA_P_INV / omega
+    duration = driver.MD_SETTINGS["production_omega_p_inv"] / omega
     atomic_time_ps = driver.physical_constants["atomic unit of time"][0] * 1e12
-    steps = round(driver.PRODUCTION_OMEGA_P_INV / hot["timestep_omega_p_inv"])
+    steps = round(driver.MD_SETTINGS["production_omega_p_inv"] / hot["timestep_omega_p_inv"])
     np.testing.assert_allclose(steps * timestep, duration * atomic_time_ps,
                                atol=timestep/2, rtol=0)
 
@@ -47,13 +48,22 @@ def test_core_regularization_leaves_outer_potential_unchanged():
 
 
 def test_timestep_change_invalidates_completed_case_signature(monkeypatch):
-    controls = driver.md_controls(Prepared(), 99.)
-    before = driver._case_signature(99., 99., controls)
-    monkeypatch.setattr(driver, "MD_TIMESTEP_FS", .025)
-    after = driver._case_signature(99., 99., driver.md_controls(Prepared(), 99.))
+    original = driver.MD_SETTINGS
+    modified = original | {"timestep_fs": .025}
+    def signature(options):
+        controls = driver.md_controls(Prepared(), 99., options["timestep_fs"])
+        return driver._case_signature(99., 99., controls, options, {})
+    before, after = signature(original), signature(modified)
     assert len(before) == 64 and before != after
 
 
 def test_no_one_component_bridge_is_claimed_for_ch2():
     assert driver.BRIDGE_STATUS == "not_implemented_for_multicomponent_ch2"
     assert 'hnc_bridge_model="rosenfeld_ashcroft"' not in PATH.read_text()
+
+def test_fractional_md_particle_counts_are_rejected_before_solving(tmp_path, monkeypatch):
+    monkeypatch.setattr(driver, "CASE_DIR", tmp_path)
+    monkeypatch.setattr(driver, "RUN_MD", True)
+    monkeypatch.setattr(driver, "COUNTS", (1., 1.5))
+    with pytest.raises(ValueError, match="integer count"):
+        driver.calculate_cases(driver.MD_SETTINGS | {"formula_units": 1})

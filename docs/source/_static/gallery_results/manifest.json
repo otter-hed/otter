@@ -1,32 +1,47 @@
 {
-  "docs/examples/plot_al_full_workflow.py": {
-    "rendering_source_sha256": "caaae622a5c5231524ac0eacc58c5f4ce0489c13b87097a5bae38012d1423459",
-    "figures": {
-      "figure_001.svg": "6c05d5913b5d6b01baedc1a871bfcbc6ac2c70ca53a675062f323224c0869ac8",
-      "figure_002.svg": "5b96149a7e19aa6e3278d5fd24a7fcf72f54c327da2b34a58f7f4b0d6bd9926b",
-      "figure_003.svg": "d610f884a224b79b9322b2ecb523d6e3dca6485fecb831c99fd5e5cacb288e19",
-      "figure_004.svg": "fc05c51cc32b3d8e693b9480d07da133c2250c7aaef310eb4370adb04a2c0087",
-      "thumbnail.png": "6b0fc4250cd4c60c73bd9ca83e3ab08e15dd885ae9546acf8c59280e182a0e90"
-    },
-    "results_sha256": "a714d545558d92f3be9f8053892e710a6085fea1101663de8969837a56d24685",
-    "role": "recorded_presentation_only_not_a_solver_input",
-    "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
-    "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
+  "examples/runners/plot_al_full_workflow.py": {
+    "rendering_source_sha256": "b1ba88786e9faf86b4f34e62d9bf86d42390a78d6bf0765c3f0bd7aef4f7b0ee",
+    "calculation_source_sha256": "6630970d12d1ece37e22153f9876874f3bbab364ebf26219dd6eee7adec34941",
+    "calculation_source_revision": "79b37b3f9a9f16259a4dcf04ca81021f612e3427",
     "calculation_source_dirty": true,
-    "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
-    "validation": "0.4.1 full gallery and benchmark recalculation",
-    "aa_controls": "project defaults",
-    "calculation_audit_sha256": "b230b0863a73633fda1af3390f27f82778e532094d5d22c38bfe28b9af2e15ae"
+    "capture_method": "direct_run",
+    "source_hashes": {
+      "src/otter/__init__.py": "278056ab5a799491c678ffbefa02e2cef8b9224d1c798f7d66f788840a3c87fb",
+      "src/otter/electronic/full_external.py": "c248c449865bea172013923ef690974c32bbaeaff4b26f400d32120a5da36015",
+      "src/otter/electronic/ks_dft.py": "3d8bbe1bbf7d7ea96b97aa6a9bb1489ed6a189c8d9502356502ec198412d4db7",
+      "src/otter/io/state.py": "cbd2496f735ba9595ce23bdbc9cedf77bb7fcad5e97c71b589ab752c834f9edf",
+      "src/otter/ionic/structure_factor.py": "02ca692b060a6cbf77c9d98d3303b0df1e7f38d1f2c7d8a7b3de22f41a61e11f",
+      "src/otter/plotting.py": "5ff4559d3828289e23e4f9ea91a6962c8140717510d0f608a771395de835396c",
+      "src/otter/workflows.py": "8f95731284d5be53b6a82ef3b5bbc4da17d5dea44c8e34beb04ee7b3d4680660"
+    },
+    "figures": {
+      "figure_001.svg": "139ff4343e8f4d40206fe6dfdb742872897721e622be1485644e104eca06f041",
+      "figure_002.svg": "f24d1efebfc54cec52eb961274716ab2f9dba20af23353be2493b8dac64b7867",
+      "figure_003.svg": "5d6c446edad7ce9dafd3adea806140c91a839844977d0849e4775f8e849b7c80",
+      "figure_004.svg": "601bcf76291a7d4375923c0801f3dbe4d0129e51ba395736af0d629797c78170",
+      "figure_005.svg": "0ddd5ed8f6ccd42d7bcb844b4715bb517abf9dd66628a5d650a6e4e8c0d7295c",
+      "thumbnail.png": "43e10f74f6f8fde58c20a704e4ee8944097cf1868706f94688c5f2a1e4058115"
+    },
+    "results_sha256": "d868fe6300fe730cff2489038622429f163b90c776af76ea811fd1f72cc0ebe1",
+    "role": "recorded_presentation_only_not_a_solver_input",
+    "source_hashes_before_docstring_edits": {
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785"
+    },
+    "rendering_source_sha256_at_capture": "346647f0eaad32eb8da5ff75a0fb08b487a2b52d218f96af0b4f2073fc8f5a3e",
+    "source_hashes_at_capture": {
+      "src/otter/ionic/structure_factor.py": "10114b540048feae14e5ca0137a29f42e7d23526849fc8fdc81a1e16fd27696a",
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785"
+    }
   },
-  "docs/examples/plot_al_is_sc_comparison.py": {
-    "rendering_source_sha256": "a6aaec4d19cbc29d97d19b3f1fd80858e45d37105e1730e955aa45156829a14c",
+  "examples/runners/plot_al_is_sc_comparison.py": {
+    "rendering_source_sha256": "fbcdd843d04b007db994596241c60e9b65d7098e186dc64669c1fd7a35811681",
     "figures": {
       "figure_001.svg": "10b27f6aff6fb2cdbb4fcdfd19d390bc35b1999aab11da5e7cf1d38a82e80ca9",
       "figure_002.svg": "5e38951277af503bfa4789de0cc025df6b3bc4f2719a3b9548ca6c410c210c83",
       "figure_003.svg": "9760999aaae0515f46975361a0f19562fb0f168f832729f22e2c01df36ae4ef0",
       "thumbnail.png": "1fb7a53c7edb73758c09b9b650822227dbe07aaa5bf80c414c1f89d6b7e235a9"
     },
-    "results_sha256": "9c0cab926eab22a9f7f381c06b71214c6020c4e4344f405121c248213b3c6410",
+    "results_sha256": "802a7c13ec71b0b948ecdcd6dd3f8c637d81f8c3da34fcf6d61bb325c21af968",
     "role": "recorded_presentation_only_not_a_solver_input",
     "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
     "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
@@ -34,16 +49,17 @@
     "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
     "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "c764e54d3c7037b7315128ecd28fc390b372fbc99fb8a156ecfbd95689e5f4cf"
+    "calculation_audit_sha256": "c764e54d3c7037b7315128ecd28fc390b372fbc99fb8a156ecfbd95689e5f4cf",
+    "figure_source_sha256": "c0e58cfe931e811eab3bf8cf05703655996954ef8922b4e641925da7b514d24f"
   },
-  "docs/examples/plot_al_qm_tf.py": {
-    "rendering_source_sha256": "7a964dd7d33cec57c6db510a67d41e07714992b2fff1b7b6b832b20dbf40466a",
+  "examples/runners/plot_al_qm_tf.py": {
+    "rendering_source_sha256": "efea55ef5c2ae170fbfe067325cb807c037ded3d1057d10ff29551ccbb1a2fac",
     "figures": {
       "figure_001.svg": "db0e61dd27edeb2ac18d529fad43c228d9af481fab9d432c5902a22fdd7c40b6",
       "figure_002.svg": "ac50d2efd85e38518df01db7112ade50371bee875d088c72d3e55d4e0822000d",
       "thumbnail.png": "3c7fe4a1164c3341f4fbde316ff6f1b7f78c95b45f5fd9ac8270775e87fe2d3d"
     },
-    "results_sha256": "00965815f4b8e5eae0cdee243d05c188c6c6b56c9359fbed2ddb26c0b96e7826",
+    "results_sha256": "fa0d43880b2d1fbe6e22194d4e7a6578502317e3c88d5a3d33eb72976427f6e7",
     "role": "recorded_presentation_only_not_a_solver_input",
     "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
     "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
@@ -51,79 +67,108 @@
     "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
     "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "c19640de0cc814d5f90d8a8c384a9ba86619d612160686d58405fbe3aef0dd91"
+    "calculation_audit_sha256": "c19640de0cc814d5f90d8a8c384a9ba86619d612160686d58405fbe3aef0dd91",
+    "figure_source_sha256": "3fa833c456589376ed12827fda7b5fad85446f1013fc769ee0a7e95fbb396dbd"
   },
-  "docs/examples/plot_al_rayleigh_weight.py": {
-    "rendering_source_sha256": "c71986ce47cc5aa6512792232d58395ae1e6db9be287da502024bb7c4ab28d83",
+  "examples/runners/plot_al_rayleigh_weight.py": {
+    "rendering_source_sha256": "4194eb9e83574666a0d5ad71d1ad5868c75e1e09327789afb48a02371e6e152a",
     "figures": {
-      "figure_001.svg": "db334f25de25fd9ecffc0a2cc7e42a4710e6d68f5905974e6e68c0d5a63ea62d",
-      "thumbnail.png": "abffa48b3320e154c1157db28c5ecb1e8086bb12927a4189e7317d8ceaa8f7e1"
+      "figure_001.svg": "9db0d017bd8f54db55603cb21155f622e70045a83749afafbf91d45b5e53d0ee",
+      "thumbnail.png": "3a32942a698b0fb9926d622665f257acf0cefb9c87d5af3053a2bf7753388af9"
     },
-    "results_sha256": "fcefb89b20491c3754153029ffc35007c83ad0491eb3564066ce536b9d323b07",
+    "results_sha256": "c841d80ac2ed2a695ffe2ee34f1de4d7b7b18d2f9d1d3f9717ef21cb4435ae01",
     "role": "recorded_presentation_only_not_a_solver_input",
-    "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
-    "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
+    "calculation_source_sha256": "cfb4ff020bb096e84c5ca080f3ada8d2234f52bbf3886e75db8e88bb6d8922ef",
+    "calculation_source_revision": "5f768b8ae4e7c4797ff375b58341030261877501",
     "calculation_source_dirty": true,
-    "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
-    "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "b7aab91b4152ea335309c525af63bc3ffa61d3de7043176b33431568999b8e37"
+    "calculation_audit_sha256": "b7aab91b4152ea335309c525af63bc3ffa61d3de7043176b33431568999b8e37",
+    "capture_method": "direct_run",
+    "source_hashes": {
+      "src/otter/__init__.py": "278056ab5a799491c678ffbefa02e2cef8b9224d1c798f7d66f788840a3c87fb",
+      "src/otter/electronic/full_external.py": "c248c449865bea172013923ef690974c32bbaeaff4b26f400d32120a5da36015",
+      "src/otter/io/state.py": "cbd2496f735ba9595ce23bdbc9cedf77bb7fcad5e97c71b589ab752c834f9edf",
+      "src/otter/ionic/structure_factor.py": "02ca692b060a6cbf77c9d98d3303b0df1e7f38d1f2c7d8a7b3de22f41a61e11f",
+      "src/otter/plotting.py": "5ff4559d3828289e23e4f9ea91a6962c8140717510d0f608a771395de835396c",
+      "src/otter/workflows.py": "8f95731284d5be53b6a82ef3b5bbc4da17d5dea44c8e34beb04ee7b3d4680660"
+    },
+    "source_hashes_before_docstring_edits": {
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785"
+    },
+    "rendering_source_sha256_at_capture": "cfb4ff020bb096e84c5ca080f3ada8d2234f52bbf3886e75db8e88bb6d8922ef",
+    "source_hashes_at_capture": {
+      "src/otter/ionic/structure_factor.py": "10114b540048feae14e5ca0137a29f42e7d23526849fc8fdc81a1e16fd27696a",
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785"
+    }
   },
-  "docs/examples/plot_carbon_ionization_levels.py": {
-    "rendering_source_sha256": "59b185a94b76f3e8f1df5074f696324a6f5b7efc9364c7eb17a4d24c49144e01",
-    "figures": {},
-    "results_sha256": "694aa59b31e7cac9f51de3986c0f2fef82591bd201e1ee7470479b8816e3df0d",
+  "examples/runners/plot_carbon_lfc_sensitivity.py": {
+    "rendering_source_sha256": "4c72076f7e79cb1054629dd64868245de54375dcd11811d81e79e17ffd791899",
     "role": "recorded_presentation_only_not_a_solver_input",
-    "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
-    "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
+    "capture_method": "direct_run",
+    "calculation_source_sha256": "e2be7905fa4f5ad1ccce248f5e2dd9b9937d4c26f49ca317e4d017c267af9e7f",
+    "calculation_source_revision": "5f768b8ae4e7c4797ff375b58341030261877501",
     "calculation_source_dirty": true,
-    "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
-    "validation": "0.4.1 full gallery and benchmark recalculation",
-    "aa_controls": "project defaults",
-    "shared_presentation_source": "benchmarks/examples/plot_bethkenhagen_et_al_2020_carbon_ionization.py"
-  },
-  "docs/examples/plot_carbon_lfc_sensitivity.py": {
-    "rendering_source_sha256": "f15c54d0819a79024cc85894f12f43c6c3971f0311181c88dc6f8d36120f7c37",
     "figures": {
-      "figure_001.svg": "e7fc607d6e90fac1dfeb2aef50e8ace10bf4176c519a83c956a42b6cbdd6c30b",
-      "figure_002.svg": "1930c9a04eba53905aabfbd954620a94d3843642cd53daf947caeb8082b0dc17",
-      "figure_003.svg": "4574cfaf688c27647dcf5f648962a1ca4b49cc27029b67c45617a92abbb1b0be",
-      "figure_004.svg": "71cf7c393b8dda91df2e9e5783d5dbce3912fb10bffdcb90efcbb85de607749d",
-      "thumbnail.png": "3b1b3f8f0c36e401efb7a81b9a419819fb8581627f456cc09309c47f1ab9aada"
+      "figure_001.svg": "478c1dc45490e0b752f97a8b7b03b6662d27f508b5b73362d373d06c25b9865f",
+      "figure_002.svg": "7211c22897036bf1788cb8f1a17bf0170ef65ff2009575095b2dd5d5c12b1462",
+      "figure_003.svg": "34737964a06d4b7fe184014b281d85344ed92653457c9d7941f8bb6c0bbe2494",
+      "figure_004.svg": "83f0ce58c6168b0b80e052acce10ab9d59ede2d66d11a9299ab70e49439add1e",
+      "thumbnail.png": "eacd4bdb7285377c34a077df05597b21b95cbb63684ca1ba4ee71a5c78bfdd53"
     },
-    "results_sha256": "43a9f217b63303e5f13e6b16877105e7590ced308e6ba19f56b6c20ce72a1183",
-    "role": "recorded_presentation_only_not_a_solver_input",
-    "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
-    "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
-    "calculation_source_dirty": true,
-    "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
-    "validation": "0.4.1 full gallery and benchmark recalculation",
-    "aa_controls": "project defaults",
-    "calculation_audit_sha256": "33ae29afea3f04d22282903ff6293ea1bdd49d9c352ca09aea382293f0b96d0e"
+    "results_sha256": "4cb8cecb12ac7d875bb314ecbeb6c2e727ad686bf4fa846675460eb2cabbfcae",
+    "source_hashes": {
+      "src/otter/workflows.py": "8f95731284d5be53b6a82ef3b5bbc4da17d5dea44c8e34beb04ee7b3d4680660",
+      "src/otter/electronic/full_external.py": "c248c449865bea172013923ef690974c32bbaeaff4b26f400d32120a5da36015",
+      "src/otter/ionic/correlation.py": "774a31e726a042d42a8fc8260a88c5793e87662495b50e4f2c24a413f42c4a10",
+      "src/otter/ionic/lfc.py": "a1d87f370b2927523a0169fbe0b4267a8f7aec9236e73183081b596d737be9d1",
+      "src/otter/ionic/qoz.py": "c77654afb81bc546f0c092a34b28e48a9ca2f5521fd4e1ece7ba7c3b6f4197ac",
+      "src/otter/ionic/response.py": "f00b56dd28ffffaedcc8139ce1c1b912d767cd62bdbb7901476f35ee2155fb3c",
+      "src/otter/plotting.py": "5ff4559d3828289e23e4f9ea91a6962c8140717510d0f608a771395de835396c"
+    },
+    "source_hashes_at_capture": {
+      "benchmarks/runners/carbon_lfc_sensitivity_records.py": "077f02c2611bbc3b59e993e9de7481d024a4cd6a01d00d292a0b4aae71baabb8",
+      "src/otter/workflows.py": "868fed969f5ce93d1e964ec28ccf4e8e679426a69849c6dd93765ae1564957b5",
+      "src/otter/ionic/lfc.py": "a099e009d075199f61b0e52794b620f38ba15c8a486aefe20bb1fac10c70c248",
+      "src/otter/ionic/qoz.py": "3407b36b917af23af4b90263f2a03e550b4c81be04dfc3776eb35d5d10f19e0d"
+    },
+    "rendering_source_sha256_at_capture": "d546695cc1d0e768158aa9f6b79b87b99c27cbaf581bd553108c3add678d8628"
   },
-  "docs/examples/plot_ch136_mixture_workflow.py": {
-    "rendering_source_sha256": "268d472dd2104cbc5835347a7625a92ebf3f6c45e00871cc8eac16e74043c86c",
+  "examples/runners/plot_ch136_mixture_workflow.py": {
+    "rendering_source_sha256": "e80aa6e157bf1ff4e6fe7a63ca0fcf549970ffe0c0772f2fa75833d81ad46675",
     "figures": {
-      "figure_001.svg": "667d3f2758c93f072a6e8bde9480396ed828539ffa4d4a6df4dc082ff9349ff0",
-      "thumbnail.png": "010998fecdc3d4d3d00ebae06ecac2785560151ed573f3f219c5fb0e43f27209"
+      "figure_001.svg": "e029147818941d0a4a596c7bf3a6bdd3165ec8e21ccbf0002bda5330bdc7cf42",
+      "thumbnail.png": "15d5f9130f3a43fe3036cf93f73cfa7b579f1350a5f8fc1b379ff3a7b16212a5"
     },
-    "results_sha256": "1bea70b2da2b17d8eaccf4bc077997f2966f09469cc517872b91c42e499daf47",
+    "results_sha256": "02667d6beb25b7e39dfc3c54c2ea3a02b3f1f3c3e6045e0fce68b2ec04d5261d",
     "role": "recorded_presentation_only_not_a_solver_input",
-    "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
-    "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
+    "calculation_source_sha256": "a0d4b4e750aa0550f2daa844b139cc960175e3caccbb9af584e69a060e0106da",
+    "calculation_source_revision": "79b37b3f9a9f16259a4dcf04ca81021f612e3427",
     "calculation_source_dirty": true,
-    "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
-    "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "12e4cedccd1f256cbeb1047ac4d5c59f61c75d504628aa4ebe290510accb3cb4"
+    "calculation_audit_sha256": "12e4cedccd1f256cbeb1047ac4d5c59f61c75d504628aa4ebe290510accb3cb4",
+    "capture_method": "direct_run",
+    "source_hashes": {
+      "src/otter/__init__.py": "278056ab5a799491c678ffbefa02e2cef8b9224d1c798f7d66f788840a3c87fb",
+      "src/otter/electronic/full_external.py": "c248c449865bea172013923ef690974c32bbaeaff4b26f400d32120a5da36015",
+      "src/otter/io/state.py": "cbd2496f735ba9595ce23bdbc9cedf77bb7fcad5e97c71b589ab752c834f9edf",
+      "src/otter/plotting.py": "5ff4559d3828289e23e4f9ea91a6962c8140717510d0f608a771395de835396c",
+      "src/otter/workflows.py": "8f95731284d5be53b6a82ef3b5bbc4da17d5dea44c8e34beb04ee7b3d4680660"
+    },
+    "source_hashes_before_docstring_edits": {
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785"
+    },
+    "rendering_source_sha256_at_capture": "ad9df244a7f9abd72deba9fb49482ecff7173e97c71bba3f3e4f24d747937f6c",
+    "source_hashes_at_capture": {
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785"
+    }
   },
-  "benchmarks/examples/plot_argha_roy_carbon_sii.py": {
-    "rendering_source_sha256": "7df918341275f48ef526c0c586f8e67e9ff06cef282081df5b955447af2020f8",
+  "benchmarks/runners/gallery/plot_argha_roy_carbon_sii.py": {
+    "rendering_source_sha256": "eb61357739b666eeb3c4409f0f5f1359cacaf4d51df7cd1e03d8295a2b352d84",
     "figures": {
       "figure_001.svg": "a4baa54f29c8edea839f1104a5fb0071b6bccab1aae588350731b3d4194c04e9",
       "thumbnail.png": "67406291cb9d9b89db1aaf03b77735b88161e4bff17ea4c41a6e4ff22d4da79b"
     },
-    "results_sha256": "9e910e557df7d20db77140477acc9c67940382b54686ddd2acccd88323ddd1b1",
+    "results_sha256": "1bcc04ab1387b02546fa4b6b61f957d5016084ab399713be46311bc911bf5510",
     "role": "recorded_presentation_only_not_a_solver_input",
     "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
     "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
@@ -131,72 +176,92 @@
     "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
     "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "665f6afb7eabcb25e9962021eb93db05c9ddd3367995ab23fb8bd63ee5e32958"
+    "calculation_audit_sha256": "665f6afb7eabcb25e9962021eb93db05c9ddd3367995ab23fb8bd63ee5e32958",
+    "figure_source_sha256": "cfa7489f9742b96437ac5aa57f590deaa9ddc7f41ab731e61f3d4a8f8e5dcd39"
   },
-  "benchmarks/examples/plot_bethkenhagen_et_al_2020_carbon_ionization.py": {
-    "rendering_source_sha256": "f2aa167bca273b1f9c7c77cd2ccbec90a9b33a8780fcc01680f9644ae6d6ea5c",
+  "benchmarks/runners/gallery/plot_bethkenhagen_et_al_2020_carbon_ionization.py": {
+    "rendering_source_sha256": "377e6d8b42e60e0abf643c25183ada36efb67fe192b30bf13a5454feb66642d6",
     "figures": {
-      "figure_001.svg": "e9f9f172fc364f767cf22cd52abfa2f06ece6522c8e1f81b68d7a01a3028ef87",
-      "thumbnail.png": "1e83ab0014ba2ae222a1f90d52a6635b71b4ca08d5ce9e747af87897d5869e67"
+      "figure_001.svg": "596c3199ea8f761a260ac3e1b7732f55fe89fd439e62c49b3887cc650270b282",
+      "thumbnail.png": "8cd1c3716f80d70b0c00f8d02115693953eb4f98de0385929dd2917a9fb04723"
     },
-    "results_sha256": "ed9177d0c620df51c5024dcb9e847cea60b8fb4e95c59bde4ce5857ca6a41799",
+    "results_sha256": "2ad4ee12ee7794182df75d9a1d304a8ac2117493cf0867f74d30c5d6c1f0dcd9",
     "role": "recorded_presentation_only_not_a_solver_input",
-    "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
-    "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
-    "calculation_source_dirty": true,
-    "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
-    "validation": "0.4.1 full gallery and benchmark recalculation",
-    "aa_controls": "project defaults",
-    "calculation_audit_sha256": "93cf561fad0fe9ae2955ba671bca2afb60bcfdf582865f136b4d178056f9d11e"
+    "density_scan_source": {
+      "manifest": "benchmarks/baselines/carbon_ionization_levels/manifest.json",
+      "records": [
+        "example_scan"
+      ]
+    }
   },
-  "benchmarks/examples/plot_ch2_hnc_md.py": {
-    "rendering_source_sha256": "99901f21f7a560951e8ee1665eb7207d8a88b6a9c12dcb900681cfb213a33ea9",
-    "figures": {
-      "figure_001.svg": "13a7bf14912d345cf703eae07998daab454a91ad030f45cc1ea1acfb216a2a8c",
-      "figure_002.svg": "b758be6a753042c53e1aae25f6740f5d90a6bd1a551dd62df245256b280b62d5",
-      "figure_003.svg": "665d616011f212d81c91a34c097d4926622c2aa56a1464e6e0b7595fcfcecb99",
-      "figure_004.svg": "b50b6f8c5a12e8f15c6a493eb41f8065c2fbc96cf4b5c53652eba765fd7baf01",
-      "figure_005.svg": "2b419200c60fd9543a0e85ef5b765f049b385ebe7c41b9c8f03036416d1c9835",
-      "figure_006.svg": "ed22b9a6f5a028aace4943219e1c5ce8e09270f022591deb4ddacdabd2a21f67",
-      "thumbnail.png": "f73616882ccee2c06f190ced44841a33be98b6966a3f5439eda15a8e47a7535a"
+  "benchmarks/runners/gallery/plot_ch2_hnc_md.py": {
+    "capture_method": "direct_run",
+    "rendering_source_sha256": "6a1973ff9aa3c1ed702ee634b9d387072d55f34adc7a32ac06c930d276be6b64",
+    "source_hashes": {
+      "src/otter/ionic/md.py": "f9c5fb9cdcd82f27cb462fe20f69281a5a9799e5ad26085befbe4a415c19d34f",
+      "src/otter/ionic/structure_factor.py": "02ca692b060a6cbf77c9d98d3303b0df1e7f38d1f2c7d8a7b3de22f41a61e11f",
+      "benchmarks/examples/plot_ch2_hnc_md.rst": "d6e10689a8525ea9a913f9e87aef1f0bfef3847e003c3e5a9069831b9f23fa4a",
+      "docs/source/_static/gallery_results/plot_ch2_hnc_md/nine_state_pairs.csv": "f21ee73d8e57c232af6b2b799b28e678ebab12c06001220a7702db874ae1d224",
+      "docs/source/_static/gallery_results/plot_ch2_hnc_md/md_protocol.rst": "56356e7b35da1c1fb8a142d6ff276b5abf99628afeef3c9b2320e6d94c16bb4d"
     },
-    "results_sha256": "985a619a0736dfba5283697e4ff5b178daf7717d1f7965845492a3e79949b45f",
+    "figures": {
+      "figure_001.svg": "86bc33016203ed84dc50f2b9a237bda2206bba53eab7d8b4722604b674604c2a",
+      "figure_002.svg": "b412b8b1495ff621a92794cb94a56bdb3f774a91cc51c3182110fca39c3925aa",
+      "figure_003.svg": "57f058500adf97a6c0d3518029be3128470318fa6b0138ea26b2abb1f35f60ec",
+      "figure_004.svg": "f303d5adc1c837256c6cbbc85c780288321686175f9586e9529bec3d2cf52dfe",
+      "figure_005.svg": "f65a3f5221dbb5c595aee87483687d72115b06b647804ef801d076ce29bacd0d",
+      "figure_006.svg": "f6a51e65894187d2349984e3af0e3c942879fc430fb889b0fd95f2e2272538a9",
+      "thumbnail.png": "6399cf72cfca6f91b9de639afea49133de5712d04cc7c6f202942babc7a5201b"
+    },
+    "results_sha256": "f95c66a0a969f777b1a64f88323c3e5e86bbbc2de5c40fa643c2d1c5681ccf99",
     "role": "recorded_presentation_only_not_a_solver_input",
-    "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
-    "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
-    "calculation_source_dirty": true,
-    "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
-    "validation": "0.4.1 full gallery and benchmark recalculation",
-    "aa_controls": "project defaults",
-    "calculation_audit_sha256": "b0188dd717263a119acac621fefeff168a62eefd71c645b2bdae267fed4bb301",
+    "validation": "0.4.5 CH2 production trajectory review",
+    "base_revision": "461b54b55a7ad49640f804b8de19a1dcc73a8a42",
+    "source_trajectory_sets": {
+      "eight_original": {
+        "states": 8,
+        "base_revision": "461b54b55a7ad49640f804b8de19a1dcc73a8a42"
+      },
+      "equilibrium_29_eV": {
+        "states": 1,
+        "patch_sha256": "2ee354d7748aab3ca3d38af685076371208a51dc382d7e0d0912d764ca3a1a34"
+      }
+    },
+    "calculation_audit_sha256": "d48b229a7c1b8598704fa6ae26a258865ac0043ae7feedae016fb3c51e59a1f3",
+    "comparison_npz_sha256": "292ecaa63fffd38243e5ed7d4e0a564a689235f9f0c316130612382285fb9b8d",
+    "prior_page": {
+      "revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
+      "mpi_ranks_per_trajectory": 4,
+      "raw_summary_sha256": "d063b12465e158b06b384626620a096535319d9c10b6acbc6195dee78df99871"
+    },
     "tables": {
+      "nine_state_pairs.csv": "f21ee73d8e57c232af6b2b799b28e678ebab12c06001220a7702db874ae1d224",
       "md_protocol.rst": "56356e7b35da1c1fb8a142d6ff276b5abf99628afeef3c9b2320e6d94c16bb4d"
     }
   },
-  "benchmarks/examples/plot_doppner_2023_be_ionization.py": {
-    "rendering_source_sha256": "44230a75f8c5cd49d7123d67edf29f73de1cc02d1651d2ec4d8920e5f842ee7b",
+  "benchmarks/runners/gallery/plot_doppner_2023_be_ionization.py": {
+    "rendering_source_sha256": "272c88979c2d3cffd50145beb9a84b43d79ecbecba6cfd3ac2f3db8bfbed078a",
     "figures": {
-      "figure_001.svg": "144784a8c8feccc64f7fb46f909d0e9b41ab47097006fb763ed4164ca2174b02",
-      "thumbnail.png": "2985bcbdd6f70c257f9786589d8d941d20a5880288b2ad2873fe58dc21aba7df"
+      "figure_001.svg": "cc7fd8f0e017b9f130747142e833ec540383f8c2ed533b70783bbe3e61f462c3",
+      "thumbnail.png": "9cd56fa688659077a05d942097e5532e393f700108d2d9ecf981dcb2558081b9"
     },
-    "results_sha256": "9cbf58ff2d2ecca495b5399f21386bce908647ff3f63a844f5701ba744fffc52",
+    "results_sha256": "16c34602703b733cbdd24a4b2f3a6636fa02bd83fff1f73cf87da1143c002f7b",
     "role": "recorded_presentation_only_not_a_solver_input",
-    "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
-    "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
-    "calculation_source_dirty": true,
-    "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
-    "validation": "0.4.1 full gallery and benchmark recalculation",
-    "aa_controls": "project defaults",
-    "calculation_audit_sha256": "3af9d298ec057c72e1d28305fd4fb3eb68f702646db9bcc4e07a720ffe279976"
+    "density_scan_source": {
+      "manifest": "benchmarks/baselines/doppner_2023_be_ionization/manifest.json",
+      "records": [
+        "display_scan"
+      ]
+    }
   },
-  "benchmarks/examples/plot_ion_structure_library.py": {
-    "rendering_source_sha256": "a9f04c9d48dfd3b29834ec15d5391909f54d08ca8213f3a069cdf7dd8870b6dd",
+  "benchmarks/runners/gallery/plot_ion_structure_library.py": {
+    "rendering_source_sha256": "025de0f20074365bd9d5d10a99beed4628676276c7ec385a4c12a70cec317f24",
     "figures": {
       "figure_001.svg": "b84ff9083daf5c6eaf5117f25ba935b73caa02421bdeb165ef5c2bd9924121cb",
       "figure_002.svg": "31cc006759eb998ae9ca425034ec69926864c73d81176f5c995a4bb88a6299ac",
       "thumbnail.png": "74cd58bef2b10e4ada7457e5f89a8f1f03bc7fd8f0738004ee91e188854fee74"
     },
-    "results_sha256": "43f7bfff12e296762a3fd2adf400f17de9ac1db7df4901c770b7571f3018e164",
+    "results_sha256": "301522c717f2ef9ebcef83660d854a1d957044bd8d17ad3985cfb76c8d896822",
     "role": "recorded_presentation_only_not_a_solver_input",
     "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
     "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
@@ -204,15 +269,16 @@
     "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
     "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "f26e49b6633623aec04636488f0b3cacaa5db020d0206a80ef6dd14654bd2d7f"
+    "calculation_audit_sha256": "f26e49b6633623aec04636488f0b3cacaa5db020d0206a80ef6dd14654bd2d7f",
+    "figure_source_sha256": "41d228b0e975655cd3ef31f0f92b197413ae759f7aabba5dc5a22cb87a62a758"
   },
-  "benchmarks/examples/plot_johnson_et_al_2025_two_temperature_al.py": {
-    "rendering_source_sha256": "1a85dff116c6095275f05498abd988c723cedb1e256fa9b33255c7c03689f03d",
+  "benchmarks/runners/gallery/plot_johnson_et_al_2025_two_temperature_al.py": {
+    "rendering_source_sha256": "6489d70b21ce471432c72c1b2d2fdb7c60032175ed449f4462d27a9c7aaf3d5b",
     "figures": {
       "figure_001.svg": "778aa93a0ecd1b9fd373ee4903c1d33de2515d11d1e56a2b0247cb9c620f207f",
       "thumbnail.png": "783928007f5570978dd96fd658fcd684de07f9e02044ea5718ceca101041798a"
     },
-    "results_sha256": "36425fe9d9cc11e5b1caa7573a560d059a66bd75c9785f445e8626f6d9bb4463",
+    "results_sha256": "6987e7ebc173bb92ff613aeb6bdba1db8faf69bdb6f04e9e847546659658a889",
     "role": "recorded_presentation_only_not_a_solver_input",
     "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
     "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
@@ -220,15 +286,16 @@
     "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
     "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "56221dab5b6ebff072badf88a04f44082af37db16f44355d8d40fffd8044a61a"
+    "calculation_audit_sha256": "56221dab5b6ebff072badf88a04f44082af37db16f44355d8d40fffd8044a61a",
+    "figure_source_sha256": "582b9d606e4eb783deeeeddae05e9f03b1efdadca4ef497c7b17203e832d7cbe"
   },
-  "benchmarks/examples/plot_schorner_et_al_2022_al_sii.py": {
-    "rendering_source_sha256": "cd10f805512f5d04edc453ef4ecf87705a72c834b488ef9987373f246157383f",
+  "benchmarks/runners/gallery/plot_schorner_et_al_2022_al_sii.py": {
+    "rendering_source_sha256": "ec86aaee292295c5a70fcb4bf1e2009fbcc855486494f26460544775f45d3d91",
     "figures": {
       "figure_001.svg": "202c1a868abf892f76941518bb901542021d6ed6cae4f02f4e14053b126a8226",
       "thumbnail.png": "a596a1fa402d706474703e9fbf2f9474e8283d7d36e35801933f3ea45fd18366"
     },
-    "results_sha256": "2e84ab15e6f0d3c6b8af7b7c895542a8ffd882cffc6bf32dfdeccf3db5b92418",
+    "results_sha256": "d6bf021948e7aceb03246fbec4e4157186a2c5e81b00d79414fe9919903fe12a",
     "role": "recorded_presentation_only_not_a_solver_input",
     "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
     "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
@@ -236,15 +303,16 @@
     "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
     "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "4d1c3c2a918f67ea2ecbac1760f517051cd9bb90f3e82d43fe24190a49cd4965"
+    "calculation_audit_sha256": "4d1c3c2a918f67ea2ecbac1760f517051cd9bb90f3e82d43fe24190a49cd4965",
+    "figure_source_sha256": "f175a70db4775bfedb889530c4d58a50796f7c9eb29c1df8f2315ee1cc6c13e2"
   },
-  "benchmarks/examples/plot_starrett_et_al_2014_mixtures_fig3.py": {
-    "rendering_source_sha256": "5fba0aa77fd2299247f3cde2a343621b0dd2015197cfa850c96e1adc7e8bb4b1",
+  "benchmarks/runners/gallery/plot_starrett_et_al_2014_mixtures_fig3.py": {
+    "rendering_source_sha256": "162af92eb1a61f4b83be052cb28b42712b79f77579484c6c50eaed436156bb03",
     "figures": {
       "figure_001.svg": "3d598a6b5415ee7e3a356e111603eb469c52cbbb0537447c5615a225b99689f7",
       "thumbnail.png": "08cbfda735303f5ab52957e3ee4eb6c382feffaac2e7925fdc7ba06eb382ae01"
     },
-    "results_sha256": "194ae2b2046cfae35f38835df3495b957b129285042a969b3f9291f2ccdbd995",
+    "results_sha256": "9231b9afc8361ef3375a624f41aa069c0a484e2cd5dfd8230ed80071cc58c9cb",
     "role": "recorded_presentation_only_not_a_solver_input",
     "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
     "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
@@ -252,12 +320,13 @@
     "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
     "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "5aaae06fb9d2c64daa0a264b40b76eb88a8b6a23e5249e0e617bfc20d5b4aebc"
+    "calculation_audit_sha256": "5aaae06fb9d2c64daa0a264b40b76eb88a8b6a23e5249e0e617bfc20d5b4aebc",
+    "figure_source_sha256": "ee4de3330a509eea14f74452d57be83e51ec27fe2aeb8981772160aa00eb64d7"
   },
-  "benchmarks/examples/plot_starrett_saumon_2013_electronic.py": {
-    "rendering_source_sha256": "b887e7dc2794f487b917391b083218921b08125a73f3c169661148030c8f1d6d",
+  "benchmarks/runners/gallery/plot_starrett_saumon_2013_electronic.py": {
+    "rendering_source_sha256": "d8c77c47e3ea62c84e46c79d91764c7b7f5a0c75492161f0f86942d8849be043",
     "figures": {},
-    "results_sha256": "efa5280e58135f9f0e064de7710ccfb0696f1018945644bf74511d4522ece076",
+    "results_sha256": "d182c5d3d6e75575f5d377a936ba746575b26c7d56ffd4337811d31380a52f5b",
     "role": "recorded_presentation_only_not_a_solver_input",
     "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
     "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
@@ -265,15 +334,19 @@
     "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
     "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "762f99c2090406af93baf2ce0fe38ecfc5e4fdf9342c73be87e256ed4323bd80"
+    "calculation_audit_sha256": "762f99c2090406af93baf2ce0fe38ecfc5e4fdf9342c73be87e256ed4323bd80",
+    "figure_source_sha256": "2bd8e05140a7b6123afe7e676398d2306826dc4a6b39c3fbbf3c99ec51b75ae1",
+    "displayed_table_archive": {
+      "benchmarks/baselines/starrett_saumon_2013_electronic/electronic_states.npz": "21aac5d810364022669587f39df31761e991f9dee6fa73bd1f049a0287f7e994"
+    }
   },
-  "benchmarks/examples/plot_starrett_single_species_2013_2014.py": {
-    "rendering_source_sha256": "5b86173d1a2f3b041b459948d79eba9647d3d47203ea099927a9f59c35b7addb",
+  "benchmarks/runners/gallery/plot_starrett_single_species_2013_2014.py": {
+    "rendering_source_sha256": "17b9669687abb90e1b678e7a2ea3e6d0b87640e74fb865906fa8a187946f45f6",
     "figures": {
-      "figure_001.svg": "c69ce1b12dc56c139a6dbdd71f90120650aa81ae91877523078b4e1b790bebc8",
-      "thumbnail.png": "2a86601300a9e2cd5ec9eaa19290e81a337fc309f7096736e19d9260f097677d"
+      "figure_001.svg": "8cfcdafd449ac9d070d78e802d2310b34ddf7a11841ce66eb381f64ed2d60ba5",
+      "thumbnail.png": "28329d33a32595a686538f291b801951af913720999b2a3e4e52e339c48d017f"
     },
-    "results_sha256": "821ae978967db8911b1d48ac0346c61abaa3fea0a76480750e7610ca17743ea6",
+    "results_sha256": "006552f4044cf14710771d9af4fe07e3cee1110671c570c1a27517af0fbd74b8",
     "role": "recorded_presentation_only_not_a_solver_input",
     "calculation_source_sha256": "9bde51a7e66b50c0c91cf2ec8f77fe7c5573de08ae4cd8680c9386dd0bc50bf9",
     "calculation_source_revision": "b2afffc52c1806adfa6dbeb0c5aedc145a1e74a0",
@@ -281,6 +354,207 @@
     "solver_source_sha256": "71fb814da966a85514dfec6510658208936ba4bbb5b2037445ab2da452099789",
     "validation": "0.4.1 full gallery and benchmark recalculation",
     "aa_controls": "project defaults",
-    "calculation_audit_sha256": "3e12db0e9967375192803b23c4af660903ce00b274bdc25aca22150f17e6daa5"
+    "calculation_audit_sha256": "3e12db0e9967375192803b23c4af660903ce00b274bdc25aca22150f17e6daa5",
+    "figure_source_sha256": "cf78da883f51bf9548553ce901cf6613f9042a46d8537a67fc21a5692611dca5"
+  },
+  "examples/runners/plot_iron_resonance_dos.py": {
+    "rendering_source_sha256": "408a2d9836cea4d30354dacf629fcf461cec3bc99a22c0a159661ab3152843a9",
+    "calculation_source_sha256": "6c71dfec4816ed9dee373095eb6c8b23a932541c334313ae5bbeb70bef174036",
+    "capture_method": "direct_run",
+    "source_hashes": {
+      "src/otter/__init__.py": "278056ab5a799491c678ffbefa02e2cef8b9224d1c798f7d66f788840a3c87fb",
+      "src/otter/_version.py": "a5c7a6a12accc23b83c6dd4debe9af4f439e98ad9b10ca278c3da99af22db05e",
+      "src/otter/_workflow_results.py": "bb4ee2f4a4dd4867ef0eac948ff4206053381b049e40886f2ceb4cdbec0dbc66",
+      "src/otter/data/__init__.py": "9b81207db763c16d607b4fcd37d279de571285640a20bf2243b2cdab2b145bd2",
+      "src/otter/data/elements.py": "112530503054f1eff6fb706010d8d919b03673f4f054ad59bb5911400b8120d3",
+      "src/otter/data/helpers.py": "69cdc6df153a6dcc644f0d36b391f8d321a79fc29e7cf45dd52379b5d2dc7faa",
+      "src/otter/electronic/__init__.py": "04691529947a4e58acfb73b424b5e50e7349893366e1ea9655c7c54c3b4a30b3",
+      "src/otter/electronic/continuum/__init__.py": "a45598c35ed91008eca16377f9be8e49f73c00adb9f3196cd451b1339925b9ac",
+      "src/otter/electronic/continuum/_peak_summary.py": "af6972b889dab30043a5da9f3e67a133f9c743369aabc9d38c2068d120595e61",
+      "src/otter/electronic/continuum/_resonance_filter.py": "9e99f8b56de2d54a0183ff0877cdadb3df9f82c8c8b783b103adfd2d3727b2c1",
+      "src/otter/electronic/continuum/_resonance_phase.py": "a3ee3dfd3f76cad45640094796dfce1f33ad7dec44b4a0531937c6d8c91d6551",
+      "src/otter/electronic/continuum/_resonance_quadrature.py": "5ce52e694434bf70492dc5fe522473f9dfd50e268a79d94366f2838825c4e650",
+      "src/otter/electronic/continuum/_resonance_scout.py": "3dfdce0fc4ae6599ddba9f2b810de013a625f8238c0cb00f6087f39f07c47802",
+      "src/otter/electronic/continuum/hybrid.py": "fb35c3352e327b2c5cc590742b955e3f8b5b6e5237cf0bf30fde5f739647a24e",
+      "src/otter/electronic/continuum/ideal.py": "d84fd6316ce5aa20bc0048a3fe4e08220f27a6a00775083640a5654b27932a59",
+      "src/otter/electronic/continuum/interface.py": "9187d211c25a3cbc8d33819e7ee094be8cfa9e58233c7ca7c2385724be1fb15a",
+      "src/otter/electronic/continuum/origin.py": "632fa1aa881257d928238e67ff03513c465df9f261366f85a1f01589cc0e38e0",
+      "src/otter/electronic/continuum/response_tail.py": "c598b0949e43302c4acaffd9b88c50c5303fbd721b65109d3b725c3434bf265f",
+      "src/otter/electronic/continuum/scattering.py": "a873abf4c7467461ac6bc790ae76c8010c99d49c25ee24f931aa6cc9a69e0f66",
+      "src/otter/electronic/continuum/spectrum.py": "406cc81ccd809b2ebd9284e96445da2bc77ab87a7ad4b4a911054ddeb8df53ca",
+      "src/otter/electronic/continuum/tail.py": "ba6b98cd1a963e432928393013e0eafc500e8d845ec0cde65a3951d18283aad2",
+      "src/otter/electronic/continuum/tail_response.py": "1a8de858f75150d35135503ec2f00aaf47f2bd2213738a6b90016f1d4df80776",
+      "src/otter/electronic/densities.py": "c8598b27bed05ba1e342c48c14f590a7630b4d521d53b7a0eb19449cdd2758c5",
+      "src/otter/electronic/full_external.py": "c248c449865bea172013923ef690974c32bbaeaff4b26f400d32120a5da36015",
+      "src/otter/electronic/ks_dft.py": "3d8bbe1bbf7d7ea96b97aa6a9bb1489ed6a189c8d9502356502ec198412d4db7",
+      "src/otter/electronic/mixture.py": "fa1bb1c2ce9727f58656a512989adbf6debb5a1a734df6591f084a6d922b105a",
+      "src/otter/electronic/orbitals.py": "baaeec619dd39b985fa1c74537df87e1b8aac635f6e8077422a7ddddf742c9cc",
+      "src/otter/electronic/potential.py": "435f96a5b1dfd8a5337eccef51c5b88eb21e4efe5cdc136cdfa05ff4028dc0d1",
+      "src/otter/electronic/scf_response.py": "1fd07a9caaf508e15c19d85c6ac1c8a5a7893aa53212a8657b3e96c1bac65e9c",
+      "src/otter/electronic/solvers/__init__.py": "e8e9d9c602aba1a09b0cc60d594ff23ba79d36864f080fa2a6ff96efc07579dd",
+      "src/otter/electronic/solvers/bound.py": "5534dd83a9105dec0dd47be235f1f5543862d6f61f291a2d8b727e4f9f110d88",
+      "src/otter/electronic/solvers/free.py": "97575ddb60737f2d44908ad6c29a941b4d26c455fea638350b85e9370b9b85e1",
+      "src/otter/electronic/spectra.py": "ac16cebece901e86d3a5c3bc8f86a404df768ac2b02394ca00f6a76b5f3d2ddb",
+      "src/otter/electronic/thomas_fermi.py": "5efe737275d39fcc2c755e36d69522a565afd3254b97d747c795626cd585d492",
+      "src/otter/electronic/xc.py": "ae612b71bce63f09915c1abdc306fee2fd282da42d7c9ad785ba9242d3becc78",
+      "src/otter/experimental/__init__.py": "ee2809f82a17536c1c9fbfba0bf595239a996e124e9fe1312a0846d51366569f",
+      "src/otter/experimental/sc_feedback.py": "d65e0bc3a346bb117aebe51d7f2cdf85cfd3d8d07ebe28750195ba86559c2b30",
+      "src/otter/grid.py": "10b5ab49c36eb397925ddbc686bdd14fa2c9e722994df6b271986605c8bf81d8",
+      "src/otter/io/__init__.py": "af7c1217f7d44f0834a923151bb5519072cb895c08ae0d7d011e5b839c0dba13",
+      "src/otter/io/_npz.py": "b466e140c22a42ce7841dd21fb1ec51587e973559eb9dedfde1ff592ac06b1de",
+      "src/otter/io/results.py": "9fb499591870b6800481e0c2335cc52ddbb6249e71f84742def3ad2ea82a2b42",
+      "src/otter/io/state.py": "cbd2496f735ba9595ce23bdbc9cedf77bb7fcad5e97c71b589ab752c834f9edf",
+      "src/otter/ionic/__init__.py": "db69a9b1df5b4d49b1ddb15bf5143c3fbf94e0520af77e0c38903cb1edf6a8d4",
+      "src/otter/ionic/bridges.py": "c5992d685690caaa8741bb04ca7aff59750684092b35c6c5aa80d7359575e538",
+      "src/otter/ionic/correlation.py": "774a31e726a042d42a8fc8260a88c5793e87662495b50e4f2c24a413f42c4a10",
+      "src/otter/ionic/lfc.py": "a1d87f370b2927523a0169fbe0b4267a8f7aec9236e73183081b596d737be9d1",
+      "src/otter/ionic/qoz.py": "c77654afb81bc546f0c092a34b28e48a9ca2f5521fd4e1ece7ba7c3b6f4197ac",
+      "src/otter/ionic/response.py": "f00b56dd28ffffaedcc8139ce1c1b912d767cd62bdbb7901476f35ee2155fb3c",
+      "src/otter/literature.py": "26aeb73375cc04290bea8748e3642bbbae359baa393ca91d6c253f67b93261d5",
+      "src/otter/numerics/__init__.py": "e14acab11b0f7ff11a4c0412cbb0ee751f16025ac9f02f78b88f2d7a3e0923ca",
+      "src/otter/numerics/constants.py": "c3f3ca0b826bed4f81f75444a37b880b1c236576c1b7a31018bc287a278295b9",
+      "src/otter/numerics/grids.py": "0dc670cfd92b2402aaa42452c9bcec28e798347fd5818f7b7c1f9e444c3941a8",
+      "src/otter/numerics/interpolation.py": "21265e5500fb447c818b7e1fd5b8c3b184440098f285ecc5096c9106ac0a8c0d",
+      "src/otter/numerics/mixing.py": "5afcc9f5580fd9eed47596d187fac9bb8a38e7d8f6af71248b2d6ea17ec784c1",
+      "src/otter/numerics/transforms.py": "4303d841f7feda7d4261986be28bf5f64256508eb486ba3529a9d9c4dc1828d3",
+      "src/otter/plotting.py": "5ff4559d3828289e23e4f9ea91a6962c8140717510d0f608a771395de835396c",
+      "src/otter/workflows.py": "8f95731284d5be53b6a82ef3b5bbc4da17d5dea44c8e34beb04ee7b3d4680660"
+    },
+    "figures": {
+      "figure_001.svg": "e2e0812d3f37e1cde87c04d4aaeae2794ac88cba776f4c5bebd940389d4f3d20",
+      "figure_002.svg": "7a0e5653b69254a8faf2564c4c9bbeb85035d1b790e4568d30eb9b93b30e2006",
+      "figure_003.svg": "531c524e2030efef184093e0bce67bbbfeb8dfb3bf8908ef6968d9b73727ed18",
+      "thumbnail.png": "0609fcb7af5bfcea75ed7ee1714c1f3081c98da425e2457dac690e7558f79e1e"
+    },
+    "results_sha256": "679fb68fda3014174219276c2e36756a5e2bc01c71f47bcaa3e5cb757118900b",
+    "role": "recorded_presentation_only_not_a_solver_input",
+    "calculation_source_revision": "79b37b3f9a9f16259a4dcf04ca81021f612e3427",
+    "calculation_source_dirty": true,
+    "source_hashes_before_docstring_edits": {
+      "src/otter/grid.py": "b55e2deab44f969cbb9e2a3495a11afaf00a7302b7811fb34a77c4ded96618a4",
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785"
+    },
+    "rendering_source_sha256_at_capture": "6c36b5e4a7a02cb5a0e441d8744781723c134c0c82c86d8f690e0eb1df667c7c",
+    "source_hashes_at_capture": {
+      "src/otter/data/__init__.py": "8fb0cb1f79f47139f56c3cd09fc4820e9ee2a03ca5877e51dfc1e500695631f4",
+      "src/otter/electronic/continuum/scattering.py": "a738946625e4f1c99746ec9fe39e2559f40407c81a67f3dc2493148b5f8cc0e1",
+      "src/otter/electronic/continuum/tail.py": "8968ab1c51d43a50e5414002758320ac9b3ff43807388fa948c17a5ca79f881d",
+      "src/otter/electronic/solvers/bound.py": "88dac660fcdc735460fef0d86ebabbd984e5466bddbefc402eab7206469bd086",
+      "src/otter/ionic/bridges.py": "d60e7a5eadb10c0a0fba45ad2405e98172972f2e620395dad20ee7416f10c981",
+      "src/otter/ionic/lfc.py": "a099e009d075199f61b0e52794b620f38ba15c8a486aefe20bb1fac10c70c248",
+      "src/otter/ionic/qoz.py": "3407b36b917af23af4b90263f2a03e550b4c81be04dfc3776eb35d5d10f19e0d",
+      "src/otter/literature.py": "67fd02b64eeb8a6b95798f94b6655f828e785419bb6214d80ca21e84fe23cc01",
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785",
+      "src/otter/electronic/continuum/response_tail.py": "7912b06cd28555a1bc6ac7721a1dd55e246a7e88c569a96bfc42581eb33b1ae3"
+    }
+  },
+  "benchmarks/runners/gallery/plot_carbon_resonance_dos.py": {
+    "rendering_source_sha256": "06420eb8d080aa02c75d48b47368a97a8280d780d0cd0e00c4b75da36fbdba12",
+    "calculation_source_sha256": "72e428835cef547bfc2a2b9075b36a122727ade04ba97f7137e22b3a4f698e74",
+    "capture_method": "direct_run",
+    "source_hashes": {
+      "src/otter/__init__.py": "278056ab5a799491c678ffbefa02e2cef8b9224d1c798f7d66f788840a3c87fb",
+      "src/otter/_version.py": "a5c7a6a12accc23b83c6dd4debe9af4f439e98ad9b10ca278c3da99af22db05e",
+      "src/otter/_workflow_results.py": "bb4ee2f4a4dd4867ef0eac948ff4206053381b049e40886f2ceb4cdbec0dbc66",
+      "src/otter/data/__init__.py": "9b81207db763c16d607b4fcd37d279de571285640a20bf2243b2cdab2b145bd2",
+      "src/otter/data/elements.py": "112530503054f1eff6fb706010d8d919b03673f4f054ad59bb5911400b8120d3",
+      "src/otter/data/helpers.py": "69cdc6df153a6dcc644f0d36b391f8d321a79fc29e7cf45dd52379b5d2dc7faa",
+      "src/otter/electronic/__init__.py": "04691529947a4e58acfb73b424b5e50e7349893366e1ea9655c7c54c3b4a30b3",
+      "src/otter/electronic/continuum/__init__.py": "a45598c35ed91008eca16377f9be8e49f73c00adb9f3196cd451b1339925b9ac",
+      "src/otter/electronic/continuum/_peak_summary.py": "af6972b889dab30043a5da9f3e67a133f9c743369aabc9d38c2068d120595e61",
+      "src/otter/electronic/continuum/_resonance_filter.py": "9e99f8b56de2d54a0183ff0877cdadb3df9f82c8c8b783b103adfd2d3727b2c1",
+      "src/otter/electronic/continuum/_resonance_phase.py": "a3ee3dfd3f76cad45640094796dfce1f33ad7dec44b4a0531937c6d8c91d6551",
+      "src/otter/electronic/continuum/_resonance_quadrature.py": "5ce52e694434bf70492dc5fe522473f9dfd50e268a79d94366f2838825c4e650",
+      "src/otter/electronic/continuum/_resonance_scout.py": "3dfdce0fc4ae6599ddba9f2b810de013a625f8238c0cb00f6087f39f07c47802",
+      "src/otter/electronic/continuum/hybrid.py": "fb35c3352e327b2c5cc590742b955e3f8b5b6e5237cf0bf30fde5f739647a24e",
+      "src/otter/electronic/continuum/ideal.py": "d84fd6316ce5aa20bc0048a3fe4e08220f27a6a00775083640a5654b27932a59",
+      "src/otter/electronic/continuum/interface.py": "9187d211c25a3cbc8d33819e7ee094be8cfa9e58233c7ca7c2385724be1fb15a",
+      "src/otter/electronic/continuum/origin.py": "632fa1aa881257d928238e67ff03513c465df9f261366f85a1f01589cc0e38e0",
+      "src/otter/electronic/continuum/response_tail.py": "c598b0949e43302c4acaffd9b88c50c5303fbd721b65109d3b725c3434bf265f",
+      "src/otter/electronic/continuum/scattering.py": "a873abf4c7467461ac6bc790ae76c8010c99d49c25ee24f931aa6cc9a69e0f66",
+      "src/otter/electronic/continuum/spectrum.py": "406cc81ccd809b2ebd9284e96445da2bc77ab87a7ad4b4a911054ddeb8df53ca",
+      "src/otter/electronic/continuum/tail.py": "ba6b98cd1a963e432928393013e0eafc500e8d845ec0cde65a3951d18283aad2",
+      "src/otter/electronic/continuum/tail_response.py": "1a8de858f75150d35135503ec2f00aaf47f2bd2213738a6b90016f1d4df80776",
+      "src/otter/electronic/densities.py": "c8598b27bed05ba1e342c48c14f590a7630b4d521d53b7a0eb19449cdd2758c5",
+      "src/otter/electronic/full_external.py": "c248c449865bea172013923ef690974c32bbaeaff4b26f400d32120a5da36015",
+      "src/otter/electronic/ks_dft.py": "3d8bbe1bbf7d7ea96b97aa6a9bb1489ed6a189c8d9502356502ec198412d4db7",
+      "src/otter/electronic/mixture.py": "fa1bb1c2ce9727f58656a512989adbf6debb5a1a734df6591f084a6d922b105a",
+      "src/otter/electronic/orbitals.py": "baaeec619dd39b985fa1c74537df87e1b8aac635f6e8077422a7ddddf742c9cc",
+      "src/otter/electronic/potential.py": "435f96a5b1dfd8a5337eccef51c5b88eb21e4efe5cdc136cdfa05ff4028dc0d1",
+      "src/otter/electronic/scf_response.py": "1fd07a9caaf508e15c19d85c6ac1c8a5a7893aa53212a8657b3e96c1bac65e9c",
+      "src/otter/electronic/solvers/__init__.py": "e8e9d9c602aba1a09b0cc60d594ff23ba79d36864f080fa2a6ff96efc07579dd",
+      "src/otter/electronic/solvers/bound.py": "5534dd83a9105dec0dd47be235f1f5543862d6f61f291a2d8b727e4f9f110d88",
+      "src/otter/electronic/solvers/free.py": "97575ddb60737f2d44908ad6c29a941b4d26c455fea638350b85e9370b9b85e1",
+      "src/otter/electronic/spectra.py": "ac16cebece901e86d3a5c3bc8f86a404df768ac2b02394ca00f6a76b5f3d2ddb",
+      "src/otter/electronic/thomas_fermi.py": "5efe737275d39fcc2c755e36d69522a565afd3254b97d747c795626cd585d492",
+      "src/otter/electronic/xc.py": "ae612b71bce63f09915c1abdc306fee2fd282da42d7c9ad785ba9242d3becc78",
+      "src/otter/experimental/__init__.py": "ee2809f82a17536c1c9fbfba0bf595239a996e124e9fe1312a0846d51366569f",
+      "src/otter/experimental/sc_feedback.py": "d65e0bc3a346bb117aebe51d7f2cdf85cfd3d8d07ebe28750195ba86559c2b30",
+      "src/otter/grid.py": "10b5ab49c36eb397925ddbc686bdd14fa2c9e722994df6b271986605c8bf81d8",
+      "src/otter/io/__init__.py": "af7c1217f7d44f0834a923151bb5519072cb895c08ae0d7d011e5b839c0dba13",
+      "src/otter/io/_npz.py": "b466e140c22a42ce7841dd21fb1ec51587e973559eb9dedfde1ff592ac06b1de",
+      "src/otter/io/results.py": "9fb499591870b6800481e0c2335cc52ddbb6249e71f84742def3ad2ea82a2b42",
+      "src/otter/io/state.py": "cbd2496f735ba9595ce23bdbc9cedf77bb7fcad5e97c71b589ab752c834f9edf",
+      "src/otter/ionic/__init__.py": "db69a9b1df5b4d49b1ddb15bf5143c3fbf94e0520af77e0c38903cb1edf6a8d4",
+      "src/otter/ionic/bridges.py": "c5992d685690caaa8741bb04ca7aff59750684092b35c6c5aa80d7359575e538",
+      "src/otter/ionic/correlation.py": "774a31e726a042d42a8fc8260a88c5793e87662495b50e4f2c24a413f42c4a10",
+      "src/otter/ionic/lfc.py": "a1d87f370b2927523a0169fbe0b4267a8f7aec9236e73183081b596d737be9d1",
+      "src/otter/ionic/qoz.py": "c77654afb81bc546f0c092a34b28e48a9ca2f5521fd4e1ece7ba7c3b6f4197ac",
+      "src/otter/ionic/response.py": "f00b56dd28ffffaedcc8139ce1c1b912d767cd62bdbb7901476f35ee2155fb3c",
+      "src/otter/literature.py": "26aeb73375cc04290bea8748e3642bbbae359baa393ca91d6c253f67b93261d5",
+      "src/otter/numerics/__init__.py": "e14acab11b0f7ff11a4c0412cbb0ee751f16025ac9f02f78b88f2d7a3e0923ca",
+      "src/otter/numerics/constants.py": "c3f3ca0b826bed4f81f75444a37b880b1c236576c1b7a31018bc287a278295b9",
+      "src/otter/numerics/grids.py": "0dc670cfd92b2402aaa42452c9bcec28e798347fd5818f7b7c1f9e444c3941a8",
+      "src/otter/numerics/interpolation.py": "21265e5500fb447c818b7e1fd5b8c3b184440098f285ecc5096c9106ac0a8c0d",
+      "src/otter/numerics/mixing.py": "5afcc9f5580fd9eed47596d187fac9bb8a38e7d8f6af71248b2d6ea17ec784c1",
+      "src/otter/numerics/transforms.py": "4303d841f7feda7d4261986be28bf5f64256508eb486ba3529a9d9c4dc1828d3",
+      "src/otter/plotting.py": "5ff4559d3828289e23e4f9ea91a6962c8140717510d0f608a771395de835396c",
+      "src/otter/workflows.py": "8f95731284d5be53b6a82ef3b5bbc4da17d5dea44c8e34beb04ee7b3d4680660"
+    },
+    "figures": {
+      "figure_001.svg": "7cfdca47a6b55015b1d5dbddb2b591cbe7812c0a98f8545a590e526411ecf5f0",
+      "thumbnail.png": "3db7b89b530d9512783a07663987239023959c659646c900e5607ae0e7ea2947"
+    },
+    "results_sha256": "f57f83958c2a02848d8db542df14482cdbeba0228cb7b25f450ca89368f7bd6a",
+    "role": "recorded_presentation_only_not_a_solver_input",
+    "calculation_source_revision": "79b37b3f9a9f16259a4dcf04ca81021f612e3427",
+    "calculation_source_dirty": true,
+    "source_hashes_before_docstring_edits": {
+      "src/otter/grid.py": "b55e2deab44f969cbb9e2a3495a11afaf00a7302b7811fb34a77c4ded96618a4",
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785"
+    },
+    "rendering_source_sha256_at_capture": "99f47db8442d430928e0d87eb5daad352f0faf5a7a557347337ae3866fa3d889",
+    "source_hashes_at_capture": {
+      "benchmarks/runners/check_carbon_resonance.py": "3393e838dd0bf3094e78b0f8e8b724cc5dd7ee8f8b01a1fa5fad4903c6ea88fa",
+      "src/otter/data/__init__.py": "8fb0cb1f79f47139f56c3cd09fc4820e9ee2a03ca5877e51dfc1e500695631f4",
+      "src/otter/electronic/continuum/scattering.py": "a738946625e4f1c99746ec9fe39e2559f40407c81a67f3dc2493148b5f8cc0e1",
+      "src/otter/electronic/continuum/tail.py": "8968ab1c51d43a50e5414002758320ac9b3ff43807388fa948c17a5ca79f881d",
+      "src/otter/electronic/solvers/bound.py": "88dac660fcdc735460fef0d86ebabbd984e5466bddbefc402eab7206469bd086",
+      "src/otter/ionic/bridges.py": "d60e7a5eadb10c0a0fba45ad2405e98172972f2e620395dad20ee7416f10c981",
+      "src/otter/ionic/lfc.py": "a099e009d075199f61b0e52794b620f38ba15c8a486aefe20bb1fac10c70c248",
+      "src/otter/ionic/qoz.py": "3407b36b917af23af4b90263f2a03e550b4c81be04dfc3776eb35d5d10f19e0d",
+      "src/otter/literature.py": "67fd02b64eeb8a6b95798f94b6655f828e785419bb6214d80ca21e84fe23cc01",
+      "src/otter/workflows.py": "1ed0b6a970d9eed3fe955f64198ac331f56e985d02a2ea8514a0e293c6680785",
+      "src/otter/electronic/continuum/response_tail.py": "7912b06cd28555a1bc6ac7721a1dd55e246a7e88c569a96bfc42581eb33b1ae3"
+    }
+  },
+  "examples/runners/plot_carbon_ionization_levels.py": {
+    "rendering_source_sha256": "95dccb89e3c9e89bf0b7359311f3925dc534925a009c2f4feea983cfa296f623",
+    "figures": {
+      "figure_001.svg": "b3c388bb7740ff246b3df80d7163b757eae009ebb528327dd933b253ac86f8be",
+      "thumbnail.png": "27283ac7a0f2496d6085f2d9e0a0ec47970c41cac299ac332f05103518b18027",
+      "figure_002.svg": "c287347a4494c6fcb78179e376d443d654c71139d25a55211560f9a5e7baee3e",
+      "figure_003.svg": "7861d5ef7001f81cc92771c93ab0d48cebe9483ef0cd84bfff0d325beb7674e0",
+      "dos_viewer.html": "1610246745ab6c158920cd3b94fb076556082d6b2f38a6f649fe6f8a0768f089"
+    },
+    "results_sha256": "2aca7c8063608b5b947efa671039fcad67e1cacad3099b2267d1777b4107fe9a",
+    "role": "recorded_presentation_only_not_a_solver_input",
+    "density_scan_source": {
+      "manifest": "benchmarks/baselines/carbon_ionization_levels/manifest.json",
+      "records": [
+        "example_scan",
+        "density_dos"
+      ]
+    }
   }
 }

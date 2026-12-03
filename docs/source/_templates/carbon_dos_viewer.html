@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carbon continuum DOS at 100 eV</title>
+<style>
+  body { max-width: 860px; margin: 24px auto; padding: 0 16px; color: #242424;
+         font: 16px "Times New Roman", "STIXGeneral", serif; }
+  h1 { font-size: 1.65rem; }
+  #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+  select { font: inherit; margin-inline-start: 4px; }
+  #plot { display: block; width: 100%; height: auto; margin: 12px 0; }
+  #plot text { fill: #242424; }
+  #legend { min-height: 1.2em; }
+</style>
+<h1>Carbon continuum DOS at 100 eV</h1>
+<p>The plot shows the continuum DOS within one Wigner–Seitz sphere. Uncheck “Show all” to compare two densities.</p>
+<div id="controls">
+  <label>First density (g/cm³) <select id="first"></select></label>
+  <label>Second density (g/cm³) <select id="second"></select></label>
+  <label><input id="all" type="checkbox" checked> Show all 84 densities</label>
+  <label><input id="log" type="checkbox" checked> Log DOS axis</label>
+</div>
+<svg id="plot" viewBox="0 0 720 390" role="img" aria-label="Continuum density of states versus energy"></svg>
+<div id="legend" aria-live="polite"></div>
+<noscript>Enable JavaScript to choose densities.</noscript>
+<script id="spectra" type="application/json">@@SPECTRA@@</script>
+<script>
+  const spectra = JSON.parse(document.getElementById("spectra").textContent);
+  const maxEnergy = spectra[0].energy.at(-1);
+  const minDos = @@DOS_Y_MIN@@;
+  const first = document.getElementById("first");
+  const second = document.getElementById("second");
+  const all = document.getElementById("all");
+  const log = document.getElementById("log");
+  const plot = document.getElementById("plot");
+  const legend = document.getElementById("legend");
+  const colours = ["#2E5EAA", "#E76F51"];
+  for (const select of [first, second]) {
+    spectra.forEach(({ rho }, i) => select.add(new Option(String(rho), String(i))));
+  }
+  first.selectedIndex = spectra.findIndex(({ rho }) => rho === 1);
+  second.selectedIndex = spectra.findIndex(({ rho }) => rho === 5);
+
+  function add(tag, attrs, content) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+    if (content !== undefined) element.textContent = content;
+    plot.append(element);
+    return element;
+  }
+
+  function draw() {
+    plot.replaceChildren();
+    legend.replaceChildren();
+    first.disabled = second.disabled = all.checked;
+    const selected = all.checked ? spectra : [...new Set([first.value, second.value])].map(i => spectra[i]);
+    const maximum = Math.max(...selected.map(({ dos }) => Math.max(...dos)));
+    const unit = 10 ** Math.floor(Math.log10(Math.max(maximum, 1e-12) / 4));
+    const step = [1, 2, 2.5, 5, 10].map(n => unit * n)
+      .find(n => n >= maximum / 5);
+    const useLog = log.checked;
+    const logMin = Math.log10(minDos);
+    const logMax = Math.max(Math.ceil(Math.log10(maximum)), Math.ceil(logMin));
+    const top = step * (Math.ceil(maximum / step) || 1);
+    const left = 81, right = 700, bottom = 335, upper = 16;
+    const x = e => left + (right - left) * e / maxEnergy;
+    const y = d => bottom - (bottom - upper) * (useLog
+      ? (Math.log10(d) - logMin) / (logMax - logMin)
+      : d / top);
+    const label = (x, y, text, attrs = {}) =>
+      add("text", { x, y, "text-anchor": "middle", ...attrs }, text);
+
+    const ticks = useLog
+      ? Array.from({ length: logMax - Math.ceil(logMin) + 1 }, (_, i) => 10 ** (Math.ceil(logMin) + i))
+      : Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
+    for (const tick of ticks) {
+      const height = y(tick);
+      add("line", { x1: left, x2: right, y1: height, y2: height, stroke: "#ddd" });
+      label(left - 8, height + 5, Number(tick.toPrecision(4)), { "text-anchor": "end" });
+    }
+    const energyStep = maxEnergy >= 40 ? 10 : maxEnergy / 4;
+    for (let energy = 0; energy <= maxEnergy; energy += energyStep) {
+      label(x(energy), bottom + 21, Number(energy.toPrecision(4)));
+    }
+    add("rect", { x: left, y: upper, width: right - left, height: bottom - upper,
+                  fill: "none", stroke: "#333" });
+    label((left + right) / 2, 380, "Energy [Ha]");
+    label(19, (bottom + upper) / 2, "DOS [states/Ha per WS sphere]",
+          { transform: `rotate(-90 19 ${(bottom + upper) / 2})` });
+
+    const clip = add("clipPath", { id: "axes-clip" });
+    clip.append(add("rect", { x: left, y: upper, width: right - left, height: bottom - upper }));
+    selected.forEach(({ rho, energy, dos, colour: densityColour }, i) => {
+      const colour = all.checked ? densityColour : colours[i];
+      const points = energy.map((val, j) => {
+        if (useLog && dos[j] <= 0) return "";
+        const command = j === 0 || (useLog && dos[j - 1] <= 0) ? "M" : "L";
+        return `${command}${x(val).toFixed(2)},${y(dos[j]).toFixed(2)}`;
+      });
+      const line = add("path", { d: points.join(" "), stroke: colour, fill: "none",
+                                  "stroke-width": all.checked ? 1 : 2,
+                                  "stroke-dasharray": !all.checked && i === 1 ? "6 3" : "",
+                                  "data-density": rho, "clip-path": "url(#axes-clip)" });
+      const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+      title.textContent = `${rho} g/cm³`;
+      line.append(title);
+      if (!all.checked) {
+        const name = document.createElement("span");
+        name.style.color = colour;
+        name.style.marginInlineEnd = "1.5em";
+        name.textContent = `${i === 0 ? "Solid" : "Dashed"}  ${rho} g/cm³`;
+        legend.append(name);
+      }
+    });
+    if (all.checked) {
+      legend.textContent = "84 curves, from blue at 0.1 g/cm³ to coral at 450 g/cm³.";
+    }
+  }
+
+  for (const input of [first, second, all, log]) input.addEventListener("change", draw);
+  draw();
+</script>
+</html>

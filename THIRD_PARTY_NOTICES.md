@@ -7,13 +7,13 @@ license obligations.
 
 ## Scientific reference data
 
-`benchmarks/reference_data/` contains digitized publication coordinates and
+`src/otter/data/reference_data/` contains digitized publication coordinates and
 author-provided numerical values used only for scientific comparisons.  The
 files are attributed individually in machine-readable manifests and dataset
 READMEs.  Except where a manifest states a specific open license, their data
 license is `NOASSERTION` and Otter's BSD-3-Clause software license does not
 apply to them.  See
-[`benchmarks/reference_data/README.md`](benchmarks/reference_data/README.md)
+[`src/otter/data/reference_data/README.md`](src/otter/data/reference_data/README.md)
 for the maintainer's distribution decision and downstream reuse notice.
 
 ## JaXRTS

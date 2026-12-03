@@ -47,7 +47,7 @@ def test_dilute_a3_box_is_not_silently_capped_at_150_waves():
     )
     assert angular_cap > 150
     assert angular_cap >= np.sqrt(2*energy)*params["solve_rmax"]
-    assert params["density_rmax"] == pytest.approx(5*5.436)
+    assert params["density_rmax"] == pytest.approx(6.5*5.436)
     assert params["l_max_soft"] == 250
 
 
@@ -107,13 +107,14 @@ def test_density_domain_covers_a_user_widened_local_b3_stencil():
 @pytest.mark.parametrize("r_ws, cap, geometry", [(0.2, None, 0.8), (5., 2., 2.)])
 def test_density_domain_uses_geometry_scale_not_physical_ws(r_ws, cap, geometry):
     cfg = FullExternalConfig(element="C", temperature_ev=100., rho_g_cc=0.2,
-                             geometry_r_ws_cap_bohr=cap)
+                             geometry_r_ws_cap_bohr=cap,
+                             b3_tail_local_fit_width_mult=0.064)
     params = _build_continuum_params(
         cfg, l_max=2, r_ws=r_ws, rmax=15*geometry, adaptive_mode="simpson",
         b3_stage_mode="in_scf", e_max_mode="prev_mu_fd",
     )
     assert params["solve_rmax"] == pytest.approx(7*geometry)
-    assert params["density_rmax"] == pytest.approx(5*geometry)
+    assert params["density_rmax"] == pytest.approx(6.5*geometry)
 
 
 @pytest.mark.parametrize("temperature", [1.0, 0.01, 1e-6])
@@ -125,6 +126,59 @@ def test_basis_occupation_quadrature_resolves_a_moving_fermi_edge(temperature):
         expected = quad(lambda e: (1 + e*e)*expit((mu-e)/temperature), 0, 2,
                         points=[np.clip(mu, 0, 2)], epsabs=1e-10)[0]
         assert weights @ (1+nodes**2) == pytest.approx(expected, abs=2e-9)
+
+
+def test_external_density_weights_the_sampled_spectrum_after_refinement(monkeypatch):
+    from otter.electronic.continuum import scattering as sc
+
+    nodes = np.array([0.1, 0.55, 1.0])
+    mu, temperature = 0.39, 1e-6
+    r = np.linspace(0.1, 2.0, 13) ** 2
+
+    def integrate(*args, apply_occ, energy_cache, **kwargs):
+        if apply_occ:
+            assert energy_cache is None
+            return r.copy(), {}
+        for energy in nodes:
+            energy_cache[energy] = ((1 + energy**2) * r, np.zeros(1))
+        return np.zeros_like(r), {
+            "quadrature_energies": nodes,
+            "quadrature_panels": [(nodes[0], nodes[-1])],
+        }
+
+    monkeypatch.setattr(sc, "continuum_density_scattering_adaptive", integrate)
+    model = sc.QuantumContinuumScattering()
+    params = {"v_eff": np.zeros_like(r), "adaptive_mode": "simpson"}
+    np.testing.assert_array_equal(model.density(r, mu, temperature, params=params), r)
+    params["sample_unoccupied_spectrum"] = True
+    actual = model.density(r, mu, temperature, params=params)
+    expected = quad(
+        lambda e: (1 + e**2) * expit((mu-e)/temperature),
+        nodes[0], nodes[-1], points=[mu], epsabs=1e-10,
+    )[0]
+    np.testing.assert_allclose(actual, expected*r, atol=2e-9, rtol=0.)
+
+
+@pytest.mark.parametrize("temperature", [1., .01, 1e-6])
+def test_mixed_resonance_rule_preserves_occupation_during_mu_search(temperature):
+    x = np.polynomial.legendre.leggauss(8)[0]
+    nodes = np.r_[0., .25, .5, .75+.25*x, 1., 1.5, 2.]
+    panels, local = [(0., .5), (1., 2.)], [(.5, 1.)]
+    for mu in [-.4, .71, 1.03, 2.4]:
+        weights = _occupied_simpson_weights(
+            nodes, panels, mu, temperature, gauss_panels=local,
+        )
+        expected = quad(lambda e: (1+e*e)*expit((mu-e)/temperature), 0, 2,
+                        points=[np.clip(mu, 0, 2)], epsabs=1e-10)[0]
+        assert weights @ (1+nodes**2) == pytest.approx(expected, abs=2e-9)
+    # A polynomial beyond Simpson's degree is integrated on the local rule.
+    local_nodes = .75+.25*x
+    weights = _occupied_simpson_weights(
+        local_nodes, [], .71, temperature, gauss_panels=local,
+    )
+    expected = quad(lambda e: (1+e**7)*expit((.71-e)/temperature), .5, 1.,
+                    points=[.71], epsabs=1e-10)[0]
+    assert weights @ (1+local_nodes**7) == pytest.approx(expected, abs=2e-9)
 
 
 def _trace_wave_batches(monkeypatch, calls):

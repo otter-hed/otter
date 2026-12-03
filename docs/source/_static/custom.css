@@ -27,6 +27,13 @@ img.implementation-flow {
   background: #f8fafc;
 }
 
+/* Match the font scale of the neighbouring 12-inch Al figures (7.8 / 12). */
+img.al-workflow-dos {
+  width: 65%;
+  min-width: min(100%, 24rem);
+  height: auto;
+}
+
 /* Sphinx-Gallery: make the scientific result the visual entry point. */
 .sphx-glr-thumbnails {
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -75,61 +82,23 @@ img.implementation-flow {
   line-height: 1.35;
 }
 
-.otter-gallery-run-note {
-  margin: 0.9rem 0 0;
-  color: #56616b;
+.otter-runner-download a {
+  display: inline-block;
+  padding: .5rem .85rem;
+  color: #fff;
+  background: #246487;
+  border-radius: .2rem;
 }
 
-/* Inserted by gallery_results_first.js on generated example detail pages. */
-.otter-results-first {
-  margin: 1.5rem 0 2rem;
-  padding-top: 0.15rem;
+.otter-runner-download a:hover,
+.otter-runner-download a:focus {
+  background: #194b67;
 }
-
-.otter-results-first > h2 {
-  margin: 0 0 0.9rem;
-}
-
-.otter-result-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1.15rem;
-}
-
-.otter-result-card {
-  margin: 0;
-  padding: 0.65rem;
-  border: 1px solid #e1e6eb;
-  border-radius: 0.35rem;
-  background: #fff;
-}
-
-.otter-result-card img.sphx-glr-single-img {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  height: auto;
-  margin: 0 auto;
-}
-
-.otter-result-card figcaption {
-  margin-top: 0.55rem;
-  color: #56616b;
-  font-size: 0.9rem;
-  line-height: 1.35;
-}
-
-.otter-terminal-results {
-  margin-top: 1.15rem;
-}
-
-.otter-terminal-results > h3 {
-  margin: 0 0 0.55rem;
-  font-size: 1rem;
-}
-
-.otter-terminal-results .sphx-glr-script-out {
-  margin-bottom: 0.8rem;
+.otter-runner-download code {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font: inherit;
 }
 
 @media (max-width: 640px) {

@@ -1,9 +1,7 @@
 """Recompute the nine-state Starrett et al. CH1.36 Figure 3 benchmark.
 
-This is the expensive Otter producer.  It is deliberately separate from the
-read-only plotting runner and writes candidates only below
-``benchmarks/outputs/starrett_et_al_2014_mixtures_fig3/recomputed``.  It never
-modifies the accepted precursor arrays.
+Calculated pair distributions are written to
+``benchmarks/outputs/starrett_et_al_2014_mixtures_fig3/recomputed``.
 
 Physics provenance
 ------------------
@@ -31,11 +29,6 @@ import sys
 import time
 from typing import Any
 
-# Prevent BLAS/OpenMP from multiplying the outer state parallelism.
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("MKL_NUM_THREADS", "1")
-
 import numpy as np
 
 
@@ -44,6 +37,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from otter.io.files import sha256_file as _sha256
 from otter.electronic.full_external import FullExternalConfig
 from otter import PlasmaWorkflowConfig, solve_plasma_workflow  # noqa: E402
 from otter.numerics.constants import KELVIN_TO_EV  # noqa: E402
@@ -54,10 +48,8 @@ from otter.numerics.constants import KELVIN_TO_EV  # noqa: E402
 DENSITIES_G_CC = (2.94, 5.0, 15.0)
 TEMPERATURES_KK = (20, 50, 100)
 MAX_STATE_WORKERS = 1
-SPECIES_PARALLEL_JOBS = 1
 
 MU_E_TOL_HA = 1.0e-4
-HNC_TOL = 1.0e-5
 HNC_CLOSURE_TRANSFORM_TOL = 1.0e-4
 R_RETAIN_MAX_BOHR = 20.0
 
@@ -68,7 +60,7 @@ OUTPUT_DIR = (
     ROOT / "benchmarks" / "outputs" / "starrett_et_al_2014_mixtures_fig3" / "recomputed"
 )
 REFERENCE_DIR = (
-    ROOT / "benchmarks" / "reference_data" / "starrett_et_al_2014_mixtures_fig3"
+    ROOT / "src" / "otter" / "data" / "reference_data" / "starrett_et_al_2014_mixtures_fig3"
 )
 
 
@@ -94,14 +86,6 @@ STATES = tuple(
     for rho in DENSITIES_G_CC
     for temperature in TEMPERATURES_KK
 )
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _producer_metadata() -> dict[str, Any]:
@@ -144,8 +128,6 @@ def configuration(state: State) -> PlasmaWorkflowConfig:
         temperature_ev=state.temperature_ev,
         ion_temperature_ev=state.temperature_ev,
         rho_g_cc=state.rho_g_cc,
-        species_parallel_jobs=SPECIES_PARALLEL_JOBS,
-        hnc_tol=HNC_TOL,
     )
 
 
@@ -183,7 +165,7 @@ def signature(state: State) -> dict[str, Any]:
             "high_k_taper_start_frac": resolved.qoz_high_k_taper_start_frac,
         },
         "hnc": {
-            "tol": HNC_TOL,
+            "tol": resolved.hnc_tol,
             "closure_transform_tol_requested": resolved.hnc_closure_transform_tol,
             "closure_transform_audit_limit": HNC_CLOSURE_TRANSFORM_TOL,
             "max_iter": int(resolved.hnc_max_iter),
@@ -233,7 +215,7 @@ def _strict_diagnostics(
     ion = dict(workflow["ion"])
     if not bool(ion.get("hnc_converged", False)):
         raise RuntimeError("Multicomponent HNC did not reach its full-scale root.")
-    if float(ion.get("hnc_output_residual", np.inf)) > HNC_TOL:
+    if float(ion.get("hnc_output_residual", np.inf)) > float(workflow["configuration"]["hnc_tol"]):
         raise RuntimeError("HNC residual exceeds the configured tolerance.")
     if float(ion.get("closure_transform_max_abs", np.inf)) > HNC_CLOSURE_TRANSFORM_TOL:
         raise RuntimeError("The finite-grid g/S closure mismatch is too large.")
@@ -463,7 +445,7 @@ def regenerate(
                 "hnc_closure_mismatch": float(payload["hnc_closure_mismatch"]),
             }
         )
-        print(f"[saved] {path.relative_to(ROOT)}", flush=True)
+        print(f"[saved] {path}", flush=True)
 
     manifest_path = _write_manifest(
         output_dir,
@@ -472,7 +454,7 @@ def regenerate(
     )
     if make_plot:
         _plot_candidate(manifest_path)
-    print(f"[saved] {manifest_path.relative_to(ROOT)}", flush=True)
+    print(f"[saved] {manifest_path}", flush=True)
     return manifest_path
 
 

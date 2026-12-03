@@ -1,0 +1,81 @@
+{
+  "schema_version": "otter_reference_manifest_v1",
+  "reference_id": "starrett_et_al_2014_mixtures_fig3",
+  "publication": {
+    "authors": [
+      "C. E. Starrett",
+      "D. Saumon",
+      "J. Daligault",
+      "S. Hamel"
+    ],
+    "doi": "10.1103/PhysRevE.90.033110",
+    "figure": "3",
+    "journal": "Physical Review E",
+    "pages": "033110",
+    "title": "Integral equation model for warm and hot dense mixtures",
+    "volume": "90",
+    "year": 2014
+  },
+  "origin_type": "independent_digitization",
+  "license_declared": "NOASSERTION",
+  "redistribution_status": "published_by_maintainer_with_attribution",
+  "public_release_gate": "resolved",
+  "citation_key": "StarrettEtAl2014",
+  "source_figure": "3",
+  "files": [
+    {
+      "rho_g_cc": 2.94,
+      "temperature_kk": 20,
+      "file": "fig3_gab_rho2p94gcc_T20kK.csv",
+      "sha256": "61268878b11db8463ad80cf17acd09854f7942506fec45dc8838e9c69171a27b"
+    },
+    {
+      "rho_g_cc": 2.94,
+      "temperature_kk": 50,
+      "file": "fig3_gab_rho2p94gcc_T50kK.csv",
+      "sha256": "6469701880e96753e004d32e14097cf5ddb5c4f78e13c17289d7c6fdb831f8d7"
+    },
+    {
+      "rho_g_cc": 2.94,
+      "temperature_kk": 100,
+      "file": "fig3_gab_rho2p94gcc_T100kK.csv",
+      "sha256": "a185dc433c74d3a52999cf42941bedcbdbf70dc07a0f4ab7d11a7db04186ea52"
+    },
+    {
+      "rho_g_cc": 5.0,
+      "temperature_kk": 20,
+      "file": "fig3_gab_rho5p00gcc_T20kK.csv",
+      "sha256": "0c9c27b5fa9bf30d2bfa83981b09cc8f6852dde055c0eb7cb51b517232f658a4"
+    },
+    {
+      "rho_g_cc": 5.0,
+      "temperature_kk": 50,
+      "file": "fig3_gab_rho5p00gcc_T50kK.csv",
+      "sha256": "5c436f88e98eeaf58a3040793579f86fc377f8dd46142ed59cc467a96f2771dc"
+    },
+    {
+      "rho_g_cc": 5.0,
+      "temperature_kk": 100,
+      "file": "fig3_gab_rho5p00gcc_T100kK.csv",
+      "sha256": "3b71edb5432bd661d21e80cd7702c70e7a309491cccf766136f219b81b49918a"
+    },
+    {
+      "rho_g_cc": 15.0,
+      "temperature_kk": 20,
+      "file": "fig3_gab_rho15p00gcc_T20kK.csv",
+      "sha256": "baa98948809c4a648347594b0feb4014c28a4895e5cac538c8e9c479b54bc6f3"
+    },
+    {
+      "rho_g_cc": 15.0,
+      "temperature_kk": 50,
+      "file": "fig3_gab_rho15p00gcc_T50kK.csv",
+      "sha256": "efc79cd043d8a7324d5af1da4efa9275bedd0d813bafd44ccfb15fb47aa757fd"
+    },
+    {
+      "rho_g_cc": 15.0,
+      "temperature_kk": 100,
+      "file": "fig3_gab_rho15p00gcc_T100kK.csv",
+      "sha256": "8618857454cce66af05e8ded28c06bb6dbb8c325433ca42c2d6f0ad1df839eb3"
+    }
+  ]
+}

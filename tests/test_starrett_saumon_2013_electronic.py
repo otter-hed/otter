@@ -17,12 +17,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 BENCHMARK_ID = "starrett_saumon_2013_electronic"
-REFERENCE_DIR = ROOT / "benchmarks" / "reference_data" / BENCHMARK_ID
+REFERENCE_DIR = ROOT / "src" / "otter" / "data" / "reference_data" / BENCHMARK_ID
 BASELINE_DIR = ROOT / "benchmarks" / "baselines" / BENCHMARK_ID
 SCRIPT = (
     ROOT
-    / "benchmarks"
-    / "examples"
+    / "benchmarks/runners/gallery"
     / "plot_starrett_saumon_2013_electronic.py"
 )
 
@@ -179,18 +178,19 @@ def test_baseline_is_sc_pairs_and_pressure_weights_reproduce_eq_81() -> None:
 def test_gallery_is_standalone_is_sc_and_uses_direct_tables() -> None:
     source = SCRIPT.read_text(encoding="utf-8")
     ast.parse(source, filename=str(SCRIPT))
-    assert "USE_PRECOMPUTED_DATA = False" in source
+    assert "benchmarks.runners" not in source
     assert "PlasmaWorkflowConfig" in source
     assert "solve_plasma_workflow(" in source
     assert "SCFeedbackConfig" in source
     assert "solve_sc_feedback_workflow(" in source
+    source += (ROOT / "benchmarks/examples/plot_starrett_saumon_2013_electronic.rst").read_text()
     assert "converged IS chemical potential" in source
     assert "Appendix B" in source and "initial guess" in source
-    assert 'aa_input_overrides_by_state' in source
     assert "binding energy" not in source
     assert "matplotlib" not in source
     assert "save_figure(" not in source
     assert "def plot_" not in source
+    source += (ROOT / "docs/source/_static/gallery_results" / SCRIPT.stem / "results.rst").read_text()
     assert source.count('<table class="docutils align-default">') == 5
     assert source.count('<th colspan="3">\\(E\\) [Ha]</th>') == 2
     assert source.count('<th colspan="3">\\(M(E)\\)</th>') == 2
@@ -201,15 +201,35 @@ def test_gallery_is_standalone_is_sc_and_uses_direct_tables() -> None:
     assert "Paper coupling" in source
     assert "three significant digits" in source
     assert "Otter Eq. (81), paper inputs" not in source
-    assert "all energies E are in Hartree" in source
-    assert "all values are in Hartree" in source
+    assert "E [Ha]" in source
+    assert "gamma = " in source and " Ha" in source
     assert "QOZ" in source and "HNC" in source
+
+
+def test_gallery_prints_native_float_channel_indices_and_unbound_paper_levels(monkeypatch, capsys):
+    from benchmarks.runners.gallery import plot_starrett_saumon_2013_electronic as page
+    al = page.state_definitions()[0]
+    aa = dict(stage2_converged=True, n0=0.1, meta={"n_i_bohr3": 0.05},
+              zbar_partition=3., ion_gamma=0.1, bound_l_list=np.array([0., 1.]),
+              bound_n_index=np.array([1.]), bound_energy_ha=np.array([[-50.], [-2.]]),
+              bound_m=np.ones((2, 1)))
+    workflow = {"electronic": {"species": [{"result": aa}]}}
+    monkeypatch.setattr(page, "state_definitions", lambda: [al])
+    sc_aa = {key: value for key, value in aa.items() if key != "ion_gamma"}
+    sc_aa["meta"] = dict(aa["meta"], ion_gamma_final=0.15)
+    sc_workflow = {"electronic": {"species": [{"result": sc_aa}]}}
+    monkeypatch.setattr(page, "solve_pair", lambda cfg: (workflow, sc_workflow, 0., 0.))
+    page.main()
+    printed = capsys.readouterr().out
+    assert "1s  -50.00000" in printed and "2p   -2.00000" in printed
+    assert "3s  unbound" in printed
+    assert "gamma = 0.15 Ha" in printed
 
 
 @pytest.mark.private_baseline
 def test_html_table_values_match_accepted_data() -> None:
     """A successful producer must not leave stale hand-written HTML cells."""
-    doc = ast.get_docstring(ast.parse(SCRIPT.read_text()))
+    doc = (ROOT / "docs/source/_static/gallery_results" / SCRIPT.stem / "results.rst").read_text()
     tables = re.findall(r"<tbody>(.*?)</tbody>", doc, re.S)
     rows = [[re.findall(r"<td>(.*?)</td>", row, re.S)
              for row in re.findall(r"<tr>(.*?)</tr>", table, re.S)]

@@ -11,30 +11,24 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 GALLERIES = (
-    ROOT / "benchmarks" / "examples" / "plot_ion_structure_library.py",
+    ROOT / "benchmarks/runners/gallery" / "plot_ion_structure_library.py",
     ROOT
-    / "benchmarks"
-    / "examples"
+    / "benchmarks/runners/gallery"
     / "plot_johnson_et_al_2025_two_temperature_al.py",
     ROOT
-    / "benchmarks"
-    / "examples"
+    / "benchmarks/runners/gallery"
     / "plot_argha_roy_carbon_sii.py",
     ROOT
-    / "benchmarks"
-    / "examples"
+    / "benchmarks/runners/gallery"
     / "plot_schorner_et_al_2022_al_sii.py",
     ROOT
-    / "benchmarks"
-    / "examples"
+    / "benchmarks/runners/gallery"
     / "plot_starrett_et_al_2014_mixtures_fig3.py",
     ROOT
-    / "benchmarks"
-    / "examples"
+    / "benchmarks/runners/gallery"
     / "plot_starrett_single_species_2013_2014.py",
     ROOT
-    / "benchmarks"
-    / "examples"
+    / "benchmarks/runners/gallery"
     / "plot_starrett_saumon_2013_electronic.py",
 )
 
@@ -52,7 +46,7 @@ def test_examples_and_benchmarks_inherit_the_single_aa_worker_default() -> None:
     from otter.electronic.full_external import FullExternalConfig
 
     assert FullExternalConfig.cont_n_jobs == 1
-    for directory in ("examples", "docs/examples", "benchmarks/examples", "benchmarks/runners"):
+    for directory in ("examples", "examples/runners", "benchmarks/runners/gallery", "benchmarks/runners"):
         for path in (ROOT / directory).glob("*.py"):
             tree = ast.parse(path.read_text(), filename=str(path))
             for node in ast.walk(tree):
@@ -72,7 +66,6 @@ def test_benchmark_gallery_is_one_complete_otter_script(path: Path) -> None:
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))
 
-    assert "USE_PRECOMPUTED_DATA = False" in source
     assert any(
         isinstance(node, ast.ImportFrom)
         and node.module is not None
@@ -90,7 +83,8 @@ def test_benchmark_gallery_is_one_complete_otter_script(path: Path) -> None:
     if path.name == "plot_starrett_saumon_2013_electronic.py":
         # Sparse level and ionization diagnostics are intentionally presented
         # as direct article-style tables rather than redundant figures.
-        assert "<table class=\"docutils align-default\">" in source
+        tables = ROOT / "docs/source/_static/gallery_results" / path.stem / "results.rst"
+        assert '<table class="docutils align-default">' in tables.read_text()
         assert "from otter.plotting import" not in source
         assert "save_figure(" not in source
     else:
@@ -103,45 +97,43 @@ def test_benchmark_gallery_is_one_complete_otter_script(path: Path) -> None:
     assert "regenerate_" not in source
 
 
-def test_bethkenhagen_benchmark_reuses_the_carbon_calculation_routine() -> None:
-    """Share the implementation, not a required precomputed scan."""
-    path = (
-        ROOT
-        / "benchmarks"
-        / "examples"
-        / "plot_bethkenhagen_et_al_2020_carbon_ionization.py"
-    )
-    source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(path))
+def test_bethkenhagen_page_shares_the_diagnostic_producers_density_grid_and_configuration():
+    from benchmarks.runners.gallery import plot_bethkenhagen_et_al_2020_carbon_ionization as page
+    from benchmarks.runners import regenerate_carbon_ionization_levels as producer
+    from examples.runners import plot_carbon_ionization_levels as example
 
-    assert "carbon_ionization_levels" in source
-    assert "state = module._compute_and_stage()" in source
-    assert "RECOMPUTE_WITH_OTTER = True" in source
-    assert "C_Te100eV_density_scan.npz" in source
-    assert "solve_full_only(" not in source
-    assert "solve_plasma_workflow(" not in source
-    assert any(
-        isinstance(node, ast.ImportFrom)
-        and node.module == "otter.plotting"
-        for node in ast.walk(tree)
-    )
+    assert producer._configuration is example.configuration
+    assert tuple(producer.DENSITIES_G_CC) == page.RHO_VALUES_G_CC == example.RHO_VALUES_G_CC
+    assert all(page.configuration(rho) == example.configuration(rho) for rho in page.RHO_VALUES_G_CC)
+    assert len(page.RHO_VALUES_G_CC) == 84
+    assert page.configuration(0.35).run_mode == "full"
 
 
 def test_ion_structure_library_adds_wunsch_vmhnc_and_reproducible_md() -> None:
-    path = ROOT / "benchmarks" / "examples" / "plot_ion_structure_library.py"
+    path = ROOT / "benchmarks/runners/gallery" / "plot_ion_structure_library.py"
     source = path.read_text(encoding="utf-8")
+    source += (ROOT / "benchmarks/runners/ion_structure_library_records.py").read_text()
     assert "Otter-HNC" in source
     assert "Otter-VMHNC" in source
     assert "Otter-MD" in source
     assert 'bridge_model="rosenfeld_ashcroft"' in source
-    assert "from tools.otter_lammps_md import" in source
+    assert "from otter.ionic.md import" in source
     assert "RUN_WUNSCH_SAME_POTENTIAL_MD = True" in source
     assert "MD_MIN_HALF_SPACE_MODES_PER_BIN = 4" in source
     assert 'states[result_id]["md_sii_vectors_per_bin"]' in source
 
 
+def test_library_plots_a_selected_state_with_md_disabled():
+    from benchmarks.runners.gallery import plot_ion_structure_library as page
+
+    be = "be_wunsch_rho5p544_te13_ti13"
+    states = {be: {"vmhnc_gii_r": [1.0]}}
+    assert [curve[1] for curve in page.model_curves(states, be)] == ["Otter-HNC", "Otter-VMHNC"]
+    assert page.model_curves(states, "al_gill_rho2p7_te5_ti5") == []
+
+
 def test_argha_roy_archive_retains_only_the_displayed_structure_factor() -> None:
-    path = ROOT / "benchmarks" / "examples" / "plot_argha_roy_carbon_sii.py"
+    path = ROOT / "benchmarks/runners/gallery" / "plot_argha_roy_carbon_sii.py"
     source = path.read_text(encoding="utf-8")
     assert '"sii_k"' in source
     assert '"n_scr_k_electrons"' not in source
@@ -152,22 +144,23 @@ def test_argha_roy_archive_retains_only_the_displayed_structure_factor() -> None
     assert "HNC_TOL = 1.0e-4" not in source
 
 
-def test_rayleigh_gallery_reconstructs_derived_weight() -> None:
-    path = ROOT / "docs" / "examples" / "plot_al_rayleigh_weight.py"
-    source = path.read_text(encoding="utf-8")
-    assert "def rayleigh_weight(" in source
-    assert '"q_k": q' in source
-    assert '"f_k": f' in source
-    assert '"sii_k": sii' in source
-    assert '"rayleigh_weight": weight' not in source
+def test_both_al_galleries_use_the_public_rayleigh_weight() -> None:
+    for name in ("plot_al_full_workflow", "plot_al_rayleigh_weight"):
+        source = (ROOT / "examples/runners" / (name + ".py")).read_text()
+        assert "def rayleigh_weight(" not in source
+        tree = ast.parse(source)
+        assert any(isinstance(n, ast.ImportFrom) and n.module == "otter"
+                   and any(item.name == "rayleigh_weight" for item in n.names)
+                   for n in ast.walk(tree))
+        assert any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                   and n.func.id == "rayleigh_weight" for n in ast.walk(tree))
 
 
 def test_johnson_gallery_compares_hnc_and_vmhnc_on_the_same_is_state() -> None:
     """All four Johnson panels must isolate the ionic closure, not IS/SC."""
     path = (
         ROOT
-        / "benchmarks"
-        / "examples"
+        / "benchmarks/runners/gallery"
         / "plot_johnson_et_al_2025_two_temperature_al.py"
     )
     source = path.read_text(encoding="utf-8")
@@ -189,19 +182,22 @@ def test_johnson_gallery_compares_hnc_and_vmhnc_on_the_same_is_state() -> None:
     assert "Otter IS-QOZ/HNC" in source
     assert "Otter IS-QOZ/VMHNC" in source
     assert "Otter IS-potential MD" in source
-    assert "RUN_SAME_POTENTIAL_MD = True" in source
+    assert "write_shifted_force_table" in source and "read_rdf_blocks" in source
+    assert "benchmarks.runners" not in source and "sys.path" not in source
+    assert "pack_result" not in source and "save_candidates" not in source
+    from otter.data import REFERENCE_DATA
+    assert (REFERENCE_DATA / "johnson_et_al_2025_two_temperature_al/johnson_al_rdf.in").is_file()
     assert '"NVT->NVE"' in source
     assert "solve_sc_feedback_workflow" not in source
     assert "otter.experimental" not in source
     assert "for definition in STATES" in source
 
 
-def test_schorner_gallery_compares_xc_closures_and_same_potential_md() -> None:
+def test_schorner_gallery_compares_xc_closures_and_same_potential_md(monkeypatch) -> None:
     """Schörner panels must vary XC and closure without changing the IS model."""
     path = (
         ROOT
-        / "benchmarks"
-        / "examples"
+        / "benchmarks/runners/gallery"
         / "plot_schorner_et_al_2022_al_sii.py"
     )
     source = path.read_text(encoding="utf-8")
@@ -216,10 +212,45 @@ def test_schorner_gallery_compares_xc_closures_and_same_potential_md() -> None:
         "continue_plasma_workflow_from_electronic_result",
         "solve_plasma_workflow",
     } <= otter_imports
-    assert 'bridge_model="none"' in source
-    assert 'bridge_model="rosenfeld_ashcroft"' in source
+    from benchmarks.runners.gallery import plot_schorner_et_al_2022_al_sii as page
+
+    aa = {}
+    def hnc(config):
+        assert config.hnc_bridge_model == "none"
+        return {"electronic": {"kind": "single_species", "species": [{"result": aa}]}}
+
+    def vmhnc(config, **inputs):
+        assert config.hnc_bridge_model == "rosenfeld_ashcroft"
+        assert config.vmhnc_eta_tol == 1e-6
+        assert inputs["electronic_result"] is aa
+        raise StopIteration
+
+    monkeypatch.setattr(page, "solve_plasma_workflow", hnc)
+    monkeypatch.setattr(page, "continue_plasma_workflow_from_electronic_result", vmhnc)
+    with pytest.raises(StopIteration):
+        page.solve_case(page.STATES[0], page.XC_MODELS[0])
     assert '"xc_model": "lda_pw"' in source
     assert '"xc_model": "pbe"' in source
     assert "RUN_SAME_POTENTIAL_MD = True" in source
+    source += (ROOT / "benchmarks/runners/schorner_et_al_2022_al_sii_records.py").read_text()
     assert "complete periodic reciprocal-shell" in source
     assert "solve_sc_feedback_workflow" not in source
+
+def test_archive_producer_keeps_completed_state_when_another_fails(tmp_path, monkeypatch):
+    import json
+    from benchmarks.runners import starrett_single_species_2013_2014_records as records
+
+    cases = ({"state_id": "first"}, {"state_id": "second"})
+    def solve(case):
+        if case["state_id"] == "second":
+            raise ValueError("SCF failed")
+        return {"ti_ev": 2.}
+
+    monkeypatch.setattr(records, "CANDIDATE_DIR", tmp_path)
+    monkeypatch.setattr(records, "CALCULATIONS", cases)
+    monkeypatch.setattr(records.gallery, "solve_state", solve)
+    with pytest.raises(RuntimeError, match="SCF failed"):
+        records.main()
+    ok, failed = json.loads((tmp_path / "manifest.json").read_text())["states"]
+    assert (tmp_path / ok["candidate_file"]).is_file()
+    assert failed["candidate_file"] is None and "SCF failed" in failed["reason"]
