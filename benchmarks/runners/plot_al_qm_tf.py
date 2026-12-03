@@ -8,7 +8,6 @@ replace reviewed data automatically.
 from __future__ import annotations
 
 import csv
-import hashlib
 import importlib.util
 import json
 import os
@@ -17,6 +16,7 @@ from types import ModuleType
 from typing import Any
 
 import numpy as np
+import otter.io.files as otter_files
 import otter.plotting as otter_plotting
 
 
@@ -66,14 +66,6 @@ METRIC_FIELDS = (
     "source_elapsed_tf_s",
     "data_file",
 )
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def load_manifest(
@@ -128,8 +120,7 @@ def resolve_data(
 
 
 def load_state(path: Path) -> dict[str, np.ndarray]:
-    with np.load(path, allow_pickle=False) as archive:
-        result = {key: np.asarray(archive[key]) for key in archive.files}
+    result = otter_files.load_npz(path)
     object_keys = [key for key, value in result.items() if value.dtype.hasobject]
     if object_keys:
         raise TypeError(f"Object arrays are forbidden in {path}: {object_keys}")
@@ -301,7 +292,7 @@ def evaluate_states(
     loaded: list[dict[str, np.ndarray]] = []
     for state in manifest["states"]:
         path = resolve_data(state, data_dir)
-        actual_hash = sha256_file(path)
+        actual_hash = otter_files.sha256_file(path)
         expected_hash = state.get(
             "data_sha256",
             state.get("baseline_sha256"),

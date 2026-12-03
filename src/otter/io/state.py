@@ -39,6 +39,7 @@ import numpy as np
 
 from otter._workflow_results import aa_ion_density as _entry_n_i
 from otter.electronic.orbitals import ion_orbital_form_factors
+from otter.io.results import SCF_DOS_FIELDS, _electronic_convergence
 from otter.io._npz import save_npz_atomic
 from otter._version import __version__
 from otter.numerics.transforms import (
@@ -306,15 +307,7 @@ _ELECTRON_POTENTIAL_FIELDS = {
 }
 
 _ELECTRON_SPECTRAL_FIELDS = (
-    "dos_energy_ha",
-    "dos_bound",
-    "dos_bound_fd",
-    "dos_cont_ideal",
-    "dos_cont_ideal_fd",
-    "dos_cont_energy_ha",
-    "dos_cont_scattering",
-    "dos_cont_scattering_fd",
-    "dos_cont_fd",
+    *SCF_DOS_FIELDS,
     "cont_phase_energy_ha",
     "cont_phase_shift_rad",
 )
@@ -552,51 +545,18 @@ def _metadata(
     electronic = dict(workflow.get("electronic", {}))
     electronic_result = dict(electronic.get("result", {}))
     entries = _species_entries(workflow)
-    electronic_convergence = []
-    for entry in entries:
-        result = dict(entry["result"])
-        meta = dict(result.get("meta", {}))
-        ext_status = dict(result.get("ext_status", {}))
-        electronic_convergence.append(
-            {
-                "species": entry.get("element"),
-                "stage1_converged": result.get(
-                    "stage1_converged", meta.get("stage1_converged")
-                ),
-                "stage2_converged": result.get(
-                    "stage2_converged", meta.get("stage2_converged")
-                ),
-                "external_converged": ext_status.get(
-                    "converged", meta.get("ext_converged")
-                ),
-                "threshold_state_status": result.get(
-                    "threshold_state_status", meta.get("threshold_state_status")
-                ),
-                "final_state_map_error": result.get(
-                    "final_state_map_error", meta.get("final_state_map_error")
-                ),
-                "bound_spectrum_check": dict(result.get("bound_state_diagnostics", {})).get(
-                    "spectrum_check", meta.get("bound_spectrum_check", {})
-                ),
-                "threshold_state_representation": result.get(
-                    "threshold_state_representation",
-                    meta.get("threshold_state_representation"),
-                ),
-                "runtime_s": result.get("runtime_s", meta.get("runtime_s")),
-            }
-        )
+    electronic_convergence = [
+        {"species": entry.get("element"), **_electronic_convergence(entry["result"])}
+        for entry in entries
+    ]
     mixture_meta = dict(electronic_result.get("meta", {}))
     groups = options.groups
     computed_stages = ["electronic.full"]
-    external_enabled = []
-    for entry in entries:
-        final = dict(entry["result"])
-        status = dict(final.get("ext_status", {}))
-        meta = dict(final.get("meta", {}))
-        external_enabled.append(bool(status.get(
-            "enabled", meta.get("ext_enabled", "n_ext" in final)
-        )))
-    if entries and all(external_enabled):
+    if entries and all(
+        item["ext_enabled"] if item["ext_enabled"] is not None
+        else "n_ext" in entry["result"]
+        for item, entry in zip(electronic_convergence, entries, strict=True)
+    ):
         computed_stages.append("electronic.external")
     if ion:
         computed_stages.append("qoz")
@@ -661,6 +621,11 @@ def _metadata(
             "electronic_density_r": "Bohr^-3",
             "electronic_potential_r": "Hartree",
             "bound_energy_ha": "Hartree",
+            "dos_bound_ws": "states Hartree^-1 per WS sphere",
+            "dos_cont_ws_energy_ha": "Hartree",
+            "dos_cont_ws": "states Hartree^-1 per WS sphere",
+            "dos_cont_ws_fd": "states Hartree^-1 per WS sphere",
+            "dos_cont_ws_occupied_weights_ha": "Hartree",
             "mu_ha": "Hartree",
         },
         "array_layout": {

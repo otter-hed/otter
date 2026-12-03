@@ -84,10 +84,8 @@ Quantitative comparison
 -----------------------
 
 The :doc:`runnable gallery <gen_benchmarks/plot_schorner_et_al_2022_al_sii>`
-interpolates each current curve onto the corrected DFT-MD points and prints
-RMSE, mean absolute error and maximum error directly from the loaded NPZ.
-Those generated values are authoritative; a separate hand-copied table is
-not maintained here. The MD comparison uses the same electronic potential,
+interpolates each calculated curve onto the corrected DFT-MD wavenumbers
+and reports the root-mean-square, mean absolute and maximum absolute differences. The MD comparison uses the same electronic potential,
 subject to tabulation, finite-size and sampling errors.
 
 At 1 eV, however, the spherical pseudoatom construction cannot represent
@@ -113,11 +111,9 @@ mapping, units, checksum, and redistribution decision.  Its license status is
 ``NOASSERTION``; Otter's BSD-3-Clause license does not grant rights in the
 digitized publication data.
 
-The downloadable gallery validates both reference and baseline manifests.
-Install the optional Libxc backend, LAMMPS, and MPI, then set
-``USE_PRECOMPUTED_DATA = False`` in the script to recalculate all four
-state/XC cases.  Fresh files are written below ``benchmarks/outputs`` and never
-silently replace accepted baselines.
+The gallery calculates all four state/XC cases and compares them with the
+checksummed Figure 2 curves. Install Libxc for the electronic calculations
+and LAMMPS/MPI for the same-potential MD comparison.
 
 See the :doc:`runnable benchmark
 <gen_benchmarks/plot_schorner_et_al_2022_al_sii>`.

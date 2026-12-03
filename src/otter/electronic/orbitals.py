@@ -13,6 +13,26 @@ from otter.numerics.transforms import (
 )
 
 
+def finite_bound_levels(aa: Mapping[str, Any]) -> dict[str, np.ndarray]:
+    """List finite levels below zero Ha in channel and radial-index order.
+
+    Columns contain angular momentum, one-based radial index, energy (Ha),
+    Fermi occupation and degeneracy-weighted occupation. A state without
+    bound levels returns empty columns. Missing occupation tables default to
+    zero for historical states.
+    """
+    energy = np.asarray(aa.get("bound_energy_ha", np.empty((0, 0))), dtype=float)
+    ell = np.asarray(aa.get("bound_l_list", np.arange(energy.shape[0])), dtype=int)
+    selected = np.isfinite(energy) & (energy < 0)
+    channel, radial = np.nonzero(selected)
+    rows = {"bound_l": ell[channel], "bound_n_index": radial + 1,
+            "bound_energy_ha": energy[selected]}
+    for key in ("bound_fd", "bound_occ_deg_fd"):
+        rows[key] = (np.asarray(aa[key], dtype=float)[selected]
+                     if key in aa else np.zeros(radial.size))
+    return rows
+
+
 def bound_wavefunctions(aa: Mapping[str, Any], *, multiply_fd: bool = False) -> np.ndarray:
     r"""Return radial :math:`R_{nl}(r)` on ``aa['r_bound']``.
 

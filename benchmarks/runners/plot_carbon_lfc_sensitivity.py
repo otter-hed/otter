@@ -8,7 +8,6 @@ never promotes a candidate into the reviewed data package.
 from __future__ import annotations
 
 import csv
-import hashlib
 import importlib.util
 import json
 import os
@@ -17,6 +16,7 @@ from types import ModuleType
 from typing import Any
 
 import numpy as np
+import otter.io.files as otter_files
 import otter.plotting as otter_plotting
 
 
@@ -85,15 +85,6 @@ METRIC_FIELDS = (
 LEGACY_METRIC_FIELDS = (*METRIC_FIELDS[:-1], "baseline_file")
 
 
-def sha256_file(path: Path) -> str:
-    """Return the SHA-256 digest of *path*."""
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def load_manifest(path: Path | None = None) -> dict[str, Any]:
     """Load a v2 manifest, or the retained v1 package for compatibility."""
     manifest_path = MANIFEST_PATH if path is None else Path(path)
@@ -141,8 +132,7 @@ def resolve_data(state: dict[str, Any], data_dir: Path) -> Path:
 
 def load_state(path: Path) -> dict[str, np.ndarray]:
     """Load one pickle-free v2 state and enforce structural invariants."""
-    with np.load(path, allow_pickle=False) as archive:
-        result = {key: np.asarray(archive[key]) for key in archive.files}
+    result = otter_files.load_npz(path)
     object_keys = [key for key, value in result.items() if value.dtype.hasobject]
     if object_keys:
         raise TypeError(f"Object arrays are forbidden in {path}: {object_keys}")
@@ -195,8 +185,7 @@ def load_state(path: Path) -> dict[str, np.ndarray]:
 
 def load_baseline(path: Path) -> dict[str, np.ndarray]:
     """Load the retained v1 package used by historical regression tests."""
-    with np.load(path, allow_pickle=False) as archive:
-        result = {key: np.asarray(archive[key]) for key in archive.files}
+    result = otter_files.load_npz(path)
     if result["schema_version"].item() != LEGACY_STATE_SCHEMA:
         raise ValueError(f"Unsupported legacy carbon state schema in {path}.")
     if tuple(str(item) for item in result["model_labels"]) != MODEL_ORDER:
@@ -286,7 +275,7 @@ def evaluate_states(
         file_key = "baseline_file" if legacy else "data_file"
         hash_key = "baseline_sha256" if legacy else "data_sha256"
         path = resolve_data({**state, "data_file": state[file_key]}, directory)
-        if verify_checksums and sha256_file(path) != state[hash_key]:
+        if verify_checksums and otter_files.sha256_file(path) != state[hash_key]:
             raise RuntimeError(f"Checksum mismatch for {path}.")
         data = load_baseline(path) if legacy else load_state(path)
         if not np.isclose(float(data["rho_g_cc"]), state["rho_g_cc"]):

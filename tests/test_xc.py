@@ -432,3 +432,25 @@ def test_public_configs_validate_gga_core_controls() -> None:
             rho_g_cc=1.0,
             gga_core_zr=0.0,
         )
+
+
+def test_zero_gradient_pbe_seed_evaluates_both_components_at_each_density(monkeypatch):
+    calls = []
+
+    class Functional:
+        def __init__(self, name):
+            self.name = name
+
+        def compute(self, inputs):
+            rho, sigma = inputs["rho"], inputs["sigma"]
+            calls.append((self.name, rho.copy(), sigma.copy()))
+            return {"zk": rho, "vrho": rho + 3 * sigma}
+
+    monkeypatch.setattr(xc, "_make_libxc_functional", Functional)
+    density = np.array([0., 1.e-15, .5, 2.])
+    v = xc.xc_potential(density, model="pbe", uniform_density=True)
+    np.testing.assert_array_equal(v, 2 * density)
+    assert [name for name, _, _ in calls] == ["gga_x_pbe", "gga_c_pbe"]
+    for _, rho, sigma in calls:
+        np.testing.assert_array_equal(rho, density[1:])
+        np.testing.assert_array_equal(sigma, np.zeros_like(rho))

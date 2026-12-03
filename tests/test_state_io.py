@@ -347,7 +347,7 @@ def test_legacy_zstar_uses_aa_metadata_density_not_bulk_partial_density():
     np.testing.assert_array_equal(arrays["zstar"], arrays["n0_bohr3"] / arrays["n_i_bohr3"])
 
 
-@pytest.mark.parametrize("enable_field", ["ext_status", "meta"])
+@pytest.mark.parametrize("enable_field", ["ext_status", "meta", "legacy_run_mode"])
 def test_disabled_external_placeholders_do_not_claim_a_computed_stage(enable_field):
     workflow = _synthetic_workflow(1)
     workflow["ion"] = None
@@ -355,11 +355,17 @@ def test_disabled_external_placeholders_do_not_claim_a_computed_stage(enable_fie
     # TF retains placeholder n_ext and an ext_status even in full-only mode.
     if enable_field == "ext_status":
         aa["ext_status"] = {"enabled": False, "converged": True}
-    else:
+    elif enable_field == "meta":
         aa.setdefault("meta", {})["ext_enabled"] = False
+    else:
+        aa.setdefault("meta", {})["run_mode"] = "full"
+    aa["pa_charge_residual"] = 1e3
     arrays = build_state_arrays(workflow, options=StateExportOptions(profile="electronic_summary"))
     meta = json.loads(str(arrays["metadata_json"].item()))
     assert meta["export"]["computed_stages"] == ["electronic.full"]
+    evidence = meta["convergence"]["electronic"][0]
+    assert evidence["pa_charge_residual"] is None
+    assert evidence["external_converged"] is None
 
 
 def test_state_guide_save_and_numpy_read_examples_match(tmp_path, monkeypatch):
@@ -591,6 +597,27 @@ def test_state_file_round_trips_without_pickle(tmp_path, n_species) -> None:
         assert units[f"v_ei_{space}"] == units[f"v_ie_{space}"] == unit
 
 
+def test_ws_spectrum_preserves_its_count_through_state_export(tmp_path):
+    workflow = _synthetic_workflow(1)
+    spectrum = {
+        "dos_cont_ws_energy_ha": np.array([0.1, 0.2, 0.3]),
+        "dos_cont_ws": np.array([1.0, 3.0, 2.0]),
+        "dos_cont_ws_fd": np.array([0.9, 1.8, 0.4]),
+        "dos_cont_ws_occupied_weights_ha": np.array([0.03, 0.08, 0.01]),
+    }
+    workflow["electronic"]["result"].update(spectrum)
+    loaded = load_plasma_state(save_plasma_state(tmp_path / "spectrum", workflow))
+    for key, value in spectrum.items():
+        np.testing.assert_array_equal(loaded["species_0_" + key], value)
+    units = json.loads(loaded["metadata_json"].item())["units"]
+    assert units["dos_cont_ws"] == "states Hartree^-1 per WS sphere"
+    assert units["dos_cont_ws_occupied_weights_ha"] == "Hartree"
+    assert (
+        loaded["species_0_dos_cont_ws"]
+        @ loaded["species_0_dos_cont_ws_occupied_weights_ha"]
+    ) == pytest.approx(0.29)
+
+
 def test_state_export_preserves_vmhnc_bridge_and_variational_parameters() -> None:
     workflow = _synthetic_workflow(1)
     ion = workflow["ion"]
@@ -760,3 +787,16 @@ def test_workflow_state_save_requires_ion_temperature_only_for_ion_profiles() ->
     )
     assert config.ion_temperature_ev is None
     assert config.state_export_profile == "electronic_levels"
+
+
+def test_single_species_rayleigh_weight_on_a_common_grid():
+    from otter import rayleigh_weight
+
+    f = np.array([3., 1., 0.])
+    q = np.array([1., -1., 2.])
+    sii = np.array([0.25, 2., 1.])
+    np.testing.assert_array_equal(rayleigh_weight(f, q, sii), [4., 0., 4.])
+    with pytest.raises(ValueError, match="wavenumber"):
+        rayleigh_weight(f, q[:, None], sii)
+    with pytest.raises(ValueError, match="finite"):
+        rayleigh_weight(f, q, [1., 1., np.nan])

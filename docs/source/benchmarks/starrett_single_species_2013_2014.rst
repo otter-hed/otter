@@ -3,27 +3,22 @@
 Starrett--Saumon single-species ion structure
 ==============================================
 
-This benchmark compares Otter with local numerical extractions from
-:cite:t:`StarrettSaumon2014`, *High Energy Density Physics* **10**, 35--42
-(2014), `doi:10.1016/j.hedp.2013.12.001
-<https://doi.org/10.1016/j.hedp.2013.12.001>`__
-(PII ``S1574181813001900``). Starrett TF values are open circles; accepted
-Otter QM and TF calculations are solid blue and dashed orange lines.
+Open circles show digitized pair distributions. The carbon state appears in
+Fig. 8 of :cite:t:`StarrettSaumon2013`. Its QTCP and TFTCP curves nearly
+coincide. The iron data use the reduced radius of Fig. 5 in the same paper.
+The corrected upper panels appear in :cite:t:`StarrettSaumon2013Erratum`.
+The hydrogen and tungsten curves shown here correspond to Fig. 2 of
+:cite:t:`StarrettSaumon2014`, with radius in Bohr. Solid blue and dashed
+orange lines show the Otter QM and TF calculations, respectively.
 
-The directly executable program contains the state definitions, public
-:class:`~otter.PlasmaWorkflowConfig` calls, strict reliability gates,
-checksum validation, and plotting:
+The :ref:`benchmark script <sphx_glr_benchmarks_gen_benchmarks_plot_starrett_single_species_2013_2014.py>`
+calculates both electronic models at each state and plots :math:`g_{ii}(r)`.
 
-:ref:`sphx_glr_benchmarks_gen_benchmarks_plot_starrett_single_species_2013_2014.py`
+Convergence
+-----------
 
-The default ``USE_PRECOMPUTED_DATA = False`` calculates all selected states
-locally, without bundled NPZ. The script saves both PNG and PDF.
-
-Accepted calculations
----------------------
-
-All twelve QM/TF calculations pass the electronic, HNC, and independent
-transform-closure gates with Otter's default 4096-point radial grid.
+All twelve calculations used a 4096-point QOZ grid before padding and
+satisfied the HNC residual and Fourier-transform closure tolerances.
 
 Method
 ------
@@ -32,9 +27,8 @@ The IS-QM path solves the finite-temperature KS average atom; the IS-TF path
 uses the Thomas--Fermi electronic model. Both feed the same pseudoatom,
 finite-temperature Lindhard response, Chabrier LFC, and QOZ/HNC workflow
 described by :cite:t:`StarrettSaumon2014`. Ordinary Fermi--Dirac bound
-occupations are used. A candidate must pass full and external electronic
-convergence, the threshold-state check, the nonlinear HNC residual, and the
-independent Fourier-transform closure check.
+occupations are used. The benchmark also checks convergence of the full and external electronic
+solutions and the treatment of levels near the continuum threshold.
 
 Reference-data notice
 ---------------------

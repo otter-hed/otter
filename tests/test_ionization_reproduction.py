@@ -34,7 +34,7 @@ def test_fresh_reproduction_selects_only_requested_scan(tmp_path, monkeypatch, n
         (directory / "old-checkpoint.json").write_text("{}")
     protected = [
         tmp_path / "benchmarks/baselines/keep.npz",
-        tmp_path / "benchmarks/reference_data/keep.csv",
+        tmp_path / "src/otter/data/reference_data/keep.csv",
         tmp_path / "benchmarks/outputs/unselected/keep.json",
     ]
     for path in protected:
@@ -56,8 +56,7 @@ def test_fresh_reproduction_selects_only_requested_scan(tmp_path, monkeypatch, n
     assert kwargs["check"] is True
     assert kwargs["env"]["PYTHONPATH"].split(":")[0] == str(tmp_path / "src")
     if name == "carbon_ionization_levels":
-        assert kwargs["env"]["OTTER_RECOMPUTE_CARBON_IONIZATION"] == "1"
-        assert kwargs["env"]["OTTER_REUSE_ACCEPTED_CARBON_IONIZATION"] == "0"
+        assert task.script == "examples/runners/plot_carbon_ionization_levels.py"
     assert all(path.read_bytes() == b"unchanged" for path in protected)
 
 
@@ -103,39 +102,33 @@ def test_be_failure_keeps_diagnostics_across_process_boundary(monkeypatch):
     json.dumps(received.diagnostics)
 
 
-def test_be_plot_candidate_switch_does_not_launch_solver(monkeypatch):
-    monkeypatch.delenv("OTTER_USE_CANDIDATE_BE_IONIZATION", raising=False)
-    baseline = load_script("benchmarks/examples/plot_doppner_2023_be_ionization.py", monkeypatch)
-    assert baseline.USE_CANDIDATES is True
-    assert baseline.RECOMPUTE_WITH_OTTER is True
-    monkeypatch.setenv("OTTER_USE_CANDIDATE_BE_IONIZATION", "1")
-    candidate = load_script("benchmarks/examples/plot_doppner_2023_be_ionization.py", monkeypatch)
-    assert candidate.USE_CANDIDATES is True
+def test_be_gallery_has_no_candidate_or_subprocess_configuration(monkeypatch):
+    page = load_script("benchmarks/runners/gallery/plot_doppner_2023_be_ionization.py", monkeypatch)
+    assert page.ELEMENT == "Be"
+    assert not hasattr(page, "USE_CANDIDATES")
+    assert not hasattr(page, "subprocess")
 
 
-def test_be_gallery_locates_checkout_without_dunder_file(monkeypatch):
-    module = load_script("benchmarks/examples/plot_doppner_2023_be_ionization.py", monkeypatch)
+def test_be_gallery_reads_packaged_curves_outside_checkout(monkeypatch, tmp_path):
+    module = load_script("benchmarks/runners/gallery/plot_doppner_2023_be_ionization.py", monkeypatch)
     monkeypatch.delattr(module, "__file__")
-    monkeypatch.chdir(ROOT / "benchmarks/examples")
-    assert module.repository_root() == ROOT
+    monkeypatch.chdir(tmp_path)
+    assert len(module.load_reference()) == 9
 
 
 def test_reproduction_source_is_available_in_the_benchmark_page():
-    page = ROOT / "benchmarks/examples/plot_doppner_2023_be_ionization.py"
+    page = ROOT / "benchmarks/runners/gallery/plot_doppner_2023_be_ionization.py"
     text = page.read_text()
     links = re.findall(r":download:`[^`]*<([^>]+)>`", text)
     assert len(links) == 0
-    assert "python benchmarks/examples/plot_doppner_2023_be_ionization.py" in text
-    assert "subprocess.run" in text
+    assert "def main(" in text
+    assert "solve_full_only(config)" in text
     assert "reproducing_ionization" not in text
     assert not (ROOT / "docs/source/benchmarks/reproducing_ionization.rst").exists()
 
 
 def test_be_public_description_is_concise_and_scientific():
-    import ast
-
-    page = ROOT / "benchmarks/examples/plot_doppner_2023_be_ionization.py"
-    description = ast.get_docstring(ast.parse(page.read_text()))
+    description = (ROOT / "benchmarks/examples/plot_doppner_2023_be_ionization.rst").read_text()
     assert len(description.split()) < 190
     assert "160 eV" in description
     # Numerical completion/status summaries must come from the current archive,

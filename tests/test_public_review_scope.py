@@ -79,7 +79,7 @@ def test_readme_version_and_reproduction_entry_points_are_current():
     assert "cached benchmark gallery" not in text
     assert "does not include precomputed Otter NPZ" in text
     assert "does not run AA or MD" in text
-    commands = re.findall(r"^poetry run python ((?:docs|benchmarks)/examples/[^\s]+\.py)$",
+    commands = re.findall(r"^poetry run python ((?:examples/runners|benchmarks/runners/gallery)/[^\s]+\.py)$",
                           text, flags=re.MULTILINE)
     assert len(commands) >= 2
     for relative in commands:

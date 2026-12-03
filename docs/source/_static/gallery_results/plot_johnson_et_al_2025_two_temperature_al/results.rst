@@ -1,10 +1,10 @@
 .. Recorded validation output; presentation only, not solver input.
 
 .. image:: /_static/gallery_results/plot_johnson_et_al_2025_two_temperature_al/figure_001.svg
-   :alt: Recorded result for plot_johnson_et_al_2025_two_temperature_al
+   :alt: Pair distributions for aluminium with different electron and ion temperatures.
 
-Recorded terminal output
-~~~~~~~~~~~~~~~~~~~~~~~~
+Numerical results
+~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 
@@ -49,4 +49,3 @@ Recorded terminal output
    al_rho2p7_te30_ti1       same-potential MD DFT-MD               9.7800e-02 7.2909e-02 2.3960e-01
    al_rho2p7_te30_ti1       same-potential MD YOCP HNC+bridge      1.8197e-01 1.5093e-01 3.2685e-01
    al_rho2p7_te30_ti1: shared IS Zbar=4.47931683, VMHNC eta=0.44563770, variational residual=-8.432e-06
-   [figure] png=docs/source/_static/gallery_results/plot_johnson_et_al_2025_two_temperature_al/figure_001.svg, pdf=docs/source/_static/gallery_results/plot_johnson_et_al_2025_two_temperature_al/figure_001.svg, svg=docs/source/_static/gallery_results/plot_johnson_et_al_2025_two_temperature_al/figure_001.svg

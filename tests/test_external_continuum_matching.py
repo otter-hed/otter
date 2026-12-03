@@ -1,4 +1,4 @@
-"""External SCF must retain interacting matching and a physical fixed point."""
+"""External matching diagnostics do not override dn/dv stopping."""
 
 import numpy as np
 import pytest
@@ -54,7 +54,7 @@ def test_external_backtracks_before_leaving_interacting_branch(
     assert status["map_err"] < 1e-4
 
 
-def test_blocked_external_step_cannot_pass_on_stationary_density_and_potential(
+def test_blocked_external_step_keeps_large_map_error_diagnostic(
     monkeypatch, external_loop,
 ):
     r, _, _, run = external_loop
@@ -62,12 +62,12 @@ def test_blocked_external_step_cannot_pass_on_stationary_density_and_potential(
                         lambda r, *a, **kw: 1e12 * (1. - r / r[-1]))
     _, v, status = run(max_iter=3)
     np.testing.assert_array_equal(v, np.zeros_like(r))
-    assert not status["converged"]
-    for row in status["history"]:
+    assert status["converged"]
+    for index, row in enumerate(status["history"]):
         assert row["dn_rel"] == row["dv_rel"] == 0.
         assert row["continuum_mix_backtracks"] == 14
         assert row["map_err"] > 1.
-        assert row["convergence_streak"] == 0
+        assert row["convergence_streak"] == index + 1
 
 
 @pytest.mark.parametrize("scheme", ["linear", "eyert"])
@@ -96,7 +96,7 @@ def test_fixed_mu_external_preserves_coulomb_boundary_value(
 
 
 @pytest.mark.parametrize("invalid_check", [0, 1])
-def test_invalid_input_or_output_window_resets_external_confirmation(
+def test_invalid_window_does_not_reset_external_confirmation(
     monkeypatch, external_loop, invalid_check,
 ):
     _, _, _, run = external_loop
@@ -105,6 +105,9 @@ def test_invalid_input_or_output_window_resets_external_confirmation(
     checks = iter([i != invalid_check for i in range(6)])
     monkeypatch.setattr(fe, "_continuum_matching_window_valid", lambda *a: next(checks))
     _, _, status = run(max_iter=3, convergence_steps=2)
-    assert status["converged"] and status["iters"] == 3
+    assert status["converged"] and status["iters"] == 2
     assert status["history"][0]["map_err"] == 0.
-    assert [row["convergence_streak"] for row in status["history"]] == [0, 1, 2]
+    assert [row["convergence_streak"] for row in status["history"]] == [1, 2]
+    field = ("continuum_matching_window_ext_valid" if invalid_check == 0 else
+             "continuum_matching_window_ext_output_valid")
+    assert not status["history"][0][field]

@@ -9,7 +9,7 @@
     "reference_redistribution_status": "published_by_maintainer_with_attribution",
     "reference_license_declared": "NOASSERTION",
     "public_release_gate": "resolved",
-    "reference_manifest": "../../reference_data/ion_structure_library/manifest.json"
+    "reference_manifest": "../../../src/otter/data/reference_data/ion_structure_library/manifest.json"
   },
   "method_publications": [
     {
@@ -43,7 +43,7 @@
     "git_commit_originally_recorded": "unknown",
     "script_relative_path": "benchmarks/runners/regenerate_ion_structure_library.py",
     "script_sha256": "ad8ed26173d1c3ca3a72abf6087b76a5e496e287a7dfabc0e9bdbcf32f0b1199",
-    "script_sha256_current": "1c79cde33d1f88ca85768d195d33c08f28f719bfa59d210c59ec51414ece9a00",
+    "script_sha256_current": "5f41eb3e27ada3b51ee14b55481078293a36ff4023a32933f982caba83ff1793",
     "lammps_tool_relative_path": "tools/otter_lammps_md.py",
     "lammps_tool_sha256_current": "bfe7c210ad5fb1137b61aa8fa691eaa7d6c1b82b718269a03cdc35badfec9060",
     "note": "The original HNC states retain their recorded producer revision. The Wünsch Be state was regenerated at its state-level producer revision with the current producer and LAMMPS tool; embedded signatures record the resolved settings.",

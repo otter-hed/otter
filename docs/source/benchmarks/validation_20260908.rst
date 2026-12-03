@@ -3,19 +3,18 @@
 Otter 0.3.0: numerical validation and recorded results
 ============================================================
 
-The example gallery and scientific benchmarks use the September 9, 2026
-conditioned-SCF calculation campaign. The two SC presentation packages were
-subsequently recalculated with the SC-only zero-tail default. Numerical
-convergence is not a claim of exact agreement with a publication, nor of
-validity outside the tested states. SC feedback remains experimental.
+This report describes the Otter 0.3.0 calculations of 9 September 2026.
+The two self-consistent (SC) comparisons were subsequently recalculated
+using a zero-potential exterior for weakly bound states. The convergence
+results below apply to these runs. SC feedback remains experimental.
 
 Electronic and ionic checks
 ----------------------------
 
-The 16 calculation groups cover all example and benchmark pages. The two
-carbon-ionization pages share one 84-state scan, rather than two independent
-calculations. All 84 full SCFs converge: 80 states are resolved and four are
-marginal; none is unresolved. Marginal shallow levels are not displayed as
+The 16 calculation groups covered the gallery and benchmarks at that release.
+The two carbon-ionization pages used the same 84-state scan. All 84 full SCF
+calculations converged. The threshold-state classification was resolved for
+80 states and marginal for four. Marginal shallow levels are not displayed as
 precisely determined energies. The Be scan contains 48 converged, resolved
 states. Individual pages report the electronic and ionic residuals.
 
@@ -52,7 +51,7 @@ Reproduction and presentation
 -------------------------------
 
 Run the Python source linked on each page to compute its results from physical
-inputs. No bundled Otter NPZ is required. Local NPZ output and selective state
+inputs. Local NPZ output and selective state
 exports remain supported; these files are not distributed with the public
 source. LAMMPS/MPI and, for the LDA/PBE comparison, Libxc are optional external
 requirements.

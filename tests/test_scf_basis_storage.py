@@ -92,6 +92,15 @@ def test_inner_scf_compaction_preserves_densities_phases_and_caller_cache(
         },
     )
     actual = ks.solve_ks_dft_is(config)
+    # Integrate the saved spectrum with the same occupied rule as SCF.
+    spectral_count = (
+        actual["dos_cont_ws"] @ actual["dos_cont_ws_occupied_weights_ha"]
+    )
+    radial_count = ks._electron_count(
+        actual["r"], actual["n_cont_dft_raw"], config.r_ws,
+        interpolate_boundary=config.exact_ws_boundary_quadrature,
+    )
+    assert spectral_count == pytest.approx(radial_count, rel=1e-14)
     # Full and external caches are built in both the iteration and final refresh.
     assert len(caches) == 4
     assert all(list(cache) == [0.1, 0.25, 0.4, 0.7] for cache in caches)
@@ -109,6 +118,10 @@ def test_inner_scf_compaction_preserves_densities_phases_and_caller_cache(
     monkeypatch.setattr(ks, "_release_scf_cache_densities", lambda cache: None)
     expected = ks.solve_ks_dft_is(config)
     keys = ["mu", "n_full", "n_cont", "n_ext", "n_pa", "n_scr", "ion_gamma", "charge_ws"]
+    keys.extend([
+        "dos_cont_ws_energy_ha", "dos_cont_ws", "dos_cont_ws_fd",
+        "dos_cont_ws_occupied_weights_ha",
+    ])
     if gamma_mode == "scattering":
         keys.extend(["cont_phase_energy_ha", "cont_phase_shift_rad"])
     for key in keys:

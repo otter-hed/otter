@@ -5,11 +5,24 @@ have not yet been released are collected under “Unreleased”.
 
 ## Unreleased
 
-- Add optional free-channel completion for the quantum continuum, disabled
-  by default. Preserve native angular checks, phases, radial geometry and
-  B3 policy; record the setting and reject mixed completion caches or
-  incompatible retained full states. This diagnostic does not reduce
-  angular work or establish source-charge convergence.
+### 0.4.5
+
+- Use partial-wave scattering phase shifts to locate narrow resonances in
+  the full atom and integrate their occupied weight. Report the total and
+  partial-wave Wigner–Seitz continuum density of states (DOS), peak energies
+  and widths. For carbon at 1 eV and 1 g/cm³, energy and momentum integration
+  both give 1.864 electrons in the p-resonance window (0.0001–0.0020 Ha).
+- Initialize the full atom with a screened Thomas–Fermi potential before
+  the five quantum preiterations. The external calculation starts from zero.
+- Reconstruct the outer electron density of both systems from the local
+  linear density response and a five-column B3 fit. Otter adds two
+  inverse-square oscillatory terms for matching at finite radius.
+  [Density-tail equations and sources](docs/source/experimental/response_tail.rst)
+- Before Eyert mixing, precondition the potential update in both systems
+  using the Hartree potential induced by the outer density response.
+- Expand the bound-state basis on each self-consistent potential. Increase
+  radial capacity when a channel fills and extend the angular momentum
+  search while additional channels support bound states.
 
 ### 0.4.1
 

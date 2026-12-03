@@ -1,17 +1,15 @@
 Otter 0.4.1 numerical validation
 ================================
 
-The example gallery and scientific benchmarks were recalculated with the
-0.4.1 external-AA fixes. Recorded figures, tables and terminal output refer
-to these calculations. Numerical arrays, trajectories and restart files
+This report covers the gallery and benchmark calculations repeated after
+the external average-atom solver was corrected in version 0.4.1. Numerical arrays, trajectories and restart files
 remain local outputs; documentation builds do not run the solvers.
 
 Scope
 -----
 
 The calculations cover the electronic, ionization and ion-structure examples
-listed in the gallery and benchmark catalogue. Carbon's 100 eV density scan
-is calculated once by its benchmark; the example gallery shares its figure.
+listed in the gallery and benchmark catalogue. The 100 eV carbon benchmark used one density scan for both presentations.
 AA radial grids, continuum controls and SCF settings use the project defaults.
 Schörner's comparison explicitly selects LDA-PW92 and PBE through Libxc.
 

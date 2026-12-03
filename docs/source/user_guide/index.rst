@@ -1,13 +1,14 @@
 User guide
 ==========
 
-The user guide covers stable workflows that sit between the introductory
-examples and the detailed API reference.
+Set the material and thermodynamic conditions, choose a model, and read the
+electronic and ionic observables from the calculated state.
 
 .. toctree::
    :maxdepth: 2
 
    al_full_workflow
+   quantum_defaults
    al_qm_tf
    xc_functionals
    al_rayleigh_weight

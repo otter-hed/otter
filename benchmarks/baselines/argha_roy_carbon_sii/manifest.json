@@ -1,7 +1,7 @@
 {
   "schema_version": "otter_benchmark_manifest_v1",
   "benchmark_id": "argha_roy_carbon_sii",
-  "title": "Current Otter carbon Sii calculations against DFT-MD data provided by Dr. Argha Roy",
+  "title": "Carbon static ion structure factors compared with DFT-MD data supplied by Argha Roy",
   "status": "accepted",
   "data_rights": {
     "baseline_origin_type": "project_generated_numerical_output",
@@ -9,7 +9,7 @@
     "reference_redistribution_status": "published_by_maintainer_with_attribution",
     "reference_license_declared": "NOASSERTION",
     "public_release_gate": "resolved",
-    "reference_manifest": "../../reference_data/argha_roy_carbon_sii/manifest.json"
+    "reference_manifest": "../../../src/otter/data/reference_data/argha_roy_carbon_sii/manifest.json"
   },
   "producer": {
     "project": "Otter",

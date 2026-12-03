@@ -31,6 +31,7 @@ import numpy as np
 from scipy.optimize import brentq, least_squares
 
 from otter.numerics.grids import create_sqrt_grid
+from otter._workflow_results import electronic_result_diagnostics
 from otter.data.elements import element as element_info
 from otter.data.helpers import ion_density_bohr3
 from otter.io import save_mixture_data
@@ -42,7 +43,7 @@ from otter.electronic.full_external import (
     solve_full_only,
     solve_full_then_external,
 )
-from otter.literature import CitationMixin, citation_keys_for_xc_model
+from otter.literature import CitationMixin
 
 
 _FORBIDDEN_SPECIES_KEYS = {
@@ -249,13 +250,14 @@ def _species_result_eligibility(
     """Return whether one AA result is safe to reuse, plus rejection reasons.
 
     A production AA point is root-eligible only when its final full stage
-    converged, its chemical potential is finite, and the shallowest negative
-    level is not explicitly diagnosed as numerically unresolved.  The last
+    converged, its chemical potential is finite, its full continuum matching
+    is not explicitly invalid, its bound search is not saturated, and the
+    shallowest negative level is not explicitly unresolved. The last
     condition is important near pressure ionization: a box-dependent bound
     state can otherwise create a discontinuous sign change that a common-``mu``
     solver mistakes for a physical root.
 
-    Missing convergence, chemical-potential, and threshold-diagnostic fields
+    Missing convergence, chemical-potential, matching, capacity and threshold fields
     remain accepted for compatibility with old saved payloads and lightweight
     analytic/mock evaluators.  Real full-AA results always supply the first two
     fields, and current results also supply ``threshold_state_status``.  An old
@@ -263,7 +265,9 @@ def _species_result_eligibility(
     already contains the required ``n_scr`` profile.
 
     When ``require_external`` is true, the fixed-``mu`` external branch must
-    also be present, enabled, and converged.  This stronger form is used at the
+    also be present, enabled, converged, and without an explicitly invalid
+    input matching window. The unevaluated output-potential candidate and raw
+    map residual remain diagnostics. This stronger form is used at the
     AA -> QOZ/HNC boundary, not during the full-only common-``mu`` root solve.
     """
     reasons: list[str] = []
@@ -288,6 +292,13 @@ def _species_result_eligibility(
     if threshold_status is not None and str(threshold_status).strip().lower() == "unresolved":
         reasons.append("threshold_state_unresolved")
 
+    diagnostics = electronic_result_diagnostics(result)
+    full_matching = diagnostics["continuum_matching_window_full_valid"]
+    if full_matching is not None and not bool(full_matching):
+        reasons.append("full_matching_invalid")
+    if bool(diagnostics["bound_basis_saturated"]):
+        reasons.append("bound_basis_saturated")
+
     result_meta = result.get("meta", {})
     result_meta = dict(result_meta) if isinstance(result_meta, dict) else {}
     b3_mode = str(result_meta.get("b3_tail_stage2_mode", "")).strip().lower()
@@ -310,6 +321,9 @@ def _species_result_eligibility(
         reasons.append("b3_full_tail_unapplied")
 
     if require_external:
+        ext_matching = diagnostics["continuum_matching_window_ext_valid"]
+        if ext_matching is not None and not bool(ext_matching):
+            reasons.append("external_matching_invalid")
         if diffuse_threshold_with_cont_b3:
             reasons.append("diffuse_threshold_requires_full_b3")
         b3_post_diagnostic = (
@@ -405,8 +419,8 @@ def _threshold_refine_config(
             refine_l_max = max(refine_l_max, shallow_l)
         # H/He pressure ionize through their occupied s shell.  Their auto
         # basis also contains an empty p channel for numerical completeness;
-        # treating that slot as a suspected missing resonance turns the cheap
-        # s-threshold retry into an unnecessary phase-root calculation.  The
+        # treating that slot as a suspected missing orbital extends the
+        # bound-state retry to an unnecessary angular channel.  The
         # broader all-low-l scout remains essential for heavier elements,
         # where a disappearing p state may be absent from the final frame.
         try:
@@ -427,14 +441,6 @@ def _threshold_refine_config(
         bound_zero_tail_l_max=int(refine_l_max),
         cont_rmax_mult=_threshold_refine_cont_rmax_mult(cfg_species),
         cont_parallel_mode="batch",
-        # An s state transfers through the ordinary threshold mesh.  For
-        # l>=1 the centrifugal barrier produces a shape resonance, so locate
-        # its invariant phase root explicitly while it crosses E=0.
-        cont_adaptive_mode_stage2=(
-            "phase-root"
-            if int(refine_l_max) >= 1
-            else cfg_species.cont_adaptive_mode_stage2
-        ),
         bound_zero_tail_max_binding_ha=max(
             float(cfg_species.bound_zero_tail_max_binding_ha),
             _ROOT_THRESHOLD_RETRY_MAX_BINDING_HA,
@@ -809,10 +815,9 @@ def _local_theta_refine(
 
     Notes
     -----
-    The tabulated `mu(V)` surrogate is efficient, but on hard mixture stages it
-    can stop with a candidate that is close enough for a local direct solve to
-    finish the job. The refinement is intentionally bounded to keep the search
-    on the same local branch and to avoid expensive global wandering.
+    The tabulated chemical potential provides a starting volume for each
+    species. A bounded local solve refines the common chemical potential
+    on the same solution branch.
     """
     theta0 = np.asarray(theta_init, dtype=float)
     lower = theta0 - float(half_width)
@@ -912,8 +917,8 @@ def _initial_weight_guesses(
 
     Notes
     -----
-    The common-`mu_e` closure can be stiff for very asymmetric mixtures. A few
-    physically motivated seeds are cheap compared with one failed outer solve:
+    For asymmetric mixtures, try the following initial volume weights in
+    the common-chemical-potential calculation:
 
     - `x_i`
     - equal weights
@@ -1034,7 +1039,7 @@ class MixtureConfig(CitationMixin):
     temperature_ev
         Common electron temperature in eV.
     rho_g_cc
-        Total mass density in g/cc.
+        Total mass density in g/cm³.
     aa_overrides
         Per-species AA settings shared by all components.
     species_overrides
@@ -1182,14 +1187,14 @@ class MixtureConfig(CitationMixin):
     def citation_keys(self) -> tuple[str, ...]:
         """Return papers governing the mixture closure and selected XC model."""
         keys = ["StarrettEtAl2014", "StarrettSaumon2014"]
-        models = [self.aa_overrides.get("xc_model", "dirac")]
-        models.extend(
-            overrides.get("xc_model")
-            for overrides in self.species_overrides.values()
-            if "xc_model" in overrides
-        )
-        for model in models:
-            keys.extend(citation_keys_for_xc_model(str(model)))
+        for element in self.species:
+            symbol = element_info(element).symbol
+            options = {**self.aa_overrides, **self.species_overrides.get(symbol, {})}
+            config = FullExternalConfig(
+                symbol, self.temperature_ev, self.rho_g_cc,
+                run_mode=self.final_run_mode, **options,
+            )
+            keys.extend(config.citation_keys)
         return tuple(dict.fromkeys(keys))
 
 
@@ -1610,7 +1615,7 @@ class _MixtureEvaluator:
                 self.cfg.root_threshold_b3_surrogate_mode
             ).strip().lower()
             tail_retry_is_root_surrogate = bool(
-                requested_tail_model == "full"
+                requested_tail_model in ("full", "three_column")
                 and root_surrogate_policy == "a_only_when_full_unresolved"
             )
             tail_retry_attempted = bool(
@@ -2128,11 +2133,9 @@ def solve_mixture_full_only(
                 residual_val = float(
                     np.asarray(record["mu_residual_ha"], dtype=float).reshape(-1)[0]
                 )
-                # Brent's xtol controls the abstract theta coordinate, while
-                # production success is defined by mu_e_tol.  Register every
-                # expensive AA point immediately; otherwise a budget-limited
-                # brentq can pass through an excellent common-mu state and then
-                # discard it when scipy raises on theta maxiter.
+                # Brent's tolerance applies to theta. Retain each AA evaluation
+                # that meets the chemical-potential tolerance, including when
+                # the search later reaches its iteration limit.
                 residual_max_here = _consider(record)
                 if sample_generation != brent_generation:
                     # Clearing our sample table cannot clear Brent's internal
@@ -3128,8 +3131,6 @@ def _final_species_config(
             int(species_kwargs.get("bound_zero_tail_l_max", 0)),
             int(full_result_init.get("mixture_threshold_refine_l_max", 0)),
         )
-        if int(species_kwargs["bound_zero_tail_l_max"]) >= 1:
-            species_kwargs["cont_adaptive_mode_stage2"] = "phase-root"
         species_kwargs["bound_zero_tail_max_binding_ha"] = max(
             float(species_kwargs.get("bound_zero_tail_max_binding_ha", 1.0e-3)),
             _ROOT_THRESHOLD_RETRY_MAX_BINDING_HA,

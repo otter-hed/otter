@@ -1,9 +1,7 @@
 """Regenerate the Otter side of the ion-structure library benchmark.
 
-This program is intentionally separate from the offline documentation runner.
-It performs expensive average-atom and QOZ/HNC calculations and writes only
-to ``benchmarks/outputs/ion_structure_library/recomputed``.  It never
-overwrites an accepted reference result.
+The producer writes compact states and a manifest to
+``benchmarks/outputs/ion_structure_library/recomputed``.
 
 Independent thermodynamic state groups run concurrently. Each average-atom
 calculation inherits Otter's single-worker default.
@@ -13,22 +11,22 @@ from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict
-import hashlib
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import time
 from typing import Any
 
 import numpy as np
-from scipy.constants import physical_constants
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from benchmarks.runners.provenance import git_commit as _git_commit
+
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
@@ -36,7 +34,9 @@ TOOLS = ROOT / "tools"
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+from otter.io.files import sha256_file as _sha256
 from otter.electronic.full_external import FullExternalConfig
+from benchmarks.runners.gallery.plot_ion_structure_library import MD_SETTINGS, add_wunsch_md
 from benchmarks.runners.ion_structure_validation import (
     validate_screening_charge,
 )
@@ -44,12 +44,6 @@ from otter import (  # noqa: E402
     PlasmaWorkflowConfig,
     continue_plasma_workflow_from_electronic_result,
     solve_plasma_workflow,
-)
-from otter_lammps_md import (  # noqa: E402
-    MDConfig,
-    MDSpecies,
-    PairPotential,
-    run_otter_lammps_md,
 )
 
 
@@ -71,12 +65,6 @@ REUSE_COMPLETED_GROUPS = (
 LAMMPS_EXECUTABLE = "lmp"
 MPI_LAUNCHER = "mpirun"
 MPI_PROCESSES_PER_MD_CASE = 10
-MD_ATOMS = 2048
-MD_TIMESTEP_OMEGA_P_INV = 0.005
-MD_MIN_TIMESTEP_FS = 0.01
-MD_EQUILIBRATION_OMEGA_P_INV = 50.0
-MD_PRODUCTION_OMEGA_P_INV = 500.0
-WUNSCH_MD_K_MAX_ANGSTROM_INV = 10.2
 
 # ``None`` reproduces the complete library.  A tuple such as
 # ``("be_wunsch",)`` recomputes only the named state group.
@@ -149,27 +137,6 @@ STATE_GROUPS: dict[str, tuple[dict[str, Any], ...]] = {
         },
     ),
 }
-
-
-def _git_commit() -> str:
-    """Return the source revision without storing an absolute checkout path."""
-    try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _configuration(
@@ -317,85 +284,13 @@ def _add_wunsch_vmhnc(
     )
 
 
-def _wunsch_md_config(
-    state: dict[str, Any],
-    ion: dict[str, Any],
-    output_dir: Path,
-) -> MDConfig:
-    """Use a dimensionless plasma-frequency protocol for the Be MD run."""
-    mass_u = 9.0121831
-    mass_ratio = (
-        physical_constants["atomic mass constant"][0]
-        / physical_constants["electron mass"][0]
+def _add_wunsch_md(payload, result, state, output_dir):
+    """Use the same Wünsch trajectory and statistics as the downloadable runner."""
+    add_wunsch_md(
+        payload, result, output_dir,
+        **(MD_SETTINGS | {"mpi_processes": MPI_PROCESSES_PER_MD_CASE,
+                          "lammps_executable": LAMMPS_EXECUTABLE, "mpi_launcher": MPI_LAUNCHER}),
     )
-    atomic_time_ps = physical_constants["atomic unit of time"][0] * 1.0e12
-    n_i = np.asarray(ion["n_i"]).item()
-    zbar = np.asarray(ion["zbar_partition"]).item()
-    omega_p = np.sqrt(4.0 * np.pi * n_i * zbar**2 / (mass_u * mass_ratio))
-    dt_omega = max(MD_TIMESTEP_OMEGA_P_INV,
-                   MD_MIN_TIMESTEP_FS * 1e-3 / atomic_time_ps * omega_p)
-    production_steps = round(MD_PRODUCTION_OMEGA_P_INV / dt_omega)
-    return MDConfig(
-        output_dir=output_dir,
-        species=(MDSpecies("Be", mass_u, MD_ATOMS),),
-        ion_density_bohr3=n_i,
-        ion_temperature_ev=float(state["ti_ev"]),
-        timestep_ps=dt_omega / omega_p * atomic_time_ps,
-        thermostat_damp_ps=0.5 / omega_p * atomic_time_ps,
-        equilibration_steps=round(
-            MD_EQUILIBRATION_OMEGA_P_INV / dt_omega
-        ),
-        production_steps=production_steps,
-        rdf_bins=500,
-        rdf_every=max(1, production_steps // 1000),
-        rdf_repeat=50,
-        trajectory_every=max(1, production_steps // 20),
-        table_points=8_192,
-        k_max_angstrom_inv=WUNSCH_MD_K_MAX_ANGSTROM_INV,
-        random_seed=20_260_825,
-        lammps_executable=LAMMPS_EXECUTABLE,
-        mpi_launcher=MPI_LAUNCHER,
-        mpi_processes=MPI_PROCESSES_PER_MD_CASE,
-        structure_factor_workers=MPI_PROCESSES_PER_MD_CASE,
-    )
-
-
-def _add_wunsch_md(
-    payload: dict[str, np.ndarray],
-    result: dict[str, Any],
-    state: dict[str, Any],
-    output_dir: Path,
-) -> None:
-    """Run Be MD with the HNC/VMHNC pair potential and append its statistics."""
-    ion = dict(result["ion"])
-    md = run_otter_lammps_md(
-        _wunsch_md_config(state, ion, output_dir),
-        [
-            PairPotential(
-                "Be",
-                "Be",
-                np.asarray(ion["r"], dtype=float),
-                np.asarray(ion["vii_r"], dtype=float),
-            )
-        ],
-    )
-    payload.update(md)
-    # Friendly one-component aliases keep gallery access explicit.
-    payload["md_gii_r"] = np.asarray(md["md_gij_r"])[:, 0]
-    payload["md_gii_block_sem"] = np.asarray(md["md_gij_block_sem"])[:, 0]
-    payload["md_sii_k"] = np.asarray(md["md_snn_k"])
-    payload["md_sii_frame_sem"] = np.asarray(md["md_snn_frame_sem"])
-    payload["md_sii_vectors_per_bin"] = np.asarray(md["md_vectors_per_k_bin"])
-    for key in (
-        "md_gij_r",
-        "md_gij_block_sem",
-        "md_snn_k",
-        "md_snn_frame_sem",
-        "md_sij_k",
-        "md_sij_frame_sem",
-        "md_vectors_per_k_bin",
-    ):
-        payload.pop(key, None)
 
 
 def _attach_metadata(
@@ -582,7 +477,7 @@ def regenerate(
                 np.savez_compressed(path, **payload)
                 written.append(path)
                 print(
-                    f"[saved] {state_id}: {path.relative_to(ROOT)} "
+                    f"[saved] {state_id}: {path} "
                     f"({float(payload['producer_elapsed_s']):.1f} s)"
                 )
             print(f"[complete] group={group}")

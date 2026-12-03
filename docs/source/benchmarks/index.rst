@@ -3,25 +3,18 @@
 Scientific benchmarks
 =====================
 
-This page is the complete benchmark catalogue.  Each card opens a runnable
-benchmark report containing its physical state, model choices, provenance,
-quantitative diagnostics, and downloadable Python source. Running that source
-calculates from physical inputs, including MD where shown; no bundled Otter
-NPZ is required. Documentation builds use recorded figures and terminal
-output and do not launch expensive calculations.
+Each benchmark gives the physical conditions, comparison data, results and
+Python source. Examples with molecular dynamics also require LAMMPS and MPI.
 
 For the 0.4.1 recalculation and its numerical limits, see
 :doc:`validation_0_4_1`.
-
-The categories below are only a reading aid.  Every benchmark appears exactly
-once, and the left navigation links directly to the individual reports rather
-than passing through separate ``detailed`` and ``gallery`` index levels.
 
 .. toctree::
    :hidden:
    :maxdepth: 1
    :titlesonly:
 
+   gen_benchmarks/plot_carbon_resonance_dos
    gen_benchmarks/plot_bethkenhagen_et_al_2020_carbon_ionization
    gen_benchmarks/plot_doppner_2023_be_ionization
    gen_benchmarks/plot_starrett_saumon_2013_electronic
@@ -44,6 +37,22 @@ Electronic structure and ionization
     <div class="sphx-glr-thumbnails">
 
 .. thumbnail-parent-div-open
+
+.. raw:: html
+
+    <div class="sphx-glr-thumbcontainer" tooltip="Count occupied carbon p electrons near the continuum threshold using independent energy and momentum integrals.">
+
+.. only:: html
+
+   .. image:: /benchmarks/gen_benchmarks/images/thumb/sphx_glr_plot_carbon_resonance_dos_thumb.png
+      :alt: Occupied electron count across the carbon p resonance
+
+   :doc:`gen_benchmarks/plot_carbon_resonance_dos`
+
+.. raw:: html
+
+      <div class="sphx-glr-thumbnail-title">Carbon p resonance at 1 eV</div>
+    </div>
 
 .. raw:: html
 
@@ -267,8 +276,8 @@ Validation and data governance
 ------------------------------
 
 The :doc:`free-channel completion controls <free_channel_completion>` compare
-the optional continuum correction with an analytic free spectrum and fresh
-full/external electronic states.
+the continuum correction with the analytic free-electron spectrum and test
+its effect on the full and external electron densities.
 
 The :doc:`validation policy <validation_policy>` defines acceptance metrics,
 reference-data provenance, and public-release rules.

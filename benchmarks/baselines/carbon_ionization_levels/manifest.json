@@ -167,5 +167,26 @@
     "data_sha256": "a63ac1822856aa1774f7c59a5e9c199ac57a2e5fc34e222d93582b8fc71d4435"
   },
   "validation_scope": "completed_is_campaign",
-  "validation_inventory": "../validation_20260908.json"
+  "validation_inventory": "../validation_20260908.json",
+  "density_dos": {
+    "data_file": "C_Te100eV_dos_84_densities.npz",
+    "data_sha256": "1e41b678ed8666a7236ef7ff14c2748145d868c522fe435b532152181ecd639b",
+    "calculation_source_revision": "699f2f849a922ca74abb0fa7872b17ea4b1bb560",
+    "density_points": 84,
+    "rho_range_g_cc": [
+      0.1,
+      450
+    ],
+    "temperature_ev": 100.0,
+    "solver": "solve_full_only, gallery defaults",
+    "continuum_source": "dos_cont_ws, before Fermi weighting",
+    "energy_units": "Ha",
+    "dos_units": "states per Ha per WS sphere"
+  },
+  "example_scan": {
+    "data_file": "C_Te100eV_example_scan.npz",
+    "data_sha256": "77238cfa81878f981f1a1488472b0a2f6be0f9ab169729ee30b12689ff247e33",
+    "calculation_source_revision": "699f2f849a922ca74abb0fa7872b17ea4b1bb560",
+    "description": "Ionization, chemical potentials and bound levels from the same 84 full SCFs as density_dos."
+  }
 }

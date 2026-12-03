@@ -6,6 +6,7 @@ Notebook execution streams that file's output using the kernel interpreter.
 """
 from __future__ import annotations
 
+import inspect
 import json
 import os
 from pathlib import Path
@@ -15,14 +16,14 @@ import sys
 import zipfile
 
 
-def run_script(root: Path, relative: str) -> None:
-    """Run a checked-in gallery script and forward failures and progress."""
+def run_script(root: Path, relative: str, *, cwd: Path | None = None) -> None:
+    """Run a gallery script and forward failures and progress."""
     root = root.resolve()
     script = (root / relative).resolve()
     if not script.is_relative_to(root) or not script.is_file():
-        raise FileNotFoundError(f"Missing gallery script in this checkout: {relative}")
+        raise FileNotFoundError(f"Missing gallery script: {relative}")
     with subprocess.Popen(
-        [sys.executable, "-u", str(script)], cwd=root,
+        [sys.executable, "-u", str(script)], cwd=cwd or root,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
         start_new_session=(os.name != "nt"),
     ) as process:
@@ -61,37 +62,30 @@ def run_script(root: Path, relative: str) -> None:
         raise subprocess.CalledProcessError(status, process.args)
 
 
-def notebook_bytes(relative: str) -> bytes:
-    """A small launcher, not a second copy of the scientific implementation."""
-    introduction = (
-        "# Reproduce this Otter gallery\n\n"
-        f"This notebook runs `{relative}` from a complete Otter source checkout. "
-        "Use the Otter kernel and set its working directory to the repository root "
-        "(for example, `os.chdir('/path/to/otter')`).\n\n"
-        "Edit the input block in the repository's `.py` script to change parameters. "
-        "The cell streams progress and computes fresh results; it does not load "
-        "bundled NPZ. Figures and numerical outputs are saved by the script. "
-        "MD examples require LAMMPS/MPI and may take hours."
-    )
-    code = (
-        "from pathlib import Path\nimport sys\n\n"
-        "root = next((p for p in (Path.cwd(), *Path.cwd().parents)\n"
-        f"             if (p / 'pyproject.toml').is_file() and (p / {relative!r}).is_file()), None)\n"
-        "if root is None:\n"
-        "    raise RuntimeError('Set the notebook working directory to the complete Otter checkout.')\n"
-        "sys.path.insert(0, str(root))\n"
-        "from tools.gallery_notebooks import run_script\n"
-        f"run_script(root, {relative!r})\n"
-    )
+def notebook_bytes(script: Path) -> bytes:
+    """Expose the editable source and run it as a file for spawn-based workers."""
+    cells = [
+        {"cell_type": "markdown", "id": "instructions", "metadata": {},
+         "source": "Run the cells with the Python kernel containing Otter. Edit the User input "
+                   "section in the script cell. Results are saved in the working directory."},
+    ]
+
+    def code_cell(name, source):
+        cells.append({"cell_type": "code", "id": name, "metadata": {},
+                      "execution_count": None, "outputs": [], "source": source})
+
+    code_cell("setup", "from pathlib import Path\nfrom tempfile import TemporaryDirectory\n"
+              "workspace = TemporaryDirectory()\n"
+              f"script_file = Path(workspace.name) / {script.name!r}")
+    code_cell("example", '%%writefile "{script_file}"\n' + script.read_text(encoding="utf-8"))
+    code_cell("run", "import os\nimport signal\nimport subprocess\nimport sys\n\n"
+              + inspect.getsource(run_script)
+              + "\nrun_script(script_file.parent, script_file.name, cwd=Path.cwd())")
     payload = {
         "nbformat": 4, "nbformat_minor": 5,
-        "metadata": {"kernelspec": {"display_name": "Python 3 (Otter environment)",
-                                     "language": "python", "name": "python3"}},
-        "cells": [
-            {"cell_type": "markdown", "id": "instructions", "metadata": {}, "source": introduction},
-            {"cell_type": "code", "id": "run-gallery", "metadata": {},
-             "execution_count": None, "outputs": [], "source": code},
-        ],
+        "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python",
+                                   "name": "python3"}},
+        "cells": cells,
     }
     return (json.dumps(payload, indent=2) + "\n").encode()
 
@@ -101,13 +95,13 @@ def prepare_downloads(app, exception) -> None:
     if exception is not None or app.builder.format != "html":
         return
     root = Path(app.srcdir).resolve().parents[1]
-    pages = [*(root / "docs/examples").glob("plot_*.py"),
-             *(root / "benchmarks/examples").glob("plot_*.py")]
+    pages = [*(root / "examples/runners").glob("plot_*.py"),
+             *(root / "benchmarks/runners/gallery").glob("plot_*.py")]
     destinations = [Path(app.srcdir) / "gen_examples",
                     Path(app.srcdir) / "benchmarks/gen_benchmarks",
                     Path(app.outdir) / "_downloads"]
     for source in pages:
-        payload = notebook_bytes(source.relative_to(root).as_posix())
+        payload = notebook_bytes(source)
         for directory in destinations:
             for notebook in directory.rglob(source.stem + ".ipynb"):
                 notebook.write_bytes(payload)

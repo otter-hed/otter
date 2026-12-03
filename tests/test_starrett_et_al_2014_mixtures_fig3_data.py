@@ -274,7 +274,7 @@ def test_read_only_runner_accepts_synthetic_otter_candidate(tmp_path) -> None:
     )
     reference = (
         ROOT
-        / "benchmarks"
+        / "src" / "otter" / "data"
         / "reference_data"
         / "starrett_et_al_2014_mixtures_fig3"
         / "fig3_gab_rho2p94gcc_T100kK.csv"

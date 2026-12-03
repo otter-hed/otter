@@ -183,7 +183,7 @@ def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
 
 
 def test_colab_configuration_matches_al_gallery(monkeypatch):
-    path = ROOT / "docs/examples/plot_al_full_workflow.py"
+    path = ROOT / "examples/runners/plot_al_full_workflow.py"
     spec = importlib.util.spec_from_file_location("al_gallery", path)
     gallery = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gallery)
@@ -198,7 +198,13 @@ def test_colab_configuration_matches_al_gallery(monkeypatch):
     for name in ("imports", "input", "calculate"):
         execute(name, namespace)
     assert len(calls) == 1
-    assert asdict(calls[0]) == asdict(gallery.workflow_config())
+    def capture(config):
+        calls.append(config)
+        raise StopIteration
+    monkeypatch.setattr(gallery, "solve_plasma_workflow", capture)
+    with pytest.raises(StopIteration):
+        gallery.main()
+    assert asdict(calls[0]) == asdict(calls[1])
 
 
 def test_colab_has_no_repository_dependency_or_extra_overrides():

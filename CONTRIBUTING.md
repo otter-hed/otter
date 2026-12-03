@@ -29,7 +29,8 @@ On Windows without `make`, use
 - Add focused tests for each numerical invariant or failure mode.
 - For physics changes, add or update a benchmark with a citable source,
   immutable input data, units, provenance, and quantitative metrics.
-- Do not regenerate expensive AA calculations in ordinary tests or docs.
+- Run full average-atom calculations in scientific benchmarks. Use small
+  test cases for unit tests and recorded results for documentation builds.
   Public examples and benchmarks calculate from physical inputs when run;
   they must not require bundled Otter NPZ files. Commit reviewed presentation
   assets and provenance, not generated NPZ or restart caches. Private baseline

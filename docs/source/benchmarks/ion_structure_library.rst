@@ -84,11 +84,10 @@ Reproduce the comparison
 
 Run the downloadable source from :doc:`gen_benchmarks/plot_ion_structure_library`::
 
-    poetry run python benchmarks/examples/plot_ion_structure_library.py
+    python plot_ion_structure_library.py
 
-The default calculates the electronic and ionic states, writes local results
-under ``benchmarks/outputs``, and exports PNG and PDF figures. No precomputed
-Otter NPZ is needed. Literature reference data remain separate inputs.
+The script saves calculated ion correlations and figures under
+``benchmarks/outputs/ion_structure_library/``.
 
 The MD curves are also recalculated and require LAMMPS and MPI. Particle
 counts, timesteps, sampling intervals and CPU counts are in the input block.
@@ -100,5 +99,5 @@ The publication-derived and author-provided coordinates are not covered by
 Otter's BSD software license.  Their attributions, per-file checksums, units,
 and license status
 ``NOASSERTION`` are recorded in
-``benchmarks/reference_data/ion_structure_library``.  Consult those records
+``src/otter/data/reference_data/ion_structure_library``.  Consult those records
 before redistributing the numerical values.

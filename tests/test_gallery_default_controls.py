@@ -24,43 +24,78 @@ def load(path, monkeypatch):
     return module
 
 
+def calculation_config(page, monkeypatch, *args, **kwargs):
+    if hasattr(page, "workflow_config"):
+        return page.workflow_config(*args, **kwargs)
+    calls = []
+
+    def capture(config):
+        calls.append(config)
+        raise StopIteration
+
+    if hasattr(page, "run_formula_workflow"):
+        monkeypatch.setattr("otter.workflows.solve_plasma_workflow", capture)
+    else:
+        monkeypatch.setattr(page, "solve_plasma_workflow", capture)
+    entry = next((getattr(page, name) for name in ("solve_model", "solve_temperature", "solve_state", "solve_case")
+                  if hasattr(page, name)), page.main)
+    with pytest.raises(StopIteration):
+        entry(*args, **kwargs)
+    return calls[0]
+
+
 CASES = (
-    ("docs/examples/plot_al_full_workflow.py", (), {}),
-    ("docs/examples/plot_al_qm_tf.py", (15., "qm"), {}),
-    ("docs/examples/plot_al_is_sc_comparison.py", ("qm",), {}),
-    ("docs/examples/plot_al_rayleigh_weight.py", (8.1,), {}),
-    ("docs/examples/plot_ch136_mixture_workflow.py", (), {}),
-    ("docs/examples/plot_carbon_lfc_sensitivity.py", (2.,),
-     {"ion_temperature_ev": 2., "lfc_model": "chabrier1990"}),
-    ("benchmarks/examples/plot_argha_roy_carbon_sii.py",
-     ({"element": "C", "te_ev": 30., "ti_ev": 30., "rho_g_cc": 3.51},), {}),
-    ("benchmarks/examples/plot_ion_structure_library.py",
+    ("examples/single_species_workflow.py", (), {}),
+    ("examples/mixture_workflow.py", (), {}),
+    ("examples/bound_orbitals.py", (), {}),
+    ("examples/runners/plot_al_full_workflow.py", (), {}),
+    ("examples/runners/plot_al_qm_tf.py", (15., "qm"), {}),
+    ("examples/runners/plot_al_is_sc_comparison.py", (), {}),
+    ("examples/runners/plot_al_rayleigh_weight.py", (), {}),
+    ("examples/runners/plot_ch136_mixture_workflow.py", (), {}),
+    ("examples/runners/plot_carbon_lfc_sensitivity.py", (2.,), {}),
+    ("benchmarks/runners/gallery/plot_argha_roy_carbon_sii.py",
+     ({"state_id": "carbon", "element": "C", "te_ev": 30., "ti_ev": 30., "rho_g_cc": 3.51},), {}),
+    ("benchmarks/runners/gallery/plot_ion_structure_library.py",
      ({"element": "C", "te_ev": 50., "rho_g_cc": 20.},), {"ion_temperature_ev": 50.}),
-    ("benchmarks/examples/plot_johnson_et_al_2025_two_temperature_al.py", ({"te_ev": 30.},), {}),
-    ("benchmarks/examples/plot_schorner_et_al_2022_al_sii.py",
+    ("benchmarks/runners/gallery/plot_johnson_et_al_2025_two_temperature_al.py", ({"te_ev": 30.},), {}),
+    ("benchmarks/runners/gallery/plot_schorner_et_al_2022_al_sii.py",
      ({"te_ev": 5., "ti_ev": 5., "rho_g_cc": 8.1}, {"xc_model": "pbe"}), {}),
-    ("benchmarks/examples/plot_starrett_et_al_2014_mixtures_fig3.py", (5., 100), {}),
-    ("benchmarks/examples/plot_starrett_single_species_2013_2014.py",
+    ("benchmarks/runners/gallery/plot_starrett_et_al_2014_mixtures_fig3.py", (5., 100), {}),
+    ("benchmarks/runners/gallery/plot_starrett_single_species_2013_2014.py",
      ({"element": "C", "model": "qm", "te_ev": 64.64, "ti_ev": 64.64, "rho_g_cc": 12.64},), {}),
-    ("benchmarks/examples/plot_starrett_saumon_2013_electronic.py",
+    ("benchmarks/runners/gallery/plot_starrett_saumon_2013_electronic.py",
      ({"element": "Al", "electronic_model": "qm", "temperature_ev": 15., "rho_g_cc": 2.7},), {}),
 )
 
 
 @pytest.mark.parametrize("path,args,kwargs", CASES, ids=[Path(c[0]).stem for c in CASES])
 def test_public_workflows_do_not_force_electronic_or_iteration_overrides(path, args, kwargs, monkeypatch):
-    cfg = load(path, monkeypatch).workflow_config(*args, **kwargs)
+    cfg = calculation_config(load(path, monkeypatch), monkeypatch, *args, **kwargs)
     assert cfg.aa_overrides == {}
     for key in ("root_maxfev", "root_brent_maxiter", "hnc_max_iter", "qoz_linear_n_points"):
         assert getattr(cfg, key) == PlasmaWorkflowConfig.__dataclass_fields__[key].default
     assert not cfg.allow_unconverged_aa and not cfg.allow_unconverged_root
 
 
+@pytest.mark.parametrize("path,args,kwargs", CASES, ids=[Path(c[0]).stem for c in CASES])
+def test_user_overrides_reach_the_workflow(path, args, kwargs, monkeypatch):
+    page = load(path, monkeypatch)
+    changes = {"hnc_max_iter": 321, "aa_overrides": {"ext_initial_potential": "tf"}}
+    if hasattr(page, "over_write"):
+        monkeypatch.setattr(page, "over_write", page.over_write | changes)
+    else:
+        kwargs = kwargs | changes
+    config = calculation_config(page, monkeypatch, *args, **kwargs)
+    assert config.hnc_max_iter == 321
+    assert config.aa_overrides["ext_initial_potential"] == "tf"
+
+
 def test_al_recomputation_and_public_page_use_the_same_configuration(monkeypatch):
     runner = load("benchmarks/runners/regenerate_al_full_workflow.py", monkeypatch)
-    page = load("docs/examples/plot_al_full_workflow.py", monkeypatch)
-    assert asdict(runner._configuration(runner._load_library_regenerator())) == asdict(page.workflow_config())
-    assert asdict(page.workflow_config()) == asdict(PlasmaWorkflowConfig(
+    page = load("examples/runners/plot_al_full_workflow.py", monkeypatch)
+    assert asdict(runner._configuration()) == asdict(calculation_config(page, monkeypatch))
+    assert asdict(calculation_config(page, monkeypatch)) == asdict(PlasmaWorkflowConfig(
         elements=["Al"], rho_g_cc=8.1, temperature_ev=1.0, ion_temperature_ev=1.0,
     ))
 
@@ -81,7 +116,7 @@ def test_carbon_scan_uses_default_numerics_and_changes_cache_fingerprint(monkeyp
 
 
 def test_hot_fe_retains_necessary_mu_bracket_not_qm_refinement(monkeypatch):
-    page = load("benchmarks/examples/plot_starrett_saumon_2013_electronic.py", monkeypatch)
+    page = load("benchmarks/runners/gallery/plot_starrett_saumon_2013_electronic.py", monkeypatch)
     cfg = page.workflow_config(dict(element="Fe", electronic_model="tf", temperature_ev=5000., rho_g_cc=34.37))
     assert cfg.aa_overrides == {"mu_bounds": (-2000., 200.)}
 
@@ -91,7 +126,7 @@ def test_manifest_distinguishes_requested_defaults_from_actual_recovery(refined,
     runner = load("benchmarks/runners/regenerate_al_full_workflow.py", monkeypatch)
     output = tmp_path / "state.npz"
     output.write_bytes(b"synthetic checksum input")
-    cfg = runner._configuration(runner._load_library_regenerator())
+    cfg = runner._configuration()
     wf = {"configuration": asdict(cfg), "electronic": {"result": {"meta": {
         "bound_zero_tail_refine": refined, "bound_zero_tail_scan_points": 64 if refined else 24,
         "b3_tail_target": "full", "cont_rmax_mult": 15. if refined else 7.,
@@ -106,7 +141,7 @@ def test_manifest_distinguishes_requested_defaults_from_actual_recovery(refined,
 
 def test_shared_and_public_library_factories_agree(monkeypatch):
     runner = load("benchmarks/runners/regenerate_ion_structure_library.py", monkeypatch)
-    page = load("benchmarks/examples/plot_ion_structure_library.py", monkeypatch)
+    page = load("benchmarks/runners/gallery/plot_ion_structure_library.py", monkeypatch)
     for bridge in ("none", "rosenfeld_ashcroft"):
         state = dict(element="Be", te_ev=13., ti_ev=13., rho_g_cc=5.544)
         assert asdict(runner._configuration(state, bridge_model=bridge)) == asdict(
@@ -115,20 +150,130 @@ def test_shared_and_public_library_factories_agree(monkeypatch):
 
 def test_lfc_public_and_runner_factories_agree(monkeypatch):
     runner = load("benchmarks/runners/regenerate_carbon_lfc_sensitivity.py", monkeypatch)
-    page = load("docs/examples/plot_carbon_lfc_sensitivity.py", monkeypatch)
-    for model in page.LFC_MODELS:
-        for temperature in page.TEMPERATURES_EV:
-            opts = dict(ion_temperature_ev=temperature, lfc_model=model)
-            assert asdict(runner._configuration(temperature, **opts)) == asdict(
-                page.workflow_config(temperature, **opts))
+    page = load("examples/runners/plot_carbon_lfc_sensitivity.py", monkeypatch)
+    configs = []
+    def electronic(config):
+        configs.append(config)
+        aa = {"stage2_converged": True, "ext_status": {"converged": True}}
+        return {"electronic": {"kind": "single_species", "species": [{"result": aa}]}}
+
+    def ionic(config, **_):
+        configs.append(config)
+        if len(configs) == 1 + len(page.LFC_MODELS):
+            raise StopIteration
+        return {"ion": {"hnc_converged": True}}
+
+    monkeypatch.setattr(page, "solve_plasma_workflow", electronic)
+    monkeypatch.setattr(page, "continue_plasma_workflow_from_electronic_result", ionic)
+    for temperature in page.TE_VALUES_EV:
+        configs.clear()
+        with pytest.raises(StopIteration):
+            page.solve_temperature(temperature)
+        for cfg in configs:
+            expected = runner._configuration(temperature, ion_temperature_ev=cfg.ion_temperature_ev,
+                                             lfc_model=cfg.qoz_response_lfc_model)
+            assert asdict(cfg) == asdict(expected)
+        assert [c.qoz_response_lfc_model for c in configs[1:]] == list(page.LFC_MODELS)
+
+
+@pytest.mark.parametrize("path,args,kwargs", (
+    ("examples/runners/plot_al_qm_tf.py", (10., "qm"), {"ion_temperature_ev": 2.}),
+    ("benchmarks/runners/gallery/plot_argha_roy_carbon_sii.py",
+     ({"element": "C", "rho_g_cc": 3.5, "te_ev": 10., "ti_ev": 2.},), {}),
+    ("benchmarks/runners/gallery/plot_starrett_single_species_2013_2014.py",
+     ({"element": "H", "model": "qm", "rho_g_cc": 80., "te_ev": 10., "ti_ev": 2.},), {}),
+))
+def test_ionic_runner_accepts_distinct_temperatures(path, args, kwargs, monkeypatch):
+    cfg = calculation_config(load(path, monkeypatch), monkeypatch, *args, **kwargs)
+    assert (cfg.temperature_ev, cfg.ion_temperature_ev) == (10., 2.)
+
+
+def test_mixture_temperature_scan_converts_both_temperatures(monkeypatch):
+    page = load("benchmarks/runners/gallery/plot_starrett_et_al_2014_mixtures_fig3.py", monkeypatch)
+    cfg = calculation_config(page, monkeypatch, 2.94, 100., ion_temperature_kk=20.)
+    assert cfg.temperature_ev == pytest.approx(100000. * page.KELVIN_TO_EV)
+    assert cfg.ion_temperature_ev == pytest.approx(20000. * page.KELVIN_TO_EV)
+
+
+@pytest.mark.parametrize("name", ["single_species_workflow", "mixture_workflow", "bound_orbitals"])
+def test_standalone_ionic_input_reaches_workflow(name, monkeypatch):
+    page = load(f"examples/{name}.py", monkeypatch)
+    monkeypatch.setattr(page, "TI_EV", 2.)
+    cfg = calculation_config(page, monkeypatch)
+    assert (cfg.temperature_ev, cfg.ion_temperature_ev) == (page.TE_EV, 2.)
+    if name == "single_species_workflow":
+        assert cfg.save_state_path.name == "al_rho8p1_Te15_Ti2_state.npz"
+    elif name == "mixture_workflow":
+        assert cfg.formula == "C10H8O4" and cfg.electronic_model == "tf"
+
+
+def test_continuum_wave_overrides_reach_full_solver(monkeypatch):
+    page = load("examples/continuum_wave.py", monkeypatch)
+    monkeypatch.setitem(page.over_write, "cont_e_tol", 0.001)
+    configs = []
+    def capture(config):
+        configs.append(config)
+        raise StopIteration
+    monkeypatch.setattr(page, "solve_full_only", capture)
+    with pytest.raises(StopIteration):
+        page.main()
+    assert configs[0].cont_e_tol == 0.001
+
+
+def test_wunsch_md_controls_reach_lammps(tmp_path, monkeypatch):
+    import numpy as np
+    from otter.ionic import md
+
+    page = load("benchmarks/runners/gallery/plot_ion_structure_library.py", monkeypatch)
+    settings = page.MD_SETTINGS | {"atoms": 108, "mpi_processes": 2, "k_max_angstrom_inv": 8.}
+    ion = {"n_i": 0.06, "zbar_partition": 2., "r": np.array([1., 2.]), "vii_r": np.array([1., 0.])}
+    calls = []
+
+    def capture(config, pairs):
+        calls.append(config)
+        raise StopIteration
+
+    monkeypatch.setattr(md, "run_otter_lammps_md", capture)
+    with pytest.raises(StopIteration):
+        page.add_wunsch_md({"ti_ev": 3.}, {"ion": ion}, tmp_path, **settings)
+    config, = calls
+    assert (config.species[0].count, config.mpi_processes, config.k_max_angstrom_inv) == (108, 2, 8.)
+    assert config.ion_temperature_ev == 3.
+    assert not config.reuse_completed
+
+
+def test_new_ion_structure_state_plots_its_own_curves(tmp_path, monkeypatch):
+    import numpy as np
+    page = load("benchmarks/runners/gallery/plot_ion_structure_library.py", monkeypatch)
+    state = dict(element="H", rho_g_cc=80., te_ev=5., ti_ev=2., k_bohr_inv=[1., 2.],
+                 sii_k=[0.6, 1.], r_bohr=[1., 2.], gii_r=[0.4, 1.])
+    curves = []
+    def capture(figure, path, **kwargs):
+        axis = figure.axes[0]
+        assert "Ti=2" in axis.get_title()
+        assert not axis.collections
+        curves.append(axis.lines[0].get_ydata())
+        page.plt.close(figure)
+    monkeypatch.setattr(page, "save_figure", capture)
+    monkeypatch.setattr(page.plt, "show", lambda: None)
+    page.plot_results({"h_rho80_te5_ti2": state})
+    np.testing.assert_array_equal(curves, [state["sii_k"], state["gii_r"]])
 
 
 def test_no_literal_default_values_are_repeated_in_config_calls():
     classes = {cls.__name__: cls for cls in (
         FullExternalConfig, PlasmaWorkflowConfig, SCFeedbackConfig)}
-    for directory in ("examples", "docs/examples", "benchmarks/examples", "benchmarks/runners"):
+    for directory in ("examples", "examples/runners", "benchmarks/runners/gallery", "benchmarks/runners"):
         for path in (ROOT / directory).glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict):
+                    if any(isinstance(name, ast.Name) and name.id == "over_write" for name in node.targets):
+                        overrides = ast.literal_eval(node.value)
+                        assert isinstance(overrides, dict), path
+                        for key, value in overrides.items():
+                            field = PlasmaWorkflowConfig.__dataclass_fields__.get(key)
+                            if field is not None:
+                                assert value != field.default, (path, key)
                 if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
                     continue
                 cls = classes.get(node.func.id)

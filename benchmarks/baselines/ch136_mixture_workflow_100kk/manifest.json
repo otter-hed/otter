@@ -2,7 +2,7 @@
   "schema_version": "otter_example_manifest_v1",
   "example_id": "ch136_mixture_workflow_100kk",
   "status": "accepted",
-  "description": "Current-Otter complete two-species AA -> QOZ/HNC result; no third-party numerical data.",
+  "description": "Calculated electronic structure and partial ion correlations of CH1.36 at 5 g/cm³ and 100 kK.",
   "data_rights": {
     "origin_type": "project_generated_numerical_output",
     "third_party_reference_data_included": false,

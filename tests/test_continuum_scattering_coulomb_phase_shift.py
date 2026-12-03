@@ -15,12 +15,13 @@ Methods
 
 Equations
 ---------
-u(r) ~ A [F_l(eta, kr) cos(delta) - G_l(eta, kr) sin(delta)]
+u(r) ~ A [F_l(eta, kr) cos(delta) + G_l(eta, kr) sin(delta)]
 u_norm = (sqrt(2/pi)/sqrt(k_use)) * u / A
 
 References
 ----------
 - C. E. Starrett & D. Saumon (2014), Eq. (A3).
+- NIST DLMF, Secs. 33.2 and 33.11 (Coulomb F/G convention).
 """
 from pathlib import Path
 import numpy as np

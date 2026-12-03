@@ -2,7 +2,7 @@
   "schema_version": "otter_benchmark_manifest_v1",
   "benchmark_id": "al_rayleigh_weight_10ev",
   "status": "accepted",
-  "title": "Al static Rayleigh weight at 10 eV for three densities",
+  "title": "Aluminium Rayleigh weight at 10 eV and 2.7, 8.1 and 15 g/cm³",
   "method_references": [
     {
       "citation_key": "StarrettSaumon2014",

@@ -17,6 +17,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict
 import hashlib
 import json
+import sys
 from pathlib import Path
 import time
 
@@ -25,12 +26,32 @@ import numpy as np
 from otter import __version__
 from otter.electronic import FullExternalConfig, solve_full_only
 from otter.io._npz import save_npz_atomic
+from otter.io.files import load_npz
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "doppner_2023_be_ionization"
 OUTPUT = ROOT / "benchmarks" / "outputs" / PACKAGE / "recomputed"
-DENSITIES = (1, 3, 6, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70)
-TEMPERATURES = (50, 100, 150)
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+
+from benchmarks.runners.gallery.plot_doppner_2023_be_ionization import (
+    RHO_VALUES_G_CC as DENSITIES, ELEMENT, TE_VALUES_EV as TEMPERATURES,
+)
+REQUESTED = len(DENSITIES) * len(TEMPERATURES)
+
+
+def load_scan(directory: Path) -> dict[str, np.ndarray]:
+    manifest = json.loads((directory / "manifest.json").read_text())
+    record = manifest["states"][0]
+    path = directory / record["baseline_file"]
+    data = load_npz(path, sha256=record["baseline_sha256"])
+    audit = manifest["scientific_audit"]
+    if (audit["requested_states"] != data["zbar"].size
+            or audit["stage2_nonconverged_states"]
+            or data["zbar"].size != audit["full_scf_converged_states"]
+            or not np.all(data["stage2_converged"])):
+        raise ValueError("Be scan disagrees with its convergence audit")
+    return data
 
 
 class FullSCFConvergenceError(RuntimeError):
@@ -52,7 +73,7 @@ class FullSCFConvergenceError(RuntimeError):
 def configuration(rho: float, temperature: float) -> FullExternalConfig:
     """Only physical inputs and the full-only mode differ from defaults."""
     return FullExternalConfig(
-        element="Be", rho_g_cc=rho, temperature_ev=temperature, run_mode="full"
+        element=ELEMENT, rho_g_cc=rho, temperature_ev=temperature, run_mode="full",
     )
 
 
@@ -104,6 +125,8 @@ def solve_point(rho: float, temperature: float) -> dict:
 
 
 def main() -> None:
+    if ELEMENT != "Be":
+        raise ValueError("The Döppner benchmark archive requires beryllium.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--resume", action="store_true")
@@ -149,14 +172,14 @@ def main() -> None:
             rows[t, rho] = row
             (OUTPUT / f"Be_T{t}_rho{rho}.json").write_text(json.dumps(
                 {"fingerprint": fingerprint, "result": row}, indent=2) + "\n")
-            print(f"[{len(rows)}/48] T={t} eV rho={rho} g/cc "
+            print(f"[{len(rows)}/{REQUESTED}] T={t} eV rho={rho} g/cc "
                   f"Zbar={row['zbar']:.6f} Zstar={row['zstar']:.6f} "
                   f"{row['threshold_state_status']} {row['elapsed_s']:.1f} s", flush=True)
     (OUTPUT / "failures.json").write_text(json.dumps(failures, indent=2) + "\n")
     save_scan(rows, failures, hashes, fingerprint)
-    if failures or len(rows) != 48:
-        raise RuntimeError(f"Incomplete scan: {len(rows)}/48; diagnostic candidate and checkpoints retained")
-    print(f"Finished: 48/48 full SCFs; {time.perf_counter()-started:.1f} s", flush=True)
+    if failures or len(rows) != REQUESTED:
+        raise RuntimeError(f"Incomplete scan: {len(rows)}/{REQUESTED}; diagnostic candidate and checkpoints retained")
+    print(f"Finished: {REQUESTED}/{REQUESTED} full SCFs; {time.perf_counter()-started:.1f} s", flush=True)
 
 
 def save_scan(rows: dict, failures: list, hashes: dict, fingerprint: str) -> None:
@@ -172,11 +195,11 @@ def save_scan(rows: dict, failures: list, hashes: dict, fingerprint: str) -> Non
         "archive_role": "project_generated_example_or_benchmark_baseline",
         "configuration": asdict(configuration(1, 50)),
         "configuration_scope": "rho and temperature are supplied per row",
-        "state": {"element": "Be", "requested_states": 48, "stored_states": len(rows)},
+        "state": {"element": "Be", "requested_states": REQUESTED, "stored_states": len(rows)},
         "producer": {"project": "Otter", "version": __version__,
                      "source_sha256": hashes, "fingerprint": fingerprint},
         "citation_keys": ["DoppnerEtAl2023", "StarrettSaumon2013", "StarrettSaumon2014"],
-        "convergence": {"requested_states": 48, "full_scf_converged_states": len(rows),
+        "convergence": {"requested_states": REQUESTED, "full_scf_converged_states": len(rows),
                         "stage2_nonconverged_states": len(failures), "failures": failures,
                         "threshold_counts": {s: int(np.count_nonzero(arrays["threshold_state_status"] == s))
                                              for s in np.unique(arrays["threshold_state_status"])}},
@@ -185,7 +208,7 @@ def save_scan(rows: dict, failures: list, hashes: dict, fingerprint: str) -> Non
     arrays["metadata_json"] = np.asarray(json.dumps(metadata, default=str, sort_keys=True))
     path = OUTPUT / "Be_ionization.npz"
     save_npz_atomic(path, arrays)
-    status = "diagnostic_partial" if failures or len(rows) != 48 else "candidate"
+    status = "diagnostic_partial" if failures or len(rows) != REQUESTED else "candidate"
     manifest = {
         "schema_version": "otter_benchmark_manifest_v1", "benchmark_id": PACKAGE,
         "status": status, "configuration": metadata["configuration"],
@@ -195,7 +218,7 @@ def save_scan(rows: dict, failures: list, hashes: dict, fingerprint: str) -> Non
                     "baseline_file": path.name, "baseline_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}],
     }
     (OUTPUT / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str) + "\n")
-    print(f"Saved {len(rows)}/48 converged full SCFs ({status}): {path}", flush=True)
+    print(f"Saved {len(rows)}/{REQUESTED} converged full SCFs ({status}): {path}", flush=True)
 
 
 if __name__ == "__main__":

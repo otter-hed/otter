@@ -1,14 +1,15 @@
 Free-channel continuum completion
 =================================
 
-Free-channel completion is an optional diagnostic for the quantum continuum.
+Free-channel completion is enabled by default for QM full/external workflows.
 It restores the free-electron contribution omitted by the accepted angular
-cutoff. The default calculation leaves this option disabled.
+cutoff. TF workflows leave it disabled; direct KS/scattering calls retain
+their explicit completion setting.
 
 Usage
 -----
 
-Enable the same correction for the full and external electronic states:
+The full and external electronic states use the same correction:
 
 .. code-block:: python
 
@@ -18,7 +19,6 @@ Enable the same correction for the full and external electronic states:
        formula="Be",
        temperature_ev=10.0,
        rho_g_cc=10.0,
-       aa_overrides={"cont_free_completion": True},
    )
    result = solve_plasma_workflow(cfg)
    aa = result["electronic"]["species"][0]["result"]
@@ -27,8 +27,9 @@ Enable the same correction for the full and external electronic states:
 The correction also applies to mixtures through the shared ``aa_overrides``.
 It requires the quantum electronic model. No additional dependency is needed.
 
-The direct ``FullExternalConfig`` interface accepts the keyword-only option
-``cont_free_completion=True``, preserving existing positional arguments.
+Set ``aa_overrides={"cont_free_completion": False}`` to reproduce the truncated
+angular sum. The direct ``FullExternalConfig`` interface accepts the same
+keyword-only option, preserving existing positional arguments.
 Direct scattering integrations accept
 ``free_completion=True``; adaptive and fixed-grid basis metadata record the
 resolved value under ``free_completion``. Direct KS results record
@@ -72,6 +73,15 @@ Fermi--Dirac occupation multiplies the interacting sum and the free
 remainder before energy integration. Negative roundoff is not clipped, and
 no density or charge normalization is applied.
 
+The default evaluator uses a compiled Miller recurrence when
+:math:`\lceil\max(kr)\rceil+2\leq L\leq256` on a nonnegative increasing float64 grid.
+It evaluates only :math:`j_L` and :math:`j_{L+1}`, normalizing the downward
+recurrence with :math:`j_0` or :math:`j_1` (:cite:`NISTDLMF`, Eq. 10.51.1).
+Larger orders retain SciPy to avoid the measured cost growth of the downward
+recurrence. This selects an evaluator and does not limit the angular sum.
+Other arguments retain the SciPy evaluator of the same formula. The existing
+AA-scoped cache stores either result with the same exact-input key.
+
 Scope
 -----
 
@@ -86,7 +96,11 @@ remove B3. Agreement with an enlarged angular sum at the same matching
 boundary does not establish convergence of that boundary. Full, external
 and pseudoatom electron numbers must be checked independently after SCF.
 
-Cache entries are specific to the completion setting. Use separate energy
+The analytic remainder depends only on the radial grid, energy and angular
+cutoff. Its exact values are reused within one AA call under a separate
+32 MiB cache budget, then released. Interacting waves and phases are recomputed.
+
+Energy-cache entries are specific to the completion setting. Use separate energy
 caches for enabled and disabled calculations; mixing these entries raises
 an error. Reusing a full state with a different completion setting is also
 rejected before the external solve.

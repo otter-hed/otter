@@ -8,19 +8,26 @@ writes a candidate archive to
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
+import sys
 from pathlib import Path
-import subprocess
 import time
-from types import ModuleType
 from typing import Any
 
 import numpy as np
+from otter.io.files import sha256_file as _sha256
+from otter import PlasmaWorkflowConfig, solve_plasma_workflow
 from otter.electronic import FullExternalConfig
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+if __name__ == "__main__" and str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from benchmarks.runners.provenance import (
+    git_commit as _git_commit,
+    git_status as _git_status_porcelain,
+)
 OUTPUT_DIR = ROOT / "benchmarks" / "outputs" / "al_full_workflow_1ev" / "recomputed"
 OUTPUT_PATH = OUTPUT_DIR / "Al_rho8p1gcc_Te1eV_Ti1eV.npz"
 MANIFEST_PATH = OUTPUT_DIR / "manifest.json"
@@ -33,54 +40,9 @@ STATE = {
 }
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _git_commit() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
-
-
-def _git_status_porcelain() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return "git metadata unavailable\n"
-
-
-def _load_library_regenerator() -> ModuleType:
-    path = ROOT / "benchmarks" / "runners" / "regenerate_ion_structure_library.py"
-    spec = importlib.util.spec_from_file_location(
-        "otter_ion_structure_regenerator",
-        path,
-    )
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot import {path}.")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _configuration(producer: ModuleType):
+def _configuration():
     """Build the Al state with Otter's default numerical controls."""
-    return producer.PlasmaWorkflowConfig(
+    return PlasmaWorkflowConfig(
         elements=[STATE["element"]],
         rho_g_cc=STATE["rho_g_cc"],
         temperature_ev=STATE["te_ev"],
@@ -326,10 +288,9 @@ def _candidate_manifest(
 
 def regenerate(*, output_path: Path = OUTPUT_PATH) -> Path:
     """Compute and write the candidate gallery archive."""
-    producer = _load_library_regenerator()
     worktree_status = _git_status_porcelain()
     start = time.perf_counter()
-    result = producer.solve_plasma_workflow(_configuration(producer))
+    result = solve_plasma_workflow(_configuration())
     payload = _pack_gallery_result(
         result,
         elapsed_s=time.perf_counter() - start,
@@ -351,10 +312,10 @@ def regenerate(*, output_path: Path = OUTPUT_PATH) -> Path:
         encoding="utf-8",
     )
     print(
-        f"[saved] {output_path.relative_to(ROOT)} "
+        f"[saved] {output_path} "
         f"({float(payload['producer_elapsed_s']):.1f} s)"
     )
-    print(f"[saved] {manifest_path.relative_to(ROOT)}")
+    print(f"[saved] {manifest_path}")
     print("Accepted documentation reference result was not modified.")
     return output_path
 

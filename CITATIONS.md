@@ -7,7 +7,7 @@ examples, benchmark manifests, and generated HTML.
 ## For users
 
 If you use Otter in a scientific publication, please cite Chongbing Qu,
-Julian Lütgert, and Dominik Kraus, *Otter*, version 0.4.1, computer software (2026),
+Julian Lütgert, and Dominik Kraus, *Otter*, version 0.4.5, computer software (2026),
 https://github.com/otter-hed/otter.
 
 Model references record scientific provenance; they are not additional
@@ -45,11 +45,11 @@ paper lists in examples or output manifests.
 
 ### Non-interacting electron response
 
-- `lindhard_fd`: `Mermin1970`
+- `lindhard_fd`: `Chabrier1990`
 
 ### Ionic local-field corrections
 
-- `chabrier1990`: `UtsumiIchimaru1982`, `IchimaruEtAl1987`, `Chabrier1990`
+- `chabrier1990`: `UtsumiIchimaru1982`, `IchimaruEtAl1987`, `IchimaruEtAl1987Chapter`, `Chabrier1990`
 - `chabrier_hubbard`: `Hubbard1958`, `Chabrier1990`
 - `geldartvosko`: `GeldartVosko1966`, `GregoriEtAl2007`
 - `gregori2007`: `UtsumiIchimaru1982`, `GeldartVosko1966`, `GregoriEtAl2007`
@@ -73,6 +73,10 @@ paper lists in examples or output manifests.
 
 ## Complete bibliography
 
+### `AshcroftLangreth1967`
+
+N. W. Ashcroft, David C. Langreth. Structure of Binary Liquid Mixtures. I. Physical Review 156(3), 685–692 (1967). DOI: https://doi.org/10.1103/PhysRev.156.685.
+
 ### `BethkenhagenEtAl2020`
 
 Mandy Bethkenhagen, Bastian B. L. Witte, Maximilian Schörner, Gerd Röpke, Tilo Döppner, Dominik Kraus, Siegfried H. Glenzer, Philip A. Sterne, Ronald Redmer. Carbon ionization at gigabar pressures: An ab initio perspective on astrophysical high-density plasmas. Physical Review Research 2(2), 023260 (2020). DOI: https://doi.org/10.1103/PhysRevResearch.2.023260.
@@ -93,6 +97,10 @@ G. Chabrier. An equation of state for fully ionized hydrogen. Journal de Physiqu
 
 G. Chabrier, A. Y. Potekhin. Equation of state of fully ionized electron-ion plasmas. Physical Review E 58(4), 4941–4949 (1998). DOI: https://doi.org/10.1103/PhysRevE.58.4941.
 
+### `ChapmanEtAl2015`
+
+D. A. Chapman, J. Vorberger, L. B. Fletcher, R. A. Baggott, L. Divol, T. Döppner, R. W. Falcone, S. H. Glenzer, G. Gregori, T. M. Guymer, A. L. Kritcher, O. L. Landen, T. Ma, A. E. Pak, D. O. Gericke. Observation of finite-wavelength screening in high-energy-density matter. Nature Communications 6, 6839 (2015). DOI: https://doi.org/10.1038/ncomms7839.
+
 ### `ClerouinEtAl2015`
 
 Jean Clérouin, Grégory Robert, Philippe Arnault, Christopher Ticknor, Joel D. Kress, Lee A. Collins. Evidence for out-of-equilibrium states in warm dense matter probed by x-ray Thomson scattering. Physical Review E 91(1), 011101 (2015). DOI: https://doi.org/10.1103/PhysRevE.91.011101.
@@ -109,6 +117,10 @@ P. A. M. Dirac. Note on Exchange Phenomena in the Thomas Atom. Mathematical Proc
 
 T. Döppner, M. Bethkenhagen, D. Kraus, P. Neumayer, D. A. Chapman, B. Bachmann, R. A. Baggott, M. P. Böhme, L. Divol, R. W. Falcone, L. B. Fletcher, O. L. Landen, M. J. MacDonald, A. M. Saunders, M. Schörner, P. A. Sterne, J. Vorberger, B. B. L. Witte, A. Yi, R. Redmer, S. H. Glenzer, D. O. Gericke. Observing the onset of pressure-driven K-shell delocalization. Nature 618, 270–275 (2023). DOI: https://doi.org/10.1038/s41586-023-05996-8.
 
+### `Eyert1996`
+
+V. Eyert. A comparative study on methods for convergence acceleration of iterative vector sequences. Journal of Computational Physics 124(2), 271–285 (1996). DOI: https://doi.org/10.1006/jcph.1996.0059.
+
 ### `Faussurier2004`
 
 G. Faussurier. Description of strongly coupled Yukawa fluids using the variational modified hypernetted chain approach. Physical Review E 69(6), 066402 (2004). DOI: https://doi.org/10.1103/PhysRevE.69.066402.
@@ -119,8 +131,7 @@ D. J. W. Geldart, S. H. Vosko. The screening function of an interacting electron
 
 ### `Gill2020`
 
-Nathanael Matthew Gill. Modeling of Warm Dense Plasmas for the Determination of Transport Properties and Equation of State. (2020). URL: https://auetd.auburn.edu/bitstream/handle/10415/7208/
-        gill_dissertation%20%283%29.pdf.
+Nathanael Matthew Gill. Modeling of Warm Dense Plasmas for the Determination of Transport Properties and Equation of State. (2020). URL: https://etd.auburn.edu/handle/10415/7208.
 
 ### `GillEtAl2015`
 
@@ -130,6 +141,14 @@ N. M. Gill, R. A. Heinonen, C. E. Starrett, D. Saumon. Ion-ion dynamic structure
 
 G. Gregori, A. Ravasio, A. Höll, S. H. Glenzer, S. J. Rose. Derivation of the static structure factor in strongly coupled non-equilibrium plasmas for X-ray scattering studies. High Energy Density Physics 3(1–2), 99–108 (2007). DOI: https://doi.org/10.1016/j.hedp.2007.02.006.
 
+### `Henderson2009`
+
+D. Henderson. Analytic methods for the Percus–Yevick hard sphere correlation functions. Condensed Matter Physics 12(2), 127–135 (2009). DOI: https://doi.org/10.5488/CMP.12.2.127.
+
+### `Higham1993`
+
+Nicholas J. Higham. The Accuracy of Floating Point Summation. SIAM Journal on Scientific Computing 14(4), 783–799 (1993). DOI: https://doi.org/10.1137/0914050.
+
 ### `Hubbard1958`
 
 J. Hubbard. The description of collective motions in terms of many-body perturbation theory. II. The correlation energy of a free-electron gas. Proceedings of the Royal Society of London. Series A. Mathematical and Physical Sciences 243(1234), 336–352 (1958). DOI: https://doi.org/10.1098/rspa.1958.0003.
@@ -137,6 +156,10 @@ J. Hubbard. The description of collective motions in terms of many-body perturba
 ### `IchimaruEtAl1987`
 
 S. Ichimaru, H. Iyetomi, S. Tanaka. Statistical physics of dense plasmas: Thermodynamics, transport coefficients and dynamic correlations. Physics Reports 149(2–3), 91–205 (1987). DOI: https://doi.org/10.1016/0370-1573(87)90125-6.
+
+### `IchimaruEtAl1987Chapter`
+
+S. Ichimaru, H. Iyetomi, S. Tanaka. Thermodynamic Functions, Transport Coefficients and Dynamic Correlations in Dense Plasmas. Strongly Coupled Plasma Physics, 3–18 (1987). DOI: https://doi.org/10.1007/978-1-4613-1891-0_1.
 
 ### `IyetomiOgataIchimaru1992`
 
@@ -158,6 +181,10 @@ Susi Lehtola, Conrad Steigemann, Micael J. T. Oliveira, Miguel A. L. Marques. Re
 
 Susi Lehtola, Miguel A. L. Marques. Reproducibility of density functional approximations: How new functionals should be reported. The Journal of Chemical Physics 159(11), 114116 (2023). DOI: https://doi.org/10.1063/5.0167763.
 
+### `LuccoCastelloTolias2021`
+
+Federico Lucco Castello, Panagiotis Tolias. On the advanced integral equation theory description of dense Yukawa one-component plasma liquids. Contributions to Plasma Physics 61, e202000105 (2021). DOI: https://doi.org/10.1002/ctpp.202000105.
+
 ### `LutgertEtAl2026`
 
 Julian Lütgert, Samuel Schumacher, Johannes Rips, Chongbing Qu, Tilo Döppner, Dominik Kraus. jaxrts: A Python package for simulating X-ray Thomson scattering spectra from dense plasmas using jax. Computer Physics Communications 325, 110173 (2026). DOI: https://doi.org/10.1016/j.cpc.2026.110173.
@@ -169,6 +196,10 @@ N. D. Mermin. Lindhard Dielectric Function in the Relaxation-Time Approximation.
 ### `NISTDLMF`
 
 National Institute of Standards and Technology. NIST Digital Library of Mathematical Functions. URL: https://dlmf.nist.gov/.
+
+### `OgitaEtAl2005`
+
+Takeshi Ogita, Siegfried M. Rump, Shin'ichi Oishi. Accurate Sum and Dot Product. SIAM Journal on Scientific Computing 26(6), 1955–1988 (2005). DOI: https://doi.org/10.1137/030601818.
 
 ### `PerdewBurkeErnzerhof1996`
 
@@ -198,6 +229,10 @@ David Pines, David Bohm. A Collective Description of Electron Interactions: II. 
 
 R. Piron, T. Blenski. Variational-average-atom-in-quantum-plasmas code and virial theorem: Equation-of-state and shock-Hugoniot calculations for warm dense Al, Fe, Cu, and Pb. Physical Review E 83(2), 026403 (2011). DOI: https://doi.org/10.1103/PhysRevE.83.026403.
 
+### `Rosenfeld1986`
+
+Yaakov Rosenfeld. Comments on the variational modified-hypernetted-chain theory for simple fluids. Journal of Statistical Physics 42(3–4), 437–457 (1986). DOI: https://doi.org/10.1007/BF01127720.
+
 ### `RosenfeldAshcroft1979`
 
 Yaakov Rosenfeld, N. W. Ashcroft. Theory of simple classical fluids: Universality in the short-range structure. Physical Review A 20(3), 1208–1235 (1979). DOI: https://doi.org/10.1103/PhysRevA.20.1208.
@@ -205,6 +240,10 @@ Yaakov Rosenfeld, N. W. Ashcroft. Theory of simple classical fluids: Universalit
 ### `SchornerEtAl2022`
 
 M. Schörner, H. R. Rüter, M. French, R. Redmer. Extending ab initio simulations for the ion-ion structure factor of warm dense aluminum to the hydrodynamic limit using neural network potentials. Physical Review B 105(17), 174310 (2022). DOI: https://doi.org/10.1103/PhysRevB.105.174310.
+
+### `SmithHenderson1970`
+
+W. R. Smith, D. Henderson. Analytical representation of the Percus–Yevick hard-sphere radial distribution function. Molecular Physics 19(3), 411–415 (1970). DOI: https://doi.org/10.1080/00268977000101421.
 
 ### `StarrettDaligaultSaumon2015`
 
@@ -216,7 +255,7 @@ C. E. Starrett, D. Saumon, J. Daligault, S. Hamel. Integral equation model for w
 
 ### `StarrettEtAl2019`
 
-C. E. Starrett, N. R. Shaffer, T. Inerbaev, D. Saumon. Wide ranging equation of state with Tartarus: A hybrid Green's function/orbital based average atom code. Computer Physics Communications 235, 50–62 (2019). DOI: https://doi.org/10.1016/j.cpc.2018.10.002.
+C. E. Starrett, N. M. Gill, T. Sjostrom, C. W. Greeff. Wide ranging equation of state with Tartarus: A hybrid Green's function/orbital based average atom code. Computer Physics Communications 235, 50–62 (2019). DOI: https://doi.org/10.1016/j.cpc.2018.10.002.
 
 ### `StarrettSaumon2013`
 
@@ -233,6 +272,14 @@ C. E. Starrett, D. Saumon. A simple method for determining the ionic structure o
 ### `StarrettSaumon2016`
 
 C. E. Starrett, D. Saumon. Equation of state of dense plasmas with pseudoatom molecular dynamics. Physical Review E 93(6), 063206 (2016). DOI: https://doi.org/10.1103/PhysRevE.93.063206.
+
+### `StarrettShaffer2023`
+
+C. E. Starrett, N. R. Shaffer. Average-atom model with Siegert states. Physical Review E 107, 025204 (2023). DOI: https://doi.org/10.1103/PhysRevE.107.025204.
+
+### `Texier2002`
+
+Christophe Texier. Scattering theory on graphs: II. The Friedel sum rule. Journal of Physics A: Mathematical and General 35, 3389–3407 (2002). DOI: https://doi.org/10.1088/0305-4470/35/15/303.
 
 ### `Thiele1963`
 

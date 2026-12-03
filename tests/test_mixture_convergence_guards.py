@@ -296,7 +296,7 @@ def test_threshold_failure_is_retried_with_physical_matching(
     assert retry["l_max"] == 0
     assert retry["adaptive_mode"] == "simpson"
     assert retry["edge_tol"] == pytest.approx(0.25)
-    assert retry["mix"] == pytest.approx(0.15)
+    assert retry["mix"] == pytest.approx(0.3)
     assert retry["w0"] == pytest.approx(5.0e-4)
     assert retry["stage1_max_iter"] == 0
     assert retry["max_iter"] >= 300
@@ -324,7 +324,8 @@ def test_heavy_threshold_retry_scouts_a_missing_p_channel() -> None:
 
     assert refined.bound_zero_tail_l_max == 1
     assert refined.bound_energy_cut_mode == "zero"
-    assert refined.cont_adaptive_mode_stage2 == "phase-root"
+    assert refined.cont_adaptive_mode_stage2 == "simpson"
+    assert refined.cont_resonance_search
 
 
 def test_diffuse_threshold_retry_extends_a3_without_changing_b3_or_box() -> None:
@@ -946,8 +947,9 @@ def test_b3_tail_meta_router_prefers_target_owner_then_compatibility_fallback() 
     assert meta["model_selected"] == "full"
 
 
+@pytest.mark.parametrize("tail_model", ["full", "three_column"])
 def test_explicit_full_b3_threshold_uses_root_only_a_only_surrogate(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tail_model: str,
 ) -> None:
     """A full-B3 threshold failure may guide theta without changing the model."""
     calls: dict[str, list[str]] = {"H": [], "C": []}
@@ -957,10 +959,10 @@ def test_explicit_full_b3_threshold_uses_root_only_a_only_surrogate(
         model = str(cfg_species.b3_tail_model)
         calls[symbol].append(model)
         result = _fake_species_result(cfg_species, mu=0.0, converged=True)
-        result["n_full_tail_meta"] = {"model_selected": model}
+        result["n_full_tail_meta"] = {"model_selected": "full" if model == tail_model else model}
         result["n_cont_tail_meta"] = {"applied": False}
         result["threshold_state_status"] = (
-            "unresolved" if symbol == "H" and model == "full" else "none"
+            "unresolved" if symbol == "H" and model == tail_model else "none"
         )
         return result
 
@@ -969,7 +971,7 @@ def test_explicit_full_b3_threshold_uses_root_only_a_only_surrogate(
         species=["H", "C"], counts=[1.0, 1.0], temperature_ev=10.0,
         rho_g_cc=1.0, species_parallel_jobs=1, save_data=False,
         aa_overrides={
-            "b3_tail_model": "full",
+            "b3_tail_model": tail_model,
             "b3_tail_target": "full",
         },
         root_threshold_refine_retry=False,
@@ -987,7 +989,7 @@ def test_explicit_full_b3_threshold_uses_root_only_a_only_surrogate(
     assert h_result["mixture_threshold_b3_a_only_retry_selected"] is True
     assert h_result["mixture_threshold_b3_a_only_retry_role"] == "root_surrogate"
     assert h_result["mixture_threshold_b3_tail_meta_source"] == "n_full_tail_meta"
-    assert calls == {"H": ["full", "a_only"], "C": ["full"]}
+    assert calls == {"H": [tail_model, "a_only"], "C": [tail_model]}
     # The A-only surrogate must not enter either requested-model species cache.
     assert not any(key[0] == "H" for key in evaluator._species_result_cache)
     assert evaluator._species_init_cache["H"] == []
@@ -1276,14 +1278,15 @@ def test_final_species_config_preserves_selected_threshold_refinement(
     assert species_cfg.rmax_mult == pytest.approx(15.0)
     assert species_cfg.n_points == 4096
     assert species_cfg.cont_rmax_mult == pytest.approx(15.0)
-    assert species_cfg.cont_adaptive_mode_stage2 == "phase-root"
+    assert species_cfg.cont_adaptive_mode_stage2 == "simpson"
+    assert species_cfg.cont_resonance_search
     assert species_cfg.stage2_max_iter >= 300
     assert species_cfg.scf_dn_tol <= 1.0e-6
     assert species_cfg.scf_dv_tol <= 1.0e-6
     assert species_cfg.stage1_max_iter == 0
     assert species_cfg.continuation_stage2_from_init is True
     assert species_cfg.continuation_mu_init == pytest.approx(0.25)
-    assert species_cfg.scf_mix == pytest.approx(0.15)
+    assert species_cfg.scf_mix == pytest.approx(0.3)
     assert species_cfg.scf_mixing_w0 == pytest.approx(5.0e-4)
 
 

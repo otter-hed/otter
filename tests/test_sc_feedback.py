@@ -340,14 +340,14 @@ def test_qm_precision_confirmation_is_sc_only_and_preserves_stricter_input(
         max_outer=2, v_corr_mix=1., v_corr_tol=2.))
     assert result["sc_feedback"]["iterations"] == iterations
     assert all(aa.scf_dn_tol == 1e-9 for aa in seen)
-    assert all(aa.ext_scf_dn_tol == 1e-5 for aa in seen)
-    assert seen[0].scf_dv_tol == 1e-5
+    assert all(aa.ext_scf_dn_tol == 1e-6 for aa in seen)
+    assert seen[0].scf_dv_tol == 1e-6
     if model == "qm":
-        assert seen[1].scf_dv_tol == pytest.approx(1e-7)
+        assert seen[1].scf_dv_tol == pytest.approx(1e-8)
         assert seen[1].scf_tol == pytest.approx(1e-5)
         assert result["sc_feedback"]["history"][-1]["inner_full_refined"] is True
     assert cfg.aa_overrides == {"scf_dn_tol": 1e-9}
-    assert sc_feedback_module.FullExternalConfig.scf_dv_tol == 1e-5
+    assert sc_feedback_module.FullExternalConfig.scf_dv_tol == 1e-6
 
 
 def test_inner_precision_trigger_and_scale_validation():

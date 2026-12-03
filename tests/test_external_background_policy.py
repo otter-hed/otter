@@ -120,8 +120,14 @@ def test_real_workflow_forwards_background_policy(
         n_full=np.full_like(r, 0.02), n_ion=np.zeros_like(r),
         v_full=-6*np.exp(-r)/r, converged=True, stage2_converged=True,
         threshold_state_status="resolved", scf_convergence_steps=cfg.scf_convergence_steps,
-        meta={"ws_charge_quadrature": "sampled_step_grid" if policy == "sampled"
-              else "exact_boundary_linear"},
+        bound_auto_search={"enabled": True, "capacity_checked": True},
+        meta={"Z": 6, "temperature_ev": 50., "xc_model": cfg.xc_model,
+              "full_fixed_mu_ha": np.nan,
+              "g_ii_override_used": cfg.g_ii_override is not None,
+              "full_resonance_method": "pocket",
+              "cont_free_completion": cfg.cont_free_completion,
+              "ws_charge_quadrature": "sampled_step_grid" if policy == "sampled"
+              else "exact_boundary_cubic"},
     ))
 
     def check_potential(r_arg, density, n0, g_arg, **kwargs):

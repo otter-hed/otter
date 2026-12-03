@@ -4,8 +4,8 @@ Otter
 **Electronic and ionic structure for dense plasmas**
 
 Otter is a Python package for average-atom, pseudoatom, and integral-equation
-calculations in warm and hot dense matter.  Starting from a composition, mass
-density, and temperature, it can calculate electronic density components,
+calculations in warm and hot dense matter.  Given the composition, mass density, and electron and ion temperatures,
+it calculates electron density profiles,
 pseudoatom screening clouds, effective ion--ion potentials, pair distribution
 functions :math:`g_{ij}(r)`, and static structure factors
 :math:`S_{ij}(k)`.
@@ -28,8 +28,8 @@ Capabilities
 
 * finite-temperature quantum and Thomas--Fermi electronic structure; the
   quantum model provides orbital levels, occupations, and density components;
-* pseudoatom densities :math:`n_{\mathrm{ion}}(r)` and
-  :math:`n_{\mathrm{scr}}(r)`, with form factors
+* the electron density assigned to the ion, :math:`n_{\mathrm{ion}}(r)`, and
+  the screening density, :math:`n_{\mathrm{scr}}(r)`, with form factors
   :math:`f(k)=n_{\mathrm{ion}}(k)` and :math:`q(k)=n_{\mathrm{scr}}(k)`;
 * effective ion--ion potentials :math:`V_{ab}(r)` and :math:`V_{ab}(k)`;
 * one- and multicomponent QOZ/HNC results :math:`g_{ij}(r)` and

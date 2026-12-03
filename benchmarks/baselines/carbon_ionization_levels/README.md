@@ -1,8 +1,7 @@
 # Carbon ionization/level gallery state
 
 This directory contains project-generated Otter output for
-`docs/examples/plot_carbon_ionization_levels.py`.  It is a capability example,
-not third-party benchmark data.
+`benchmarks/runners/gallery/plot_bethkenhagen_et_al_2020_carbon_ionization.py`.  The archive contains the Otter density scan used in the published comparison.
 
 The v3 archive stores one 4096-point full-AA density scan for carbon at
 \(T_e=100\) eV: \(\bar Z=Z-Q_{\rm ion}(R_{\rm WS})\),
@@ -25,53 +24,28 @@ are omitted when their numerical threshold classification is marginal or
 unresolved; these classifications are stored per state in the NPZ, not drawn
 as plot annotations.
 
-When the requested grid matches this archive, the gallery loads it directly.
-Adding densities to `DENSITIES_G_CC` automatically starts an incremental
-extension: accepted points are reused and only missing states are calculated.
-To force that path explicitly, set `RECOMPUTE_WITH_OTTER = True` or run:
+The `C_Te100eV_dos_84_densities.npz` record contains the WS continuum DOS
+on each state's native energy grid, the WS radius, and resolved bound
+energies for the 84 densities. The method and checksum are recorded under
+`density_dos` in the manifest.
 
-```bash
-OTTER_RECOMPUTE_CARBON_IONIZATION=1 \
-PYTHONPATH=src python docs/examples/plot_carbon_ionization_levels.py
-```
+The Example Gallery and the Bethkenhagen benchmark use the same 84-state
+ionization scan (`example_scan` in the manifest). The gallery also shows
+the chemical potentials, orbital levels and continuum DOS of those states.
 
-The ordinary recompute path seeds itself from this accepted 4096-point v3
-baseline and calculates only requested densities that are absent there.  Set
-`REUSE_ACCEPTED_POINTS_WHEN_RECOMPUTING = False` only for a deliberate
-independent calculation of the full grid.  Each completed density point is
-checkpointed under
-`benchmarks/outputs/carbon_ionization_levels/point_cache`, so an interrupted
-scan can resume without changing this accepted archive.
+## Reproducing the scan
 
-## Independent reproduction (no baseline or cache reuse)
+From the repository root, run the Otter example or the Bethkenhagen comparison:
 
-For verification, use the following instead of the incremental command above.
-Run from the checkout with Otter's dependencies installed:
+~~~bash
+poetry run python examples/runners/plot_carbon_ionization_levels.py
+poetry run python benchmarks/runners/gallery/plot_bethkenhagen_et_al_2020_carbon_ionization.py
+~~~
 
-```bash
-export PYTHONPATH=src MPLBACKEND=Agg
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export NUMBA_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
-python -u tools/recompute_all_data.py --only carbon_ionization_levels --fresh
-```
-
-This runs all 84 full-AA inputs serially, bypassing baseline seeds and old
-point caches. `--fresh` deletes the old candidate directory
-`benchmarks/outputs/carbon_ionization_levels/`, including its figures and
-checkpoints; back up any candidate you want to keep. The accepted NPZ here
-is never overwritten. Omit `--fresh` to resume matching point checkpoints.
-
-The new NPZ, checksum manifest and generated ionization/level figures are
-written under `benchmarks/outputs/carbon_ionization_levels/`. The Bethkenhagen
-benchmark uses that same new NPZ when run with:
-
-```bash
-OTTER_USE_CANDIDATE_CARBON_IONIZATION=1 python benchmarks/examples/plot_bethkenhagen_et_al_2020_carbon_ionization.py
-```
-
-The complete calculation is in `docs/examples/plot_carbon_ionization_levels.py`;
-no separate private producer is required.
-Its gallery page includes the calculation source and reproduction command.
+The benchmark compares the two Otter ionization measures with the published curves.
+To save the same density grid with orbital diagnostics under
+`benchmarks/outputs/carbon_ionization_levels/`, run
+`poetry run python benchmarks/runners/regenerate_carbon_ionization_levels.py`.
 
 Method context:
 

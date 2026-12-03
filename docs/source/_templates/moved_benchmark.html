@@ -1,0 +1,6 @@
+{% set target = "plot_carbon_resonance_dos" if pagename.endswith("resonance_dos") else "plot_bethkenhagen_et_al_2020_carbon_ionization" -%}
+{% set url = pathto("benchmarks/gen_benchmarks/" ~ target) -%}
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Otter scientific benchmark</title>
+<meta http-equiv="refresh" content="0; url={{ url|e }}"></head>
+<body><a href="{{ url|e }}">Open the carbon benchmark</a></body></html>

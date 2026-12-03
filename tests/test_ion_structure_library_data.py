@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY_DIR = ROOT / "benchmarks" / "baselines" / "ion_structure_library"
 AL_DIR = ROOT / "benchmarks" / "baselines" / "al_full_workflow_1ev"
-REFERENCE_DIR = ROOT / "benchmarks" / "reference_data" / "ion_structure_library"
+REFERENCE_DIR = ROOT / "src" / "otter" / "data" / "reference_data" / "ion_structure_library"
 
 
 def _sha256(path: Path) -> str:
@@ -402,7 +402,7 @@ def test_complete_al_workflow_manifest_levels_and_pipeline() -> None:
     )
     assert manifest["producer"]["script_relative_path"] in {
         "benchmarks/runners/regenerate_al_full_workflow.py",
-        "docs/examples/plot_al_full_workflow.py",
+        "examples/runners/plot_al_full_workflow.py",
     }
     assert manifest["configuration"]["aa_overrides"] == {}
     assert manifest["aa_final_settings"]["b3_tail_target"] == "full"

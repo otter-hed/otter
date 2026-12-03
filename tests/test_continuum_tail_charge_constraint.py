@@ -178,6 +178,7 @@ def test_paired_b3_closure_repairs_canonical_pseudoatom_profiles(exact_ws) -> No
         rho_g_cc=1.0,
         r_ws_override_bohr=r_ws,
         b3_tail_target="cont",
+        b3_tail_model="full",  # This test exercises the legacy constrained fit.
         exact_ws_boundary_quadrature=exact_ws,
     )
 
@@ -415,11 +416,12 @@ def test_threshold_retry_matches_the_continuum_to_the_existing_bound_domain() ->
     assert cfg.cont_rmax_mult == pytest.approx(7.0)
     assert _threshold_refine_cont_rmax_mult(cfg) == pytest.approx(15.0)
     assert (cfg.rmax_mult, cfg.n_points) == (15.0, 4096)
-    assert (cfg.b3_r_cut_mult, cfg.b3_r_fit_max_mult) == (4.0, 5.0)
+    assert (cfg.b3_r_cut_mult, cfg.b3_r_fit_max_mult) == (5.5, 6.5)
 
 
+@pytest.mark.parametrize("mode, pockets", [("simpson", True), ("phase-root", False)])
 def test_high_level_threshold_retry_is_cold_bounded_and_recorded(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, mode, pockets,
 ) -> None:
     calls = []
 
@@ -461,6 +463,7 @@ def test_high_level_threshold_retry_is_cold_bounded_and_recorded(
             n_points=48,
             rmax_mult=4.0,
             run_mode="full",
+            cont_adaptive_mode_stage2=mode,
             ext_scf_enabled=False,
             save_data=False,
             show_scf_progress=False,
@@ -477,9 +480,44 @@ def test_high_level_threshold_retry_is_cold_bounded_and_recorded(
     assert float(calls[-1].rmax / calls[-1].r_ws) == pytest.approx(4.0)
     assert int(calls[-1].n_points) == 48
     assert calls[-1].continuum_params["solve_rmax"] == pytest.approx(calls[-1].rmax)
-    assert calls[-1].continuum_params["adaptive_mode"] == "phase-root"
+    assert calls[-1].continuum_params["adaptive_mode"] == mode
+    assert calls[-1].continuum_params["resonance_search"] is pockets
     assert result["threshold_state_status"] == "resolved"
     assert bool(result["threshold_state_refine_retry"]["applied"])
+
+
+@pytest.mark.parametrize("enabled, retry_fails", [(False, False), (True, False), (True, True)])
+def test_rejected_peak_window_retries_cold_scf_once(monkeypatch, enabled, retry_fails):
+    error = full_external.qmod.ResonanceQuadratureError
+    cfg = FullExternalConfig("Fe", 20., 50., n_points=48, run_mode="full",
+                             initial_potential="coulomb", scf_resonance_retry_tf=enabled, save_data=False)
+    calls = []
+
+    def full(config):
+        if calls:
+            raise error("unresolved test window")
+        calls.append(config)
+        return _synthetic_full_result(config)
+
+    def retry(options):
+        calls.append(options)
+        assert options.initial_potential == "tf" and options.stage1_max_iter == 0
+        assert options.continuation_stage2_from_init and not options.scf_resonance_retry_tf
+        assert (options.scf_dn_tol, options.scf_dv_tol, options.cont_e_tol) == (
+            cfg.scf_dn_tol, cfg.scf_dv_tol, cfg.cont_e_tol)
+        if retry_fails:
+            raise error("rejected on second potential")
+        return {"runtime_s": 0., "meta": {}}
+
+    monkeypatch.setattr(full_external, "solve_ks_dft_is", full)
+    monkeypatch.setattr(full_external, "solve_full_then_external", retry)
+    if not enabled or retry_fails:
+        with pytest.raises(error, match="second potential" if retry_fails else "test window"):
+            solve_full_then_external(cfg)
+    else:
+        result = solve_full_then_external(cfg)
+        assert result["meta"]["scf_resonance_retry"]["reason"] == "unresolved test window"
+    assert len(calls) == 1 + int(enabled)
 
 
 @pytest.mark.parametrize("retry_converges", [True, False])
@@ -513,7 +551,7 @@ def test_scf_domain_retry_does_not_match_deep_shells_or_accept_failed_retry(
     result = solve_full_then_external(FullExternalConfig(
         element="Al", temperature_ev=5.0, rho_g_cc=2.7,
         n_points=48, rmax_mult=4.0, cont_rmax_mult=2.0,
-        full_fixed_mu_ha=fixed_mu,
+        full_fixed_mu_ha=fixed_mu, initial_potential="coulomb",
         bound_zero_tail_l_max=bound_search_lmax,
         run_mode="full", ext_scf_enabled=False, show_scf_progress=False,
     ))
@@ -1018,7 +1056,7 @@ def _patch_lightweight_bound_channel(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda *args, **kwargs: (
             args[2],
             args[3],
-            {"applied": False, "states": []},
+            {"applied": False, "states": [], "reason": "synthetic control"},
         ),
     )
     monkeypatch.setattr(
@@ -1032,7 +1070,7 @@ def _patch_lightweight_bound_channel(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_combined_full_external_exact_b3_failure_is_not_converged(
+def test_combined_b3_failure_is_diagnostic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A successful full constraint must not hide a failed external constraint."""
@@ -1068,6 +1106,7 @@ def test_combined_full_external_exact_b3_failure_is_not_converged(
     )
     cfg = KSDTFConfig(
         Z=1,
+        convergence_steps=1,
         temperature=0.5,
         mu=0.2,
         r_ws=1.0,
@@ -1105,8 +1144,8 @@ def test_combined_full_external_exact_b3_failure_is_not_converged(
     ):
         result = solve_ks_dft_is(cfg)
 
-    assert exact_calls == 2 * cfg.max_iter
-    assert not bool(result["converged"])
+    assert exact_calls == 2 * result["iters"]
+    assert bool(result["converged"])
     assert all(
         bool(item["b3_charge_constraint_full_applied"])
         and not bool(item["b3_charge_constraint_ext_applied"])
@@ -1120,10 +1159,10 @@ def test_combined_full_external_exact_b3_failure_is_not_converged(
     )
 
 
-def test_final_refresh_constraint_failure_revokes_prior_convergence(
+def test_final_refresh_constraint_failure_preserves_scf_convergence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The refreshed return state, not the preceding iterate, owns convergence."""
+    """The refreshed charge diagnostic cannot replace the dn/dv decision."""
     _patch_lightweight_bound_channel(monkeypatch)
     potential_updates = 0
 
@@ -1166,6 +1205,7 @@ def test_final_refresh_constraint_failure_revokes_prior_convergence(
     )
     cfg = KSDTFConfig(
         Z=1,
+        convergence_steps=1,
         temperature=0.5,
         mu=0.0,
         mu_mode="neutral",
@@ -1207,10 +1247,10 @@ def test_final_refresh_constraint_failure_revokes_prior_convergence(
     ):
         result = solve_ks_dft_is(cfg)
 
-    assert potential_updates == cfg.max_iter
+    assert potential_updates == cfg.max_iter + 1  # Diagnostic final map evaluation.
     assert len(result["history"]) == cfg.max_iter
     assert bool(result["history"][-1]["b3_charge_constraint_full_applied"])
-    assert not bool(result["converged"])
+    assert bool(result["converged"])
     assert not bool(result["b3_charge_constraint_full_applied"])
     assert (
         result["n_cont_tail_meta"]["charge_constraint_failure_reason"]
@@ -1393,16 +1433,20 @@ def test_full_external_can_reuse_a_converged_full_result(
     """Adding the external branch must not rerun an accepted full-AA state."""
     full_calls = 0
     resolved_cutoffs = []
+    external_starts = []
 
     def fake_full(cfg):
         nonlocal full_calls
         full_calls += 1
         state = _synthetic_full_result(cfg)
+        # This stub represents a full solve accepted under the new policy.
+        state["bound_auto_search"] = {"enabled": True, "capacity_checked": True}
         state["cont_e_max_final"] += 1.25
         resolved_cutoffs.append(state["cont_e_max_final"])
         return state
 
     def fake_external(**kwargs):
+        external_starts.append(kwargs["v_ext_init"])
         assert kwargs["ext_params_base"]["e_max"] == resolved_cutoffs[-1]
         r = np.asarray(kwargs["r"], dtype=float)
         n0 = float(kwargs["n0"])
@@ -1455,6 +1499,67 @@ def test_full_external_can_reuse_a_converged_full_result(
     assert result["full_result_reused"] is True
     assert result["stage2_converged"] is True
     assert result["ext_status"]["converged"] is True
+
+    assert external_starts[-1] is None
+    radii = np.array([0., full["r"][-1]])
+    screened = np.array([.125, 0.])
+    with monkeypatch.context() as mp:
+        mp.setattr(full_external, "_solve_tf_initial_state",
+                   lambda cfg: {"r": radii, "v_ext": screened})
+        seeded = solve_full_then_external(FullExternalConfig(
+            **common, initial_potential="coulomb", ext_initial_potential="tf",
+            full_result_init=full,
+        ))
+    np.testing.assert_array_equal(
+        external_starts[-1], np.interp(full["r"], radii, screened)
+    )
+    assert seeded["full_result_reused"] and full_calls == calls_after_root
+    assert seeded["meta"]["ext_initial_potential"] == "tf"
+    assert seeded["initialization"]["model"] == "provided"
+
+    # The fixed-mu handoff above records its constraint even when mu happens
+    # to equal the neutral root. A neutral run must solve its own constraint.
+    with pytest.raises(ValueError, match="neutral.*v_full_init"):
+        solve_full_then_external(FullExternalConfig(**common, full_result_init=result))
+
+    for changes, field in [
+        ({"temperature_ev": 100.}, "temperature_ev"),
+        ({"xc_model": "none"}, "xc_model"),
+        ({"v_corr_full": np.ones_like(full["r"])}, "v_corr_full"),
+        ({"g_ii_override": np.ones_like(full["r"])}, "ion background"),
+    ]:
+        with pytest.raises(ValueError, match=field):
+            solve_full_then_external(FullExternalConfig(
+                **(common | changes), full_result_init=full,
+            ))
+    for field in ("xc_model", "temperature_ev", "full_fixed_mu_ha"):
+        legacy_meta = full["meta"].copy()
+        legacy_meta.pop(field)
+        with pytest.raises(ValueError, match=field):
+            solve_full_then_external(FullExternalConfig(
+                **common, full_result_init={**full, "meta": legacy_meta},
+            ))
+
+    with pytest.raises(ValueError, match="different B3 model"):
+        solve_full_then_external(FullExternalConfig(
+            **common, b3_tail_model="starrett", full_result_init=full))
+    assert full_calls == calls_after_root
+
+    legacy = {**full, "meta": dict(full["meta"]), "full_resonance_peaks": []}
+    legacy["meta"].pop("full_resonance_method")
+    recovered = solve_full_then_external(FullExternalConfig(**common, full_result_init=legacy))
+    assert recovered["full_result_reused"] and full_calls == calls_after_root
+
+    with pytest.raises(ValueError, match="different resonance method"):
+        solve_full_then_external(FullExternalConfig(
+            **common, cont_resonance_search=False, full_result_init=full))
+    assert full_calls == calls_after_root
+    unchecked = dict(full)
+    unchecked.pop("bound_auto_search")
+    with pytest.raises(ValueError, match="automatic bound-capacity check"):
+        solve_full_then_external(FullExternalConfig(
+            **common, full_result_init=unchecked))
+    assert full_calls == calls_after_root
 
     # Fixed mode can also raise the cutoff during neutral-inner recovery.
     # Its initial configuration is not a substitute for missing actual data.

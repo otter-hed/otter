@@ -13,8 +13,7 @@ The compared models are RPA (:math:`G_{ee}=0`), Hubbard
 :cite:p:`Hubbard1958`, Utsumi--Ichimaru
 :cite:p:`UtsumiIchimaru1982`, Chabrier-1990
 :cite:p:`Chabrier1990`, and the Gregori finite-temperature interpolation
-:cite:p:`GeldartVosko1966,GregoriEtAl2007`.  Chabrier-1990 is the comparison
-reference, not an asserted exact result.  The pseudoatom/QOZ construction
+:cite:p:`GeldartVosko1966,GregoriEtAl2007`.  Differences between models are reported relative to Chabrier-1990.  The pseudoatom/QOZ construction
 follows :cite:t:`StarrettSaumon2014`.
 
 Why similar responses can give different potentials
@@ -73,19 +72,6 @@ Run the example
 
 :ref:`sphx_glr_gen_examples_plot_carbon_lfc_sensitivity.py`
 
-The source contains one user-facing switch:
-
-.. code-block:: python
-
-   RECOMPUTE_WITH_OTTER = True
-
-The default runs the shared electronic calculation and all five LFC/QOZ/HNC
-branches without bundled NPZ, then writes
-new files under
-``benchmarks/outputs/carbon_lfc_sensitivity/gallery_recomputed``.  Existing
-accepted results are not overwritten.
-
-The pickle-free NPZ files retain arrays through :math:`r,k\leq20` in Bohr
-units.  The manifest under
-``benchmarks/baselines/carbon_lfc_sensitivity`` records the resolved settings
-and checksums.
+Set the temperatures and LFC models in the user input block. Each temperature
+uses one electronic calculation for all models. The script writes the
+comparison to ``benchmarks/outputs/carbon_lfc_sensitivity/gallery_recomputed``.

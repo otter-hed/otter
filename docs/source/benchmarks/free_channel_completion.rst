@@ -1,10 +1,14 @@
 Free-channel completion: numerical controls
 ===========================================
 
-These controls test the optional free-channel correction described in
+These controls test the free-channel correction described in
 :doc:`../experimental/free_channel_completion`. They compare density
 implementations at fixed model settings. They do not validate a smaller
 propagation radius or replace an external physical benchmark.
+
+The accepted correction is enabled by default for QM full/external workflows.
+The retained controls compare explicitly enabled and disabled modes; their
+recorded configurations and numerical results are unchanged.
 
 Analytic free spectrum
 ----------------------

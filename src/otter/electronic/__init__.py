@@ -4,6 +4,7 @@ from __future__ import annotations
 from otter.electronic.full_external import FullExternalConfig, solve_full_only, solve_full_then_external
 from otter.electronic.ks_dft import KSDTFConfig, solve_ks_dft_is
 from otter.electronic.mixture import MixtureConfig, solve_mixture_full_then_ext, solve_mixture_full_only
+from otter.electronic.spectra import solve_resonance_spectrum
 from otter.electronic.thomas_fermi import (
     FermiHalfEvaluator,
     ThomasFermiConfig,
@@ -24,6 +25,7 @@ __all__ = [
     "solve_full_only",
     "solve_full_then_external",
     "solve_ks_dft_is",
+    "solve_resonance_spectrum",
     "solve_mixture_full_only",
     "solve_mixture_full_then_ext",
     "solve_thomas_fermi_full_then_external",

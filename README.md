@@ -1,9 +1,11 @@
 # Otter
 
 Otter calculates electronic and ionic structure in warm and hot dense matter.
-From composition, mass density, and temperature, it solves a quantum
-average-atom or Thomas–Fermi model, constructs neutral pseudoatoms and
-effective pair potentials, and solves one- or multicomponent QOZ/HNC equations.
+Given the composition, mass density and electron temperature, it calculates
+Kohn–Sham or Thomas–Fermi average atoms and constructs pseudoatom electron
+densities. Given the ion temperature, it calculates ion pair correlations
+from the effective pair potentials using the quantum Ornstein–Zernike (QOZ)
+equations with hypernetted-chain (HNC) closure.
 
 Otter is based primarily on the pseudoatom model of
 [Starrett and Saumon (2014)](https://doi.org/10.1016/j.hedp.2013.12.001).
@@ -12,8 +14,9 @@ Otter is based primarily on the pseudoatom model of
 
 - finite-temperature quantum (KS-DFT, QM) and Thomas–Fermi (TF) electronic structure; the
   QM model provides orbital levels, occupations, and density components;
-- orbital densities, form factors and KS radial wavefunctions, with partition
-  ionization `Zbar` and background ionization `Zstar`;
+- orbital densities, form factors and KS radial wavefunctions, with mean ionization
+  from the electron-density partition (`Zbar`) and the uniform electron
+  background (`Zstar`);
 - pseudoatom densities `n_pa(r)` and screening densities `n_scr(r)`, with form factors
   `f(k)=n_ion(k)` and `q(k)=n_scr(k)`;
 - electron–ion potentials `V_ei(r)`, `V_ei(k)` and effective ion–ion
@@ -127,12 +130,12 @@ Browse the [documentation](https://otter-hed.github.io/otter/),
 [example gallery](https://otter-hed.github.io/otter/gen_examples/index.html), and
 [scientific benchmarks](https://otter-hed.github.io/otter/benchmarks/index.html).
 
-Examples and benchmarks calculate from their input parameters. From the
-repository root, for example:
+Download a gallery script and run it with Otter installed, for example
+`python plot_al_full_workflow.py`. From a source checkout, use:
 
 ```bash
-poetry run python docs/examples/plot_al_full_workflow.py
-poetry run python benchmarks/examples/plot_doppner_2023_be_ionization.py
+poetry run python examples/runners/plot_al_full_workflow.py
+poetry run python benchmarks/runners/gallery/plot_doppner_2023_be_ionization.py
 ```
 
 Scripts calculate and save results locally.
@@ -154,18 +157,18 @@ This build does not run AA or MD calculations. Open
 `docs/build/html/index.html` after the build. Start with:
 
 - [documentation source](docs/source/index.rst);
-- [capability example gallery](docs/examples/README.rst);
+- [capability example gallery](examples/runners/README.rst);
 - [scientific benchmark gallery](docs/source/benchmarks/index.rst);
 - [validation policy](docs/source/benchmarks/validation_policy.rst);
 - [portable state schema](docs/source/user_guide/state_exports.rst).
 
 Reference datasets have separate attribution and reuse conditions; Otter's
 BSD software license does not apply to them unless stated in their manifest.
-Read the [reference-data notice](benchmarks/reference_data/README.md) before reuse.
+Read the [reference-data notice](src/otter/data/reference_data/README.md) before reuse.
 
 ## Development
 
-Otter 0.4.1 uses a uniform species-axis layout for single-species and mixture results.
+Otter 0.4.5 uses a uniform species-axis layout for single-species and mixture results.
 See the [migration guide](https://otter-hed.github.io/otter/user_guide/state_exports.html)
 before updating scripts written for 0.3.1. Parameter-grid calculations use
 the optional HDF5 dependency: `poetry install -E grid`.
@@ -188,7 +191,7 @@ requirements and [CHANGELOG.md](CHANGELOG.md) for user-visible changes.
 
 If you use Otter in a scientific publication, please cite:
 
-> Chongbing Qu, Julian Lütgert, and Dominik Kraus, *Otter*, version 0.4.1, computer software (2026),
+> Chongbing Qu, Julian Lütgert, and Dominik Kraus, *Otter*, version 0.4.5, computer software (2026),
 > [https://github.com/otter-hed/otter](https://github.com/otter-hed/otter).
 
 ```bibtex
@@ -196,7 +199,7 @@ If you use Otter in a scientific publication, please cite:
   author  = {Qu, Chongbing and Lütgert, Julian and Kraus, Dominik},
   title   = {Otter},
   year    = {2026},
-  note    = {Computer software, version 0.4.1},
+  note    = {Computer software, version 0.4.5},
   url     = {https://github.com/otter-hed/otter}
 }
 ```

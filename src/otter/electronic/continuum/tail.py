@@ -12,19 +12,21 @@ Methods
 
 Equations
 ---------
-Tail form (:cite:`PironBlenski2011`, Eq. 39; Friedel decay):
+Screened and oscillatory density terms:
   n(r) - n0 = A * exp(-k_TF r) / r
              + B * exp(-2 b0 r) / r^3 * sin(2 a0 r + delta)
 
-Parameters (:cite:`PironBlenski2011`):
+Tail parameters (atomic units):
   a0 = sqrt( mu_id + sqrt(mu_id^2 + pi^2 T^2))
   b0 = sqrt(-mu_id + sqrt(mu_id^2 + pi^2 T^2))
   k_TF^2 = (2/pi) * sqrt(2 T) * I_{-1/2}(beta * mu_id)
 
 References
 ----------
-- :cite:`StarrettSaumon2014`, Appendix B. The fit-window selection and splice
-  blending controls are Otter implementation choices.
+- :cite:t:`StarrettSaumon2014`, Appendix B, gives the screened term and k_TF.
+  Its printed Eq. (B3) omits the decaying exponential and its definitions
+  interchange a0 and b0. The Friedel term above follows Eqs. (39)--(41) of
+  :cite:t:`PironBlenski2011`. The fit window and splice are Otter choices.
 
 B3 matching pipeline in this module
 -----------------------------------
@@ -189,17 +191,13 @@ def fermi_integral_mhalf(eta: float, n: int = 4000, t_max: float | None = None) 
 
 def tail_parameters(mu_id: float, temperature: float) -> Tuple[float, float, float]:
     """
-    Compute a0, b0, k_TF for the analytic tail from
-    :cite:`PironBlenski2011`, Eqs. (39)--(41).
+    Return the Friedel wave and decay parameters and the TF screening wave number.
     """
     T = max(float(temperature), 1e-12)
     mu = float(mu_id)
     root = np.sqrt(mu * mu + (np.pi * T) ** 2)
-    # Use Piron et al. (2011), Eqs. (40)--(41), with ``a0`` as the
-    # oscillation wavenumber and ``b0`` as the damping coefficient.  This
-    # branch has the required degenerate limit a0 -> k_F and b0 -> 0.
-    # Appendix B of Starrett--Saumon (2014) interchanges these labels in the
-    # displayed definitions while retaining the same damped-Friedel ansatz.
+    # Piron and Blenski, Eqs. (40)--(41): a0 -> k_F and b0 -> 0 as T -> 0
+    # for positive chemical potential.
     b0 = np.sqrt(max(-mu + root, 0.0))
     a0 = np.sqrt(max(mu + root, 0.0))
 
@@ -911,6 +909,8 @@ def apply_tail_match(r: np.ndarray,
                      charge_target: float | None = None,
                      charge_constraint_fit_rms_ratio_max: float | None = 10.0,
                      charge_constraint_profile_delta_rel_max: float | None = 10.0,
+                     potential: np.ndarray | None = None,
+                     quantum_rmax: float | None = None,
                      ) -> Tuple[np.ndarray, Dict[str, float]]:
     """
     Replace n(r) for r >= R_cut with an analytic tail fit.
@@ -941,10 +941,54 @@ def apply_tail_match(r: np.ndarray,
     idx_cut = int(idx_cut)
     blend_points = int(max(blend_points, 0))
 
+    if model in ("five", "response_linear", "response_five", "response_pole"):
+        from .response_tail import match_response_tail
+        from .tail_response import derivatives, response_coefficients
+
+        if charge_target is not None:
+            raise ValueError("The five-column tail has no charge constraint.")
+        end = (r_arr.size if quantum_rmax is None else
+               int(np.searchsorted(r_arr, quantum_rmax, side="right")))
+        width = local_fit_width
+        if width is None:
+            last = min(idx_cut + int(fit_points) - 1, end - 2)
+            width = float(r_arr[last] - r_arr[idx_cut])
+        if fit_window_mode == "physical" and r_fit_max is not None:
+            width = float(r_fit_max - r_arr[idx_cut])
+        particular = np.zeros_like(r_arr)
+        response = {"kind": "none"}
+        if model != "five":
+            v = np.asarray(potential, dtype=float)
+            if v.shape != r_arr.shape or not np.all(np.isfinite(v)):
+                raise ValueError("The response tail requires its input potential.")
+            if model == "response_pole":
+                chi, second, pole = response_coefficients(
+                    float(mu_id), float(temperature), float(n0))
+                response = {"kind": "imaginary_axis_pole", "pole": pole}
+            else:
+                # Local expansion of n_ideal(mu-V,T); the existing finite-q
+                # pole approximation is a separate, explicitly selected control.
+                chi, second = map(float, derivatives(float(mu_id), float(temperature)))
+                response = {"kind": ("local_fermi_linear" if model == "response_linear"
+                                      else "local_fermi_taylor")}
+                if model == "response_linear":
+                    second = 0.0
+            particular[idx_cut-1:] = (-chi*v[idx_cut-1:]
+                                      + 0.5*second*v[idx_cut-1:]**2)
+            response.update(susceptibility=chi, curvature=second,
+                            max_abs_v_over_t=float(max(abs(v[idx_cut:]))/temperature))
+        result, metadata = match_response_tail(
+            r_arr, n_arr[:end], particular, n0, mu_id, temperature, idx_cut,
+            fit_width=float(width), fit_points=int(fit_points),
+            blend_points=blend_points)
+        metadata.update(model_requested=model, model_selected=model, response=response)
+        return result, metadata
+
     # The final splice (including the Hermite bridge) is affine in (A,C,D).
     # Build its constant profile and three unit responses to obtain the exact
     # charge row on this radial grid.  This avoids the old outer-shell
     # constant-density correction and does not rely on a tunable penalty.
+    fit_model = "full" if model in ("three_column", "starrett") else model
     integral_row = None
     integral_target = None
     charge_base = float("nan")
@@ -988,7 +1032,7 @@ def apply_tail_match(r: np.ndarray,
             r_fit_max=r_fit_max,
             local_fit_width=local_fit_width,
             fit_window_mode=fit_window_mode,
-            model=model,
+            model=fit_model,
             auto_rel_improve_tol=auto_rel_improve_tol,
             auto_signal_rel_tol=auto_signal_rel_tol,
         )
@@ -1006,7 +1050,7 @@ def apply_tail_match(r: np.ndarray,
     # obtained by matching the numerical density at R_cut; the finite-box
     # charge equality is an additional finite-box stabilization and must not
     # determine whether the B3 Friedel term exists.
-    constrained_model = str(model)
+    constrained_model = str(fit_model)
     model_selection_basis = "requested_model"
     if (
         charge_target is not None

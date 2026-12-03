@@ -1,31 +1,61 @@
 """Minimal one-component electronic -> ionic structure workflow."""
 
-from __future__ import annotations
-
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.ticker import MaxNLocator
 
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
-from otter.plotting import grid_figsize, save_figure, set_style
+from otter import run_formula_workflow
+from otter.electronic.orbitals import finite_bound_levels
+from otter.plotting import grid_figsize, save_figure, style_context
 
-# ===========================================
-#            user input parameters
-# -------------------------------------------
+# =============================================================================
+# User input
+# =============================================================================
 ELEMENT = "Al"
 RHO_G_CC = 8.1
 TE_EV = 15.0
-TI_EV = 15.0
-# -------------------------------------------
+TI_EV = TE_EV
+over_write = {}
 
 SAVE_NPZ = True
-OUTPUT_PATH = ROOT / "outputs" / "al_rho8p1_T15_state.npz"
 SAVE_FIGURES = True
-FIGURE_STEM = ROOT / "outputs" / "single_species_aa_qoz_hnc"
-# ===========================================
+# =============================================================================
+
+OUTPUT_DIR = Path.cwd() / "outputs"
+FIGURE_STEM = OUTPUT_DIR / "single_species_aa_qoz_hnc"
+DOS_FIGURE_STEM = OUTPUT_DIR / "single_species_dos"
+
+
+def main(**overrides) -> None:
+    rho = f"{RHO_G_CC:g}".replace(".", "p")
+    temperature = f"T{TE_EV:g}" if TI_EV == TE_EV else f"Te{TE_EV:g}_Ti{TI_EV:g}"
+    output = OUTPUT_DIR / f"{ELEMENT.lower()}_rho{rho}_{temperature}_state.npz"
+    options = {"save_state_path": output, "save_state_npz": SAVE_NPZ}
+    result = run_formula_workflow(
+        ELEMENT, TE_EV, RHO_G_CC, ion_temperature_ev=TI_EV,
+        **(options | over_write | overrides),
+    )
+    electronic = result["electronic"]["species"][0]["result"]
+    with style_context("thesis", palette="bing"):
+        figure = plot_structure(electronic, result["ion"])
+        if SAVE_FIGURES:
+            print("Saved figures", *save_figure(figure, FIGURE_STEM).values())
+        energies = electronic.get("dos_cont_ws_energy_ha")
+        if (energies is not None and len(energies)
+                and electronic.get("dos_cont_ws") is not None):
+            title = (
+                rf"{ELEMENT}, $\rho={RHO_G_CC:g}$ g cm$^{{-3}}$, "
+                rf"$T_e={TE_EV:g}$ eV, $\mu={electronic['mu']:.5f}$ Ha"
+            )
+            dos = plot_dos(electronic, title=title)
+            if SAVE_FIGURES:
+                paths = save_figure(dos, DOS_FIGURE_STEM, tight=False)
+                print("Saved DOS", *paths.values())
+    if path := result.get("saved_paths", {}).get("state_npz"):
+        print("Saved", path)
+    plt.show()
 
 
 DENSITY_LABELS = {
@@ -39,50 +69,54 @@ DENSITY_LABELS = {
 }
 
 
-def _weighted_density(r: np.ndarray, values: np.ndarray) -> np.ndarray:
-    r_arr = np.asarray(r, dtype=float)
-    values_arr = np.asarray(values, dtype=float)
-    return 4.0 * np.pi * r_arr**2 * values_arr
-
-
-def _r_ws_from_result(electronic: dict) -> float | None:
-    if "r_ws" in electronic:
-        return float(electronic["r_ws"])
-    meta = electronic.get("meta", {})
-    if isinstance(meta, dict) and "r_ws_bohr" in meta:
-        return float(meta["r_ws_bohr"])
-    return None
-
-
-def _plot_profiles(
-    ax,
-    r: np.ndarray,
-    payload: dict,
-    names: tuple[str, ...],
-) -> None:
-    for name in names:
-        if name not in payload:
-            continue
-        values = np.asarray(payload[name], dtype=float)
-        if values.shape != np.asarray(r).shape:
-            continue
-        ax.plot(r, _weighted_density(r, values), label=DENSITY_LABELS.get(name, name))
-
-
-def main() -> None:
-    cfg = PlasmaWorkflowConfig(
-        elements=[ELEMENT],
-        temperature_ev=TE_EV,
-        rho_g_cc=RHO_G_CC,
-        ion_temperature_ev=TI_EV,
-        save_state_npz=SAVE_NPZ,
-        save_state_path=OUTPUT_PATH,
+def plot_dos(electronic, *, title):
+    """Mark the bound energies and plot the continuum WS DOS on adjoining scales."""
+    levels = finite_bound_levels(electronic)
+    binding = -levels["bound_energy_ha"]
+    e_cont = electronic["dos_cont_ws_energy_ha"]
+    letters = "spdfghiklm"
+    fig, (bound, cont) = plt.subplots(
+        1,
+        2,
+        sharey=True,
+        figsize=grid_figsize(1, 1, cell_width=7.8, cell_height=3.4),
+        gridspec_kw={"width_ratios": (1.2, 1)},
     )
-    result = solve_plasma_workflow(cfg)
-    ion = result["ion"]
-    electronic = result["electronic"]["species"][0]["result"]
+    fig.subplots_adjust(left=.14, right=.98, bottom=.26, top=.84, wspace=0)
+    # Plot positive binding energies in reverse order and label them by E < 0.
+    left_edge = 10 ** np.ceil(np.log10(1.1 * binding.max())) if binding.size else 1.
+    right_edge = .25 * binding.min() if binding.size else .1
+    bound.set_xscale("log")
+    bound.set_xlim(left_edge, right_edge)
+    bound.xaxis.set_major_formatter("−{x:g}")
+    for energy, radial_index, ell in zip(
+        binding, levels["bound_n_index"], levels["bound_l"], strict=True,
+    ):
+        n = radial_index + ell
+        label = f"{n}{letters[ell]}" if ell < len(letters) else f"n={n}, l={ell}"
+        bound.axvline(energy, color="black", lw=1.2)
+        bound.annotate(label, (energy, .55), xycoords=("data", "axes fraction"),
+                       xytext=(3, 0), textcoords="offset points",
+                       ha="left", va="center", rotation=90)
 
-    set_style("docs", palette="deep_science")
+    cont.plot(e_cont, electronic["dos_cont_ws"], color="black")
+    cont.set(xlim=(0, e_cont[-1]), ylim=(0, None))
+    cont.xaxis.set_major_locator(MaxNLocator(nbins=4))
+    bound.spines["right"].set_visible(False)
+    cont.spines["left"].set_visible(False)
+    cont.axvline(0, color="0.5", ls=":", lw=1)
+    # A break separates the finite log range from E = 0.
+    bound.plot([.99], [0], marker=[(-.5, -1), (.5, 1)], markersize=6,
+               color="black", ls="none", transform=bound.transAxes, clip_on=False)
+    bound.tick_params(axis="y", which="both", right=False)
+    cont.tick_params(axis="y", which="both", left=False)
+    bound.set_ylabel("DOS (states/Ha)")
+    fig.supxlabel("Energy (Ha)", y=.07, fontsize=plt.rcParams["axes.labelsize"])
+    fig.suptitle(f"DOS: {title}")
+    return fig
+
+
+def plot_structure(electronic, ion):
     fig, axes = plt.subplots(
         2,
         3,
@@ -92,19 +126,16 @@ def main() -> None:
     ax_density, ax_potential, ax_vr, ax_gii, ax_sii, ax_vk = axes.ravel()
 
     r_e = np.asarray(electronic["r"], dtype=float)
-    density_names = ("n_full", "n_bound", "n_cont", "n_ion", "n_ext", "n_pa", "n_scr")
-    _plot_profiles(ax_density, r_e, electronic, density_names)
+    shell = 4 * np.pi * r_e**2
+    for key, label in DENSITY_LABELS.items():
+        values = electronic.get(key)
+        if np.shape(values) == r_e.shape:
+            ax_density.plot(r_e, shell * values, label=label)
     if "n0" in electronic:
-        n0_profile = np.full_like(r_e, float(electronic["n0"]))
         ax_density.plot(
-            r_e,
-            _weighted_density(r_e, n0_profile),
-            color="black",
-            linestyle="--",
-            linewidth=1.3,
-            label=r"$n_0$",
+            r_e, shell * electronic["n0"], color="black", ls="--", label=r"$n_0$"
         )
-    r_ws = _r_ws_from_result(electronic)
+    r_ws = electronic.get("r_ws", (electronic.get("meta") or {}).get("r_ws_bohr"))
     if r_ws is not None:
         ax_density.axvline(
             r_ws,
@@ -113,11 +144,9 @@ def main() -> None:
             linewidth=1.1,
             label=r"$R_{\mathrm{ws}}$",
         )
-    ax_density.set_xlabel(r"$r\,[a_B]$")
-    ax_density.set_ylabel(r"$4\pi r^2 n(r)\,[a_B^{-1}]$")
+    ax_density.set(xlabel=r"$r\,[a_B]$", ylabel=r"$4\pi r^2 n(r)\,[a_B^{-1}]$",
+                   xlim=(-0.5, 8), ylim=(-0.5, 15))
     ax_density.legend()
-    ax_density.set_ylim(-0.5, 15)
-    ax_density.set_xlim(-0.5, 8)
 
     if "v_full" in electronic:
         ax_potential.plot(
@@ -140,24 +169,20 @@ def main() -> None:
             linewidth=1.1,
             label=r"$R_{\mathrm{ws}}$",
         )
-    ax_potential.set_xlabel(r"$r\,[a_B]$")
-    ax_potential.set_ylabel(r"$V_{\mathrm{eff}}(r)\,[\mathrm{Ha}]$")
-    ax_potential.set_xlim(-0.5, 8.0)
-    ax_potential.set_ylim(-1.0, 1.0)
+    ax_potential.set(
+        xlabel=r"$r\,[a_B]$", ylabel=r"$V_{\mathrm{eff}}(r)\,[\mathrm{Ha}]$",
+        xlim=(-0.5, 8.0), ylim=(-1.0, 1.0),
+    )
     ax_potential.legend()
 
     r_ion = np.asarray(ion["r"], dtype=float)
     ax_gii.plot(r_ion, ion["gij_r"][0, 0], label=r"$g_{ii}(r)$")
-    ax_gii.set_xlabel(r"$r\,[a_B]$")
-    ax_gii.set_ylabel(r"$g_{ii}(r)$")
-    ax_gii.set_xlim(-0.5, 20.0)
+    ax_gii.set(xlabel=r"$r\,[a_B]$", ylabel=r"$g_{ii}(r)$", xlim=(-0.5, 20.0))
     ax_gii.legend()
 
     k_ion = np.asarray(ion["k"], dtype=float)
     ax_sii.plot(k_ion, ion["sij_k"][0, 0], label=r"$S_{ii}(k)$")
-    ax_sii.set_xlabel(r"$k\,[a_B^{-1}]$")
-    ax_sii.set_ylabel(r"$S_{ii}(k)$")
-    ax_sii.set_xlim(0.0, 20.0)
+    ax_sii.set(xlabel=r"$k\,[a_B^{-1}]$", ylabel=r"$S_{ii}(k)$", xlim=(0.0, 20.0))
     ax_sii.legend()
 
     for ax, coordinate, x, upper, unit, linear_range in (
@@ -173,15 +198,7 @@ def main() -> None:
                xlabel=r"$r$ [$a_B$]" if coordinate == "r" else r"$k$ [$a_B^{-1}$]",
                title=rf"$V_{{ii}}({coordinate}),\ V_{{ei}}({coordinate})$")
         ax.legend()
-    if SAVE_FIGURES:
-        paths = save_figure(fig, FIGURE_STEM)
-        print(
-            "saved figures "
-            + ", ".join(str(path) for path in paths.values())
-        )
-    plt.show()
-    if SAVE_NPZ:
-        print(f"saved {result['saved_paths']['state_npz']}")
+    return fig
 
 
 if __name__ == "__main__":
