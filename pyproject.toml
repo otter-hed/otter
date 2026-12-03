@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "otter-hed"
-version = "0.4.1"
+version = "0.4.5"
 description = "Average-atom, pseudoatom, and ionic-structure calculations for dense plasmas."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -66,7 +66,15 @@ Issues = "https://github.com/otter-hed/otter/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-otter = ["literature.bib"]
+otter = [
+    "literature.bib",
+    "data/reference_data/**/*.csv",
+    "data/reference_data/**/*.dat",
+    "data/reference_data/**/*.json",
+    "data/reference_data/**/*.md",
+    "data/reference_data/**/*.txt",
+    "data/reference_data/**/*.in",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

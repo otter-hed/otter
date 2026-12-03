@@ -20,8 +20,8 @@ entry points and repository maintenance.
 | `diagnostics/bound_energy_partition_sensitivity.py` | Compare bound/free partition choices. |
 | `studies/carbon_xc_comparison.py` | Compare carbon results for selected XC models. |
 
-For a single example or benchmark, run its script under `docs/examples` or
-`benchmarks/examples`. For batch data recalculation:
+For a single example or benchmark, run its script under `examples/runners/` or
+`benchmarks/runners/gallery/`. For batch data recalculation:
 
 ```bash
 poetry run python tools/recompute_all_data.py --list

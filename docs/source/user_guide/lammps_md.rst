@@ -1,9 +1,8 @@
 Use Otter pair potentials in LAMMPS
 ===================================
 
-``tools/otter_lammps_md.py`` provides a reproducible path from an Otter
-effective ion--ion potential to a classical LAMMPS simulation.  It supports
-one or many ionic species and performs the complete sequence
+``otter.ionic.md`` uses the calculated ion–ion pair potentials in classical
+molecular dynamics for a pure element or mixture:
 
 .. math::
 
@@ -43,9 +42,8 @@ order is ``(0,0), (0,1), ..., (N_s-1,N_s-1)``.
 Complete mixture example from physical inputs
 ----------------------------------------------
 
-The following example first computes the electronic structure and QOZ pair
-potentials for CH2, then runs MD. No precomputed NPZ is needed. Edit the
-settings at the beginning and run the Python file from the repository root.
+The CH₂ example calculates the electronic structure and QOZ pair potentials,
+then samples the resulting ion distribution with LAMMPS.
 
 .. code-block:: python
 
@@ -56,7 +54,7 @@ settings at the beginning and run the Python file from the repository root.
    from otter import PlasmaWorkflowConfig, solve_plasma_workflow
    from otter.data.elements import element
 
-   from tools.otter_lammps_md import (
+   from otter.ionic.md import (
        MDConfig,
        MDSpecies,
        pair_potentials_from_otter,
@@ -231,6 +229,10 @@ match.
 
 How :math:`g_{ab}(r)` and :math:`S_{ab}(k)` are obtained
 --------------------------------------------------------
+
+Use ``otter.io.lammps.read_trajectory`` to read an Otter LAMMPS dump and
+``otter.ionic.structure_factor.static_structure_factors`` to calculate total
+and partial structure factors from the saved coordinates.
 
 LAMMPS accumulates each partial RDF only during the NVE production segment.
 ``md_gij_r`` is the mean of the saved RDF blocks and

@@ -1,36 +1,32 @@
 Aluminium KS-DFT versus Thomas--Fermi
 =====================================
 
-This capability example compares the Kohn--Sham density-functional-theory
-(KS-DFT, internally ``qm``) and finite-temperature Thomas--Fermi (TF)
-electronic backends in Otter.  Both electronic models feed the same
-ion-sphere pseudoatom, QOZ/HNC, and Chabrier-1990 local-field-correction
-construction.  The sequence
+Kohn–Sham density-functional theory (KS-DFT) and finite-temperature
+Thomas–Fermi (TF) theory give two estimates of the electronic structure of
+aluminium. Both calculations use the same ion-sphere model, Chabrier
+local-field correction and HNC closure. The density is fixed while the
+temperature varies:
 
 .. math::
 
-   \rho=8.1\ {\rm g\,cm^{-3}},\qquad
-   T_e=T_i\in\{1,15,50,100\}\ {\rm eV}
-
-therefore isolates temperature-dependent electronic-model sensitivity
-without simultaneously changing the ion density.
+   \rho=8.1\ \mathrm{g\,cm^{-3}},\qquad
+   T_e=T_i\in\{1,15,50,100\}\ \mathrm{eV}.
 
 The TF construction follows Eqs. (2)--(11) of
 :cite:t:`StarrettSaumon2014`, while the finite-temperature jellium
 local-field correction follows :cite:t:`Chabrier1990`.  These citations
 define the methods; no numerical curve is extracted from either paper.
 
-Example and execution modes
----------------------------
+Run the comparison
+------------------
 
 :ref:`sphx_glr_gen_examples_plot_al_qm_tf.py`
 
-Running the example calculates all eight QM/TF states from physical inputs::
+Calculate both models at each temperature::
 
-    poetry run python docs/examples/plot_al_qm_tf.py
+    poetry run python examples/runners/plot_al_qm_tf.py
 
-The default is ``RECOMPUTE_WITH_OTTER = True``. Results are written under
-``benchmarks/outputs/al_qm_tf/gallery_recomputed``; no bundled NPZ is needed.
+Results are written under ``benchmarks/outputs/al_qm_tf/gallery_recomputed``.
 
 What is plotted
 ---------------
@@ -50,17 +46,15 @@ export. Separate panels show the resulting
 Temperature sequence
 --------------------
 
-At 1 and 15 eV, the orbital shell structure produces a large difference in
-the pseudoatom-partition ionization and in the screening cloud.  The
-difference decreases at 50 eV.  By 100 eV, the two ionic structures are very
-close for this state even though the electronic decompositions are not
-identical.  The four points illustrate a trend; they do not define a
-universal temperature boundary for the validity of TF theory.
+At 1 and 15 eV the TF partition gives about 1.8 more ionized electrons per
+atom than KS-DFT. At 100 eV the difference changes sign and its magnitude
+falls to about 0.2 electrons per atom. The root-mean-square differences in
+both ionic observables decrease across the four temperatures.
 
-The table below uses the September 2026 reviewed v2 files. ``Delta Z`` is
-:math:`\bar Z_{\rm TF}-\bar Z_{\rm KS-DFT}` using the QOZ
-pseudoatom-partition ionization.  RMSEs use :math:`r\leq12` Bohr and
-:math:`k\leq6` Bohr\ :sup:`-1`.
+The table gives :math:`\Delta Z=\bar Z_{\rm TF}-\bar Z_{\rm KS}` for the
+pseudoatom partition in the September 2026 calculation. The root-mean-square
+differences cover :math:`r\leq 12` Bohr for :math:`g_{ii}(r)` and
+:math:`k\leq 6` Bohr\ :sup:`-1` for :math:`S_{ii}(k)`.
 
 .. list-table::
    :header-rows: 1
@@ -93,8 +87,8 @@ Numerical record
 The four pickle-free NPZ files record converged full/external AA stages,
 threshold-state status, HNC residuals below :math:`10^{-6}`, transform-closure
 mismatches below :math:`10^{-3}`, and the model settings and checksums needed
-to reproduce the figures.  Arrays are restricted to :math:`r,k<20` in the
-following units:
+to reproduce the figures.  The archive retains radii up to 20 Bohr and wavenumbers up to
+20 Bohr\ :sup:`-1`. The quantities have the following units:
 
 * density: Bohr\ :sup:`-3`
 * radius: Bohr

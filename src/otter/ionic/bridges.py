@@ -1,16 +1,10 @@
 """Bridge-function closures for classical one-component ion fluids.
 
-The Rosenfeld--Ashcroft closure replaces the unknown bridge function by that
-of a hard-sphere reference fluid.  The effective hard-sphere diameter is not
-fitted to simulation data: VMHNC determines it from the variational
-free-energy condition used by Faussurier (2004).
-
-The bridge-universality ansatz is due to
-:cite:t:`RosenfeldAshcroft1979`.  The closure and variational condition below
-follow Eqs. (5)--(7) of :cite:t:`Faussurier2004`; their free-energy origin is
-also given by Eqs. (17)--(19) of :cite:t:`LadoFoilesAshcroft1983`.  The hard-
-sphere pair distribution uses the exact Percus--Yevick solution of
-:cite:t:`Wertheim1963,Thiele1963`.
+Rosenfeld's VMHNC theory :cite:p:`Rosenfeld1986` uses the bridge-universality
+ansatz of :cite:t:`RosenfeldAshcroft1979`. The closure, packing-fraction
+condition and hard-sphere free-energy correction follow Eqs. (5)--(7) of
+:cite:t:`Faussurier2004`. The RHNC condition of :cite:t:`LadoFoilesAshcroft1983`,
+Eq. (19a), omits the free-energy correction in Eq. (6).
 
 Only the one-component closure is implemented here.  A mixture requires an
 additive hard-sphere-mixture reference and several coupled diameters; applying
@@ -71,10 +65,11 @@ class VMHNCResult:
 class HardSpherePYReference:
     """Percus--Yevick hard-sphere reference on an ``x=r/sigma`` grid.
 
-    The direct correlation polynomial and shell solution are the exact
-    hard-sphere PY result of :cite:t:`Wertheim1963,Thiele1963`.  The bridge is
-    reconstructed from the same PY ``g`` and ``c``; no empirical bridge fit is
-    introduced.
+    The core direct correlation follows Eqs. (19)--(22) of
+    :cite:t:`Henderson2009`. The short-range RDF uses the shell expansion in
+    Sec. 2 of :cite:t:`SmithHenderson1970`. Otter blends it into the Fourier
+    solution over 5.5 to 6 diameters. The bridge follows Eq. (10) of
+    :cite:t:`LuccoCastelloTolias2021`, taking the outer branch at contact.
     """
 
     def __init__(
@@ -104,7 +99,13 @@ class HardSpherePYReference:
         self.contact_index = int(np.searchsorted(self.x, 1.0))
 
     def _analytic_g_below_six(self, eta: float) -> np.ndarray:
-        """Evaluate the Wertheim--Thiele PY shell series for ``1 <= x < 6``."""
+        """Evaluate the PY shell expansion of :cite:t:`SmithHenderson1970`.
+
+        For shell m in Eq. (1), Eq. (2) inverts t L(t)^m / S(t)^m at x-m
+        with prefactor (-12 eta)^(m-1) / x. Eqs. (3) and (4) define S and L.
+        Partial fractions supply the repeated-pole coefficients. Only m=1
+        through 5 contribute for 1 <= x < 6.
+        """
         x = self.x
         l_polynomial = np.array([1.0 + 0.5 * eta, 1.0 + 2.0 * eta])
         s_polynomial = np.array(
@@ -493,7 +494,7 @@ def solve_vmhnc(
     :cite:t:`Faussurier2004`.  Thus ``eta`` is a variational hard-sphere
     packing fraction, not a parameter fitted to the target simulation.
 
-    ``eta`` is bracketed automatically over ``eta_bounds``.  Every accepted
+    The scan selects a negative-to-positive derivative crossing. Every accepted
     outer point contains a separately audited raw OZ solution; no structure-
     factor projection or bridge parameter fit to external data is used.
     """
@@ -569,12 +570,12 @@ def solve_vmhnc(
             float(eta),
             None if previous_solution is None else previous_solution.nodal_r,
         )
+        # A local minimum requires a negative-to-positive derivative crossing.
         if solution.residual == 0.0:
-            left_eta = right_eta = float(eta)
-            break
+            continue
         if (
             previous_solution is not None
-            and previous_solution.residual * solution.residual < 0.0
+            and previous_solution.residual < 0.0 < solution.residual
         ):
             left_eta = float(previous_eta)
             right_eta = float(eta)
@@ -585,33 +586,44 @@ def solve_vmhnc(
     if left_eta is None or right_eta is None:
         residuals = [float(item["variational_residual"]) for item in history]
         raise RuntimeError(
-            "VMHNC variational eta could not be bracketed over "
+            "VMHNC variational eta minimum could not be bracketed over "
             f"[{low:.6f}, {high:.6f}]; sampled residual range="
             f"[{min(residuals):.6e}, {max(residuals):.6e}]."
         )
 
-    if left_eta != right_eta:
-        left = cache[left_eta]
-        right = cache[right_eta]
-        for _ in range(int(eta_max_iter)):
-            if right_eta - left_eta <= float(eta_tol):
+    left, right = cache[left_eta], cache[right_eta]
+    for _ in range(int(eta_max_iter)):
+        if right_eta - left_eta <= eta_tol:
+            break
+        mid = 0.5 * (left_eta + right_eta)
+        nearest = left if mid - left_eta <= right_eta - mid else right
+        middle = evaluate(mid, nearest.nodal_r)
+        if middle.residual == 0.0:
+            # A stationary point inside a wider bracket can itself be a maximum.
+            step = min(0.5 * eta_tol, 0.25 * (right_eta - left_eta))
+            below = evaluate(mid - step, middle.nodal_r)
+            above = evaluate(mid + step, middle.nodal_r)
+            if below.residual < 0.0 < above.residual:
+                left_eta = right_eta = mid
+                left = right = middle
                 break
-            middle_eta = 0.5 * (left_eta + right_eta)
-            seed = (
-                left.nodal_r
-                if middle_eta - left_eta <= right_eta - middle_eta
-                else right.nodal_r
-            )
-            middle = evaluate(middle_eta, seed)
-            if left.residual * middle.residual <= 0.0:
-                right_eta, right = middle_eta, middle
+            if below.residual > 0.0:
+                right_eta, right = mid - step, below
+            elif above.residual < 0.0:
+                left_eta, left = mid + step, above
             else:
-                left_eta, left = middle_eta, middle
-        final_eta = 0.5 * (left_eta + right_eta)
-        nearest = left if final_eta - left_eta <= right_eta - final_eta else right
-        final = evaluate(final_eta, nearest.nodal_r)
-    else:
-        final = cache[left_eta]
+                raise RuntimeError("Cannot resolve the direction of the VMHNC stationary point.")
+        elif middle.residual > 0.0:
+            right_eta, right = mid, middle
+        else:
+            left_eta, left = mid, middle
+    if right_eta - left_eta > eta_tol:
+        raise RuntimeError(
+            f"VMHNC eta bracket width {right_eta-left_eta:.3g} exceeds eta_tol={eta_tol:.3g}."
+        )
+    final_eta = 0.5 * (left_eta + right_eta)
+    nearest = left if final_eta - left_eta <= right_eta - final_eta else right
+    final = evaluate(final_eta, nearest.nodal_r)
 
     return VMHNCResult(
         **{

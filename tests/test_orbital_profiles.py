@@ -138,9 +138,11 @@ def test_example_plots_requested_definition(orbital_state, multiply_fd):
         plt.close(fig)
 
 
-def test_al_gallery_uses_portable_orbitals_without_transform(orbital_state, monkeypatch):
+def test_al_gallery_uses_portable_orbitals_without_transform(
+    orbital_state, monkeypatch, capsys,
+):
     aa, _ = orbital_state
-    path = Path(__file__).resolve().parents[1] / "docs/examples/plot_al_full_workflow.py"
+    path = Path(__file__).resolve().parents[1] / "examples/runners/plot_al_full_workflow.py"
     spec = importlib.util.spec_from_file_location("al_orbital_gallery", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -156,6 +158,9 @@ def test_al_gallery_uses_portable_orbitals_without_transform(orbital_state, monk
         "ion_orbital_density_k": ion_orbital_form_factors(aa, r=transform.r, k=transform.k)[valid],
         "bound_l": angular, "bound_principal_n": ni + angular + 1,
         "r_ws_bohr": aa["r_ws"],
+        "bound_energy_ha": aa["bound_energy_ha"][valid],
+        "dos_cont_ws_energy_ha": np.array([1.e-6, .1, .7, 2.]),
+        "dos_cont_ws": np.array([.1, .8, 6., 13.]),
     }
     state = {"species_0_" + key: value for key, value in arrays.items()}
     before = {key: np.asarray(value).copy() for key, value in state.items()}
@@ -183,33 +188,24 @@ def test_al_gallery_uses_portable_orbitals_without_transform(orbital_state, monk
     finally:
         plt.close(fig)
 
-    legacy = dict(
-        rho_g_cc=8.1, te_ev=1.0, ti_ev=2.0, mu_ha=0.1,
-        hnc_best_residual=1e-7, zbar_aa=3.0, zbar_partition=3.0, zbar_qoz=3.0,
-        q_scr_raw=3.0, q_scr_grid_raw=3.0, q_scr_used=3.0, q_scr_scale_factor=1.0,
-        bound_l=angular, bound_n_index=ni + 1,
-        bound_energy_ha=aa["bound_energy_ha"][valid], bound_fd=aa["bound_fd"][valid],
-        bound_occ_deg_fd=aa["bound_occ_deg_fd"][valid],
-        r_e_bohr=aa["r"], r_ws_bohr=aa["r_ws"], n0_bohr3=0.1,
-        n_full_bohr3=aa["n_ion"] + 0.1,
-        n_bound_bohr3=np.full_like(aa["r"], 99.0),
-        n_ext_bohr3=np.full_like(aa["r"], 0.1),
-        n_pa_bohr3=aa["n_ion"], n_scr_bohr3=np.zeros_like(aa["r"]),
+    state.update(
+        mu_ha=np.array([.1]), species_nuclear_charge=np.array([13]),
         r_bohr=transform.r, k_bohr_inv=transform.k,
-        n_ion_k_electrons=arrays["ion_orbital_density_k"].sum(axis=0),
+        f_k=arrays["ion_orbital_density_k"].sum(axis=0)[None, :],
+        q_k=np.exp(-transform.k)[None, :], sij_k=np.exp(-transform.k)[None, None, :],
+        gij_r=np.exp(-transform.r)[None, None, :], vij_r=np.exp(-transform.r)[None, None, :],
+        vij_k=np.exp(-transform.k)[None, None, :], v_ei_r=-2*np.exp(-transform.r)[None, :],
+        v_ei_k=-2*np.exp(-transform.k)[None, :], species_0_n0_bohr3=.1,
+        species_0_n_full_r=aa["n_ion"]+.1, species_0_n_ext_r=np.full_like(aa["r"], .1),
+        species_0_n_pa_r=aa["n_ion"], species_0_n_scr_r_native=np.zeros_like(aa["r"]),
     )
-    for key in ("v_full_ha", "v_ext_ha", "v_hartree_ha", "v_xc_ha"):
-        legacy[key] = -np.exp(-aa["r"])
-    for key in ("n_scr_k_electrons", "vii_k_ha_bohr3", "sii_k"):
-        legacy[key] = np.exp(-transform.k)
-    for key in ("vii_r_ha", "gii_r"):
-        legacy[key] = np.exp(-transform.r)
-    legacy["vei_k_ha_bohr3"] = -2 * np.exp(-transform.k)
-    legacy["vei_r_ha"] = -2 * np.exp(-transform.r)
+    for key in ("v_full_r_ha", "v_ext_r_ha", "v_hartree_r_ha", "v_xc_r_ha"):
+        state["species_0_"+key] = -np.exp(-aa["r"])
     figures = []
-    monkeypatch.setattr(module, "calculate_state", lambda: legacy)
-    monkeypatch.setattr(module, "load_plasma_state", lambda path: state)
-    monkeypatch.setattr(module, "RECOMPUTE_WITH_OTTER", True)
+    monkeypatch.setattr(module, "TI_EV", 2.)
+    monkeypatch.setattr(module, "solve_plasma_workflow", lambda cfg: {"species_symbols": ["Al"]})
+    monkeypatch.setattr(module, "save_npz_atomic", lambda path, arrays: None)
+    monkeypatch.setattr(module, "build_state_arrays", lambda workflow: state)
     monkeypatch.setattr(module, "save_figure", lambda fig, *a, **kw: figures.append(fig))
     shown = []
     monkeypatch.setattr(plt, "show", lambda: shown.append(
@@ -217,26 +213,49 @@ def test_al_gallery_uses_portable_orbitals_without_transform(orbital_state, monk
     ))
     try:
         module.main()
-        assert len(figures) == 4
+        assert capsys.readouterr().out.splitlines() == [
+            "Results: benchmarks/outputs/al_full_workflow_1ev/"
+        ]
+        assert len(figures) == 5
         assert shown == [figures]
         assert figures[0].axes[0].get_title() == "Unweighted wavefunctions"
         assert figures[1].axes[0].get_title() == "Electronic densities"
-        for figure in figures:
+        for figure in (figures[0], figures[1], figures[3], figures[4]):
             np.testing.assert_array_equal(figure.get_size_inches(), grid_figsize(1, 3))
+        assert figures[2]._suptitle.get_text().startswith("DOS: Al,")
+        bound, cont = figures[2].axes
+        assert bound.get_xscale() == "log" and cont.get_xscale() == "linear"
+        assert bound.get_xlim()[0] > bound.get_xlim()[1] > 0
+        assert cont.get_xlim()[0] == 0
+        assert bound.get_position().x1 == pytest.approx(cont.get_position().x0)
+        levels = arrays["bound_energy_ha"]
+        sticks = [
+            line for line in bound.lines
+            if line.get_transform() == bound.get_xaxis_transform()
+        ]
+        assert len(sticks) == len(bound.texts) == levels.size
+        for energy, line, label in zip(levels, sticks, bound.texts, strict=True):
+            np.testing.assert_array_equal(line.get_xdata(), [-energy, -energy])
+            assert line.get_color() == cont.lines[0].get_color() == "black"
+            assert label.xy[0] == -energy and 0 < label.xy[1] < 1
+            assert label.get_rotation() == 90
+        np.testing.assert_array_equal(cont.lines[0].get_xdata(), arrays["dos_cont_ws_energy_ha"])
+        np.testing.assert_array_equal(cont.lines[0].get_ydata(), arrays["dos_cont_ws"])
+        figures[2].canvas.draw()
         assert figures[0]._suptitle.get_text() == figures[1]._suptitle.get_text()
         assert "T_i" not in figures[0]._suptitle.get_text()
-        assert "T_i=2" in figures[3]._suptitle.get_text()
-        assert [ax.get_title() for ax in figures[2].axes + figures[3].axes] == [
+        assert "T_i=2" in figures[4]._suptitle.get_text()
+        assert [ax.get_title() for ax in figures[3].axes + figures[4].axes] == [
             r"$q(k)=n_{\rm scr}(k)$", r"$V_{ii}(k),\ V_{ei}(k)$", r"$V_{ii}(r),\ V_{ei}(r)$",
             r"$g_{ii}(r)$", r"$S_{ii}(k)$", "Rayleigh weight",
         ]
-        for ax, x, key, limit in ((figures[2].axes[1], transform.k, "vei_k_ha_bohr3", 8.0),
-                                  (figures[2].axes[2], transform.r, "vei_r_ha", 12.0)):
-            np.testing.assert_array_equal(ax.lines[1].get_ydata(), legacy[key][x <= limit])
+        for ax, x, key, limit in ((figures[3].axes[1], transform.k, "v_ei_k", 8.0),
+                                  (figures[3].axes[2], transform.r, "v_ei_r", 12.0)):
+            np.testing.assert_array_equal(ax.lines[1].get_ydata(), state[key][0, x <= limit])
             assert ax.get_yscale() == "symlog"
             assert [text.get_text() for text in ax.get_legend().get_texts()] == [r"$V_{ii}$", r"$V_{ei}$"]
-        weight = np.abs(legacy["n_ion_k_electrons"] + legacy["n_scr_k_electrons"])**2 * legacy["sii_k"]
-        np.testing.assert_array_equal(figures[3].axes[-1].lines[0].get_ydata(), weight[transform.k <= 8.0])
+        weight = np.abs(state["f_k"][0] + state["q_k"][0])**2 * state["sij_k"][0, 0]
+        np.testing.assert_array_equal(figures[4].axes[-1].lines[0].get_ydata(), weight[transform.k <= 8.0])
         np.testing.assert_allclose(
             figures[1].axes[0].lines[1].get_ydata(), 4 * np.pi * aa["r"]**2 * aa["n_ion"],
             atol=1e-14,
@@ -244,3 +263,17 @@ def test_al_gallery_uses_portable_orbitals_without_transform(orbital_state, monk
     finally:
         for figure in figures:
             plt.close(figure)
+
+
+def test_finite_bound_level_table_uses_original_indices_and_occupations():
+    from otter.electronic.orbitals import finite_bound_levels
+
+    state = dict(bound_energy_ha=np.array([[-3., -.2, np.nan], [0., -.1, .4]]),
+                 bound_l_list=np.array([0, 2]), bound_fd=np.arange(6.).reshape(2, 3))
+    levels = finite_bound_levels(state)
+    np.testing.assert_array_equal(levels["bound_l"], [0, 0, 2])
+    np.testing.assert_array_equal(levels["bound_n_index"], [1, 2, 2])
+    np.testing.assert_array_equal(levels["bound_energy_ha"], [-3., -.2, -.1])
+    np.testing.assert_array_equal(levels["bound_fd"], [0., 1., 4.])
+    np.testing.assert_array_equal(levels["bound_occ_deg_fd"], np.zeros(3))
+    assert all(column.size == 0 for column in finite_bound_levels({}).values())

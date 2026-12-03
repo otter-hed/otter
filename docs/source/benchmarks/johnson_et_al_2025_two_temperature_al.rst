@@ -30,7 +30,7 @@ Closure differences remain subject to MD sampling and numerical errors.
 Bridge and plasma-model terminology
 -----------------------------------
 
-The following models are different and must not be treated as synonyms:
+The models in this comparison use the following interactions and closures:
 
 * **HNC:** the bridge function is set to zero, :math:`B(r)=0`.
 * **Otter VMHNC:** the unknown bridge is replaced by a Percus--Yevick hard-
@@ -103,14 +103,16 @@ Reproduce the comparison
 
 Run the downloadable source from :doc:`gen_benchmarks/plot_johnson_et_al_2025_two_temperature_al`::
 
-    poetry run python benchmarks/examples/plot_johnson_et_al_2025_two_temperature_al.py
+    python plot_johnson_et_al_2025_two_temperature_al.py
 
-The default calculates the electronic and ionic states, writes local results
-under ``benchmarks/outputs``, and exports PNG and PDF figures. No precomputed
-Otter NPZ is needed. Literature reference data remain separate inputs.
+The example calculates the closures, reads the twelve Figure 2 reference curves
+and writes PNG and PDF figures. Set ``RUN_SAME_POTENTIAL_MD`` to ``False``
+to plot only HNC and VMHNC. The MD comparison requires LAMMPS and MPI.
 
-The MD curves are also recalculated and require LAMMPS and MPI. Particle
-counts, timesteps, sampling intervals and CPU counts are in the input block.
+To write candidate NPZ files and their validation manifest, run::
+
+    poetry run python tools/recompute_all_data.py --only johnson_al
+
 
 Reference-data notice
 ---------------------
@@ -120,5 +122,5 @@ The files record article panels, units, method labels, and SHA-256 checksums.
 The article does not attach an open-data license to these point sets, so they
 are distributed with attribution and license status ``NOASSERTION`` and are
 not covered by Otter's BSD software license.  See the manifest under
-``benchmarks/reference_data/johnson_et_al_2025_two_temperature_al`` before
+``src/otter/data/reference_data/johnson_et_al_2025_two_temperature_al`` before
 reuse.

@@ -45,6 +45,27 @@ def test_iit_reference_point_rs1_theta1():
     )
 
 
+@pytest.mark.parametrize(
+    "rs, theta, f_xc, gamma",
+    [
+        (1.0, 0.0, -0.5170363153639035, 0.2601966097831972),
+        (5.0, 0.1, -0.11978647319541766, 0.28408763324774056),
+        (0.1, 5.0, -0.9662003665929165, 0.1427665649081068),
+    ],
+)
+def test_iit_against_coupling_integral(rs, theta, f_xc, gamma):
+    # Independent quadrature of Ichimaru et al., Strongly Coupled Plasma
+    # Physics (1987), Eqs. (8)--(13), and a fixed-T density derivative.
+    n = _density_from_rs(rs)
+    temperature = theta * fermi_energy_au(n)
+    assert iit_exchange_correlation_free_energy_per_electron_au(
+        n, temperature
+    ) == pytest.approx(f_xc, abs=2e-13, rel=0)
+    assert chabrier1990_gamma0(n, temperature) == pytest.approx(
+        gamma, abs=1e-8, rel=0
+    )
+
+
 def test_chabrier_gamma_matches_fixed_temperature_density_curvature():
     nbar = _density_from_rs(1.0)
     t_e = 0.7 * fermi_energy_au(nbar)

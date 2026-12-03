@@ -1,16 +1,16 @@
 .. Recorded validation output; presentation only, not solver input.
 
 .. image:: /_static/gallery_results/plot_al_is_sc_comparison/figure_001.svg
-   :alt: Recorded result for plot_al_is_sc_comparison
+   :alt: Ion structure for KS-DFT and Thomas–Fermi electrons with and without correlation feedback.
 
 .. image:: /_static/gallery_results/plot_al_is_sc_comparison/figure_002.svg
-   :alt: Recorded result for plot_al_is_sc_comparison
+   :alt: Aluminium bound energy levels before and after the feedback calculation.
 
 .. image:: /_static/gallery_results/plot_al_is_sc_comparison/figure_003.svg
-   :alt: Recorded result for plot_al_is_sc_comparison
+   :alt: Calculation time and convergence of the outer feedback iterations.
 
-Recorded terminal output
-~~~~~~~~~~~~~~~~~~~~~~~~
+Numerical results
+~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 

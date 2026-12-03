@@ -36,9 +36,13 @@ def test_external_hartree_uses_applied_correlation(monkeypatch, correlation, rou
         n_ext=n_ext.copy(), v_ext=expected_hartree+v_xc_ext,
         v_full=-np.exp(-r)/r, converged=True, stage2_converged=True,
         threshold_state_status="resolved", cont_e_max_final=37.,
+        bound_auto_search={"enabled": True, "capacity_checked": True},
         scf_convergence_steps=cfg.scf_convergence_steps,
         history=[{"cont_e_max": 37.}],
-        meta={"ws_charge_quadrature": "exact_boundary_linear"},
+        meta={"Z": 1, "temperature_ev": 10., "xc_model": cfg.xc_model,
+              "full_resonance_method": "pocket",
+              "ws_charge_quadrature": "exact_boundary_cubic",
+              "cont_free_completion": cfg.cont_free_completion},
     )
     if route == "reuse":
         # A cached/legacy annotation must not override the actual input.

@@ -964,7 +964,7 @@ L 283.251515 70.24
      </g>
     </g>
     <g id="text_14">
-     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="221.73811" y="89.4823" transform="rotate(-0 221.73811 89.4823)">Starrett TF</text>
+     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="221.73811" y="89.4823" transform="rotate(-0 221.73811 89.4823)">Ref. 2013</text>
     </g>
     <g id="line2d_100">
      <path d="M 194.91551 101.1443
@@ -1647,7 +1647,7 @@ L 569.775758 70.24
      </g>
     </g>
     <g id="text_28">
-     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="508.262352" y="89.4823" transform="rotate(-0 508.262352 89.4823)">Starrett TF</text>
+     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="508.262352" y="89.4823" transform="rotate(-0 508.262352 89.4823)">Ref. 2014</text>
     </g>
     <g id="line2d_173">
      <path d="M 481.439752 101.1443
@@ -2291,7 +2291,7 @@ L 856.3 70.24
      </g>
     </g>
     <g id="text_42">
-     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="794.786594" y="89.4823" transform="rotate(-0 794.786594 89.4823)">Starrett TF</text>
+     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="794.786594" y="89.4823" transform="rotate(-0 794.786594 89.4823)">Ref. 2014</text>
     </g>
     <g id="line2d_246">
      <path d="M 767.963994 101.1443
@@ -3058,7 +3058,7 @@ L 283.251515 288.5
      </g>
     </g>
     <g id="text_57">
-     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="221.73811" y="307.7423" transform="rotate(-0 221.73811 307.7423)">Starrett TF</text>
+     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="221.73811" y="307.7423" transform="rotate(-0 221.73811 307.7423)">Ref. 2013</text>
     </g>
     <g id="line2d_337">
      <path d="M 194.91551 319.4043
@@ -3809,7 +3809,7 @@ L 569.775758 288.5
      </g>
     </g>
     <g id="text_71">
-     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="508.262352" y="307.7423" transform="rotate(-0 508.262352 307.7423)">Starrett TF</text>
+     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="508.262352" y="307.7423" transform="rotate(-0 508.262352 307.7423)">Ref. 2014</text>
     </g>
     <g id="line2d_410">
      <path d="M 481.439752 319.4043
@@ -4527,7 +4527,7 @@ L 856.3 288.5
      </g>
     </g>
     <g id="text_85">
-     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="794.786594" y="307.7423" transform="rotate(-0 794.786594 307.7423)">Starrett TF</text>
+     <text style="font-size: 11.662px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: start" x="794.786594" y="307.7423" transform="rotate(-0 794.786594 307.7423)">Ref. 2014</text>
     </g>
     <g id="line2d_483">
      <path d="M 767.963994 319.4043
@@ -4553,7 +4553,6 @@ L 788.955594 335.148
    <text style="font-size: 16.8px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: middle" x="432" y="20.16" transform="rotate(-0 432 20.16)">Single-species ion structure: Otter and Starrett–Saumon references</text>
   </g>
   <g id="text_89">
-   <text style="font-size: 7.5px; font-family: 'Times New Roman', 'STIXGeneral', 'DejaVu Serif', serif; text-anchor: middle" x="432" y="499.101" transform="rotate(-0 432 499.101)">Reference data: Starrett and Saumon (2014), doi:10.1016/j.hedp.2013.12.001.</text>
   </g>
  </g>
  <defs>

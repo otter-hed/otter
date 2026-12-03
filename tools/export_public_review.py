@@ -48,7 +48,7 @@ def in_public_tool_scope(name: str) -> bool:
     private_study = (name.startswith("benchmarks/runners/diagnose_")
                      or name in {"benchmarks/runners/prepare_johnson_panel_d_sc_potential.py",
                                  "benchmarks/runners/compare_recomputed_to_baselines.py"}
-                     or name.startswith("benchmarks/reference_data/Maximilian_et_al_2022_Al_Sii/"))
+                     or name.startswith("src/otter/data/reference_data/Maximilian_et_al_2022_Al_Sii/"))
     return (not name.startswith("applications/") and not private_study
             and (not name.startswith("tools/") or name in PUBLIC_TOOLS)
             and name not in PRIVATE_TESTS)

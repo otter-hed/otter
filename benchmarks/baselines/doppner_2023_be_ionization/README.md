@@ -28,32 +28,21 @@ measured point times, but no radial densities or potentials.
 The adjacent NPZ is pickle-free and checksummed. Source hashes and the
 calculation fingerprint identify its producing code. Digitized literature
 data remain separately attributed under
-`benchmarks/reference_data/doppner_2023_Be_ionization_fig3a`.
+`src/otter/data/reference_data/doppner_2023_Be_ionization_fig3a`.
+
+The published figure and table use the 48-state Otter 0.4.5 scan listed
+under `display_scan` in the manifest. Its ionization and chemical potential
+values retain the precision of the runner's output. The September archive
+above supplies the historical SCF diagnostics.
 
 ## Reproduce from source
 
-From the Otter checkout with its dependencies installed:
+Run the [benchmark example](../../runners/gallery/plot_doppner_2023_be_ionization.py) from the checkout to calculate the ionization curves and save the figure.
 
 ```bash
-export PYTHONPATH=src MPLBACKEND=Agg
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export NUMBA_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
-python -u tools/recompute_all_data.py --only doppner_be_ionization --fresh
+poetry run python benchmarks/runners/gallery/plot_doppner_2023_be_ionization.py
 ```
 
-This runs all 48 full-AA inputs serially. `--fresh` deletes only old candidate
-data in `benchmarks/outputs/doppner_2023_be_ionization/recomputed/`, so back up
-any candidate you want to keep. This baseline is not modified. Omit `--fresh`
-to resume matching checkpoints. Failures produce a nonzero exit status and
-remain recorded alongside the successfully calculated rows.
-
-Plot the new candidate (including explicitly marked partial results) with:
-
-```bash
-OTTER_USE_CANDIDATE_BE_IONIZATION=1 python benchmarks/examples/plot_doppner_2023_be_ionization.py
-```
-
-The solver entry point is
-`benchmarks/runners/regenerate_doppner_2023_be_ionization.py`.
-The [benchmark page source](../../examples/plot_doppner_2023_be_ionization.py)
-includes the reproduction command and calculation-source download.
+To write the full scan diagnostics and per-state checkpoints, run
+`poetry run python benchmarks/runners/regenerate_doppner_2023_be_ionization.py`.
+Add `--resume` to reuse matching checkpoints.

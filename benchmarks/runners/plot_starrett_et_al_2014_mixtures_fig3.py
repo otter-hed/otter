@@ -15,13 +15,13 @@ C. E. Starrett, D. Saumon, J. Daligault, and S. Hamel, Physical Review E
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import os
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import otter.io.files as otter_files
 import otter.plotting as otter_plotting
 
 
@@ -56,15 +56,6 @@ METRIC_FIELDS = (
     "r_peak_model_bohr",
     "g_peak_model",
 )
-
-
-def sha256_file(path: Path) -> str:
-    """Return the SHA-256 digest of *path* without loading it all at once."""
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def load_manifest(
@@ -118,7 +109,7 @@ def verify_state_files(
         (result, str(state[result_checksum_key])),
     )
     for path, checksum in expected:
-        actual = sha256_file(path)
+        actual = otter_files.sha256_file(path)
         if actual != checksum:
             raise RuntimeError(
                 f"Checksum mismatch for {path}: expected {checksum}, got {actual}"
@@ -153,8 +144,7 @@ def load_reference(path: Path) -> dict[str, tuple[np.ndarray, np.ndarray]]:
 
 def load_result(path: Path) -> dict[str, np.ndarray]:
     """Load and normalize one accepted precursor or Otter candidate."""
-    with np.load(path, allow_pickle=False) as archive:
-        result = {key: np.asarray(archive[key]) for key in archive.files}
+    result = otter_files.load_npz(path)
     object_keys = [key for key, value in result.items() if value.dtype.hasobject]
     if object_keys:
         raise TypeError(f"Object arrays are forbidden in {path}: {object_keys}")

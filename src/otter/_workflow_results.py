@@ -1,4 +1,4 @@
-"""Species-axis conventions for assembled workflow results.
+"""Species-axis conventions and recorded electronic-result diagnostics.
 
 These helpers change representation only; native AA and ionic solver outputs
 retain their numerical values. Profile reshaping uses NumPy views.
@@ -6,9 +6,48 @@ retain their numerical values. Profile reshaping uses NumPy views.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any, Mapping
 
 import numpy as np
+
+
+def electronic_result_diagnostics(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy final matching and bound-search evidence without certifying it.
+
+    Direct result fields take precedence over metadata. The separate external
+    solve's status takes precedence for its own input/output matching flags.
+    Missing evidence stays None; an early failed SCF iterate is not a final
+    failure. No acceptance threshold is inferred from a raw map residual.
+    """
+    meta = result.get("meta", {})
+    meta = meta if isinstance(meta, Mapping) else {}
+    keys = (
+        "continuum_matching_window_full_valid",
+        "continuum_matching_window_ext_valid",
+        "continuum_matching_window_ext_output_valid",
+        "final_state_map_error",
+        "bound_basis_mode",
+        "bound_basis_l_list",
+        "bound_basis_n_states_by_l",
+        "bound_basis_saturated",
+        "bound_basis_radial_saturated_l",
+        "bound_basis_angular_saturated",
+        "bound_auto_search",
+    )
+    recorded = {
+        key: result[key] if result.get(key) is not None else meta.get(key)
+        for key in keys
+    }
+    external = result.get("ext_status", {})
+    if isinstance(external, Mapping):
+        for key in (
+            "continuum_matching_window_ext_valid",
+            "continuum_matching_window_ext_output_valid",
+        ):
+            if external.get(key) is not None:
+                recorded[key] = external[key]
+    return deepcopy(recorded)
 
 
 def aa_ion_density(entry: Mapping[str, Any]) -> float:

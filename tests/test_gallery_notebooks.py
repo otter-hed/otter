@@ -1,4 +1,4 @@
-"""Notebook downloads must execute real script files, not copied worker code."""
+"""Gallery downloads run as independent scripts with the installed package."""
 import json
 from pathlib import Path
 import subprocess
@@ -52,7 +52,7 @@ def test_windows_interrupt_targets_only_the_child_process_tree(tmp_path, monkeyp
 
 
 def test_download_rewrite_preserves_python_and_updates_zip(tmp_path):
-    source = tmp_path / "benchmarks/examples/plot_example.py"
+    source = tmp_path / "benchmarks/runners/gallery/plot_example.py"
     source.parent.mkdir(parents=True)
     source.write_text("print('real source')\n")
     srcdir = tmp_path / "docs/source"
@@ -71,28 +71,50 @@ def test_download_rewrite_preserves_python_and_updates_zip(tmp_path):
         assert handle.read(source.name) == source.read_bytes()
         assert handle.read(notebook.name) == notebook.read_bytes()
     nb = json.loads(notebook.read_bytes())
-    assert "run_script(root, 'benchmarks/examples/plot_example.py')" in nb["cells"][1]["source"]
-    assert "ProcessPoolExecutor" not in notebook.read_text()
+    assert nb["cells"][2]["source"].split("\n", 1)[1] == source.read_text()
+    assert "from tools." not in notebook.read_text()
     unchanged = notebook.read_bytes()
     prepare_downloads(app, RuntimeError("build failed"))
     assert notebook.read_bytes() == unchanged
 
 
-@pytest.mark.parametrize("path", sorted((ROOT / "docs/examples").glob("plot_*.py")) +
-                         sorted((ROOT / "benchmarks/examples").glob("plot_*.py")), ids=lambda p: p.stem)
-def test_every_notebook_selects_its_original_script_without_running_it(path, monkeypatch):
-    monkeypatch.chdir(ROOT)
-    called = []
-    monkeypatch.setattr("tools.gallery_notebooks.run_script", lambda root, rel: called.append((root, rel)))
-    payload = json.loads(notebook_bytes(path.relative_to(ROOT).as_posix()))
-    compile(payload["cells"][1]["source"], "<notebook>", "exec")
-    exec(payload["cells"][1]["source"], {"__name__": "__main__"})
-    assert called == [(ROOT, path.relative_to(ROOT).as_posix())]
+@pytest.mark.parametrize("path", sorted((ROOT / "examples/runners").glob("plot_*.py")) +
+                         sorted((ROOT / "benchmarks/runners/gallery").glob("plot_*.py")), ids=lambda p: p.stem)
+def test_download_is_a_single_editable_script(path, tmp_path, monkeypatch):
+    import ast
+    import runpy
+    import shutil
+    monkeypatch.chdir(tmp_path)
+    local = tmp_path / path.name
+    shutil.copyfile(path, local)
+    payload = json.loads(notebook_bytes(local))
+    assert payload["cells"][2]["source"].split("\n", 1)[1] == local.read_text()
+    for node in ast.walk(ast.parse(local.read_text())):
+        if isinstance(node, ast.ImportFrom):
+            assert (node.module or "").split(".")[0] not in {"benchmarks", "tools", "docs"}
+        elif isinstance(node, ast.Import):
+            assert all(alias.name.split(".")[0] not in {"benchmarks", "tools", "docs"}
+                       for alias in node.names)
+    assert "repository_root(" not in local.read_text() and "sys.path.insert(" not in local.read_text()
+    runpy.run_path(str(local), run_name="gallery_test")
+
+
+def test_wheel_includes_all_gallery_reference_inputs():
+    import tomllib
+    from otter.data import REFERENCE_DATA
+
+    package = ROOT / "src/otter"
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    patterns = config["tool"]["setuptools"]["package-data"]["otter"]
+    included = {p for pattern in patterns for p in package.glob(pattern) if p.is_file()}
+    required = {p for p in REFERENCE_DATA.rglob("*") if p.is_file()}
+    assert required and not required.difference(included)
+    assert not any(p.suffix == ".npz" for p in included)
 
 
 def test_starrett_provenance_without_file_or_outside_checkout(monkeypatch, tmp_path):
     from test_compute_first_galleries import load
-    page = load(ROOT / "benchmarks/examples/plot_starrett_saumon_2013_electronic.py", monkeypatch)
+    page = load(ROOT / "benchmarks/runners/starrett_saumon_2013_electronic_records.py", monkeypatch)
     expected = page.producer_source()
     assert len(expected["script_sha256_current"]) == 64
     monkeypatch.delattr(page, "__file__")

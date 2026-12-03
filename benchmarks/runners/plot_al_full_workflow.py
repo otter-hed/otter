@@ -1,12 +1,12 @@
 """Validate the complete Al 8.1 g/cc, 1 eV gallery reference result."""
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import otter.io.files as otter_files
 import otter.numerics.constants as otter_constants
 
 
@@ -14,14 +14,6 @@ ROOT = Path(__file__).resolve().parents[2]
 BASELINE_DIR = ROOT / "benchmarks" / "baselines" / "al_full_workflow_1ev"
 MANIFEST_PATH = BASELINE_DIR / "manifest.json"
 SCHEMA = "otter_al_full_workflow_v2"
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def load_manifest() -> dict[str, Any]:
@@ -60,12 +52,11 @@ def load_state(
         )
         if not isinstance(expected_sha256, str):
             raise ValueError("The Al workflow manifest has no data checksum.")
-        if sha256_file(baseline_path) != expected_sha256:
+        if otter_files.sha256_file(baseline_path) != expected_sha256:
             raise RuntimeError(
                 "Al full-workflow reference-result checksum mismatch."
             )
-    with np.load(baseline_path, allow_pickle=False) as archive:
-        state = {key: np.asarray(archive[key]) for key in archive.files}
+    state = otter_files.load_npz(baseline_path)
     if state["schema_version"].item() != SCHEMA:
         raise ValueError("Unsupported Al full-workflow state schema.")
     for key, value in state.items():

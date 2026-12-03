@@ -1,28 +1,41 @@
 """Plot final KS wavefunctions, ion-orbital densities, and their form factors.
 
 From a source checkout: poetry run python examples/bound_orbitals.py
+
+For a positive-energy radial wave in the same energy normalization used
+for continuum DOS, see examples/continuum_wave.py.
 """
 
 from pathlib import Path
-from time import perf_counter
 
 import matplotlib.pyplot as plt
 import numpy as np
 
-from otter import (
-    PlasmaWorkflowConfig, bound_wavefunctions, ion_orbital_form_factors,
-    solve_plasma_workflow,
-)
+from otter import bound_wavefunctions, ion_orbital_form_factors, run_formula_workflow
 from otter.plotting import grid_figsize, save_figure, style_context
 
-# User inputs. Numerical solver controls retain their defaults.
+# =============================================================================
+# User input
+# =============================================================================
 ELEMENT = "Al"
 RHO_G_CC = 8.1
 TE_EV = 1.0
 TI_EV = TE_EV
+over_write = {}
+
 MULTIPLY_WAVEFUNCTION_BY_FD = False
 SAVE_FIGURES = False
-FIGURE_STEM = Path(__file__).resolve().parents[1] / "outputs/bound_orbitals"
+# =============================================================================
+
+def main():
+    result = run_formula_workflow(
+        ELEMENT, TE_EV, RHO_G_CC, ion_temperature_ev=TI_EV, **over_write
+    )
+    aa = result["electronic"]["species"][0]["result"]
+    fig = plot_orbitals(aa, result["ion"], multiply_fd=MULTIPLY_WAVEFUNCTION_BY_FD)
+    if SAVE_FIGURES:
+        save_figure(fig, Path("outputs/bound_orbitals"))
+    plt.show()
 
 
 def plot_orbitals(aa, ion, *, multiply_fd=False, r_max=5.0, k_max=10.0):
@@ -42,46 +55,34 @@ def plot_orbitals(aa, ion, *, multiply_fd=False, r_max=5.0, k_max=10.0):
     shell_letters = "spdfghiklm"
     with style_context("thesis", palette="bing"):
         fig, axes = plt.subplots(1, 3, figsize=grid_figsize(1, 3), layout="constrained")
-        for i, (l, n) in enumerate(zip(angular, principal)):
-            l, n = int(l), int(n)
-            label = f"{n}{shell_letters[l]}" if l < len(shell_letters) else f"n={n}, l={l}"
-            axes[0].plot(r_wave[wave_mask], (wave_shell * wave[i])[wave_mask], label=label)
+        for i, (ell, n) in enumerate(zip(angular, principal, strict=True)):
+            label = (f"{n}{shell_letters[ell]}" if ell < len(shell_letters)
+                     else f"n={n}, l={ell}")
+            axes[0].plot(
+                r_wave[wave_mask], (wave_shell * wave[i])[wave_mask], label=label
+            )
             axes[1].plot(r[r_mask], (density_shell * density[i])[r_mask], label=label)
             axes[2].plot(k[k_mask], factors[i, k_mask], label=label)
-        axes[1].plot(r[r_mask], (density_shell * total_density)[r_mask], color="black", ls="--", label="Total")
-        axes[2].plot(k[k_mask], factors.sum(axis=0)[k_mask], color="black", ls="--", label="Total")
+        total_style = dict(color="black", ls="--", label="Total")
+        axes[1].plot(r[r_mask], (density_shell * total_density)[r_mask], **total_style)
+        axes[2].plot(k[k_mask], factors.sum(axis=0)[k_mask], **total_style)
+        amplitude = r"f_{\rm FD}R_{nl}(r)" if multiply_fd else r"R_{nl}(r)"
         axes[0].set(xlabel=r"$r$ [$a_B$]", xlim=(-0.25, r_max),
-                    ylabel=(r"$4\pi r^2 f_{\rm FD}R_{nl}(r)$" if multiply_fd else r"$4\pi r^2 R_{nl}(r)$") + r" [$a_B^{1/2}$]",
-                    title="FD-weighted wavefunctions" if multiply_fd else "Unweighted wavefunctions")
+                    ylabel=rf"$4\pi r^2 {amplitude}$" + r" [$a_B^{1/2}$]",
+                    title=("FD-weighted wavefunctions" if multiply_fd
+                           else "Unweighted wavefunctions"))
         axes[1].set(xlabel=r"$r$ [$a_B$]", xlim=(-0.25, r_max),
-                    ylabel=r"$4\pi r^2 n^{\rm ion}_{nl}(r)$ [$a_B^{-1}$]", title="Ion-orbital densities")
+                    ylabel=r"$4\pi r^2 n^{\rm ion}_{nl}(r)$ [$a_B^{-1}$]",
+                    title="Ion-orbital densities")
         axes[2].set(xlabel=r"$k$ [$a_B^{-1}$]", xlim=(0, k_max),
-                    ylabel=r"$f_{nl}(k)=n^{\rm ion}_{nl}(k)$", title="Ion-orbital form factors")
+                    ylabel=r"$f_{nl}(k)=n^{\rm ion}_{nl}(k)$",
+                    title="Ion-orbital form factors")
         for ax in axes[:2]:
             ax.axvline(r_ws, color="0.6", ls="--", lw=1.0, label=r"$R_{\rm WS}$")
         for ax in axes:
             if ax.lines:
                 ax.legend()
     return fig
-
-
-def main():
-    config = PlasmaWorkflowConfig(
-        elements=[ELEMENT], rho_g_cc=RHO_G_CC,
-        temperature_ev=TE_EV, ion_temperature_ev=TI_EV,
-    )
-    start = perf_counter()
-    result = solve_plasma_workflow(config)
-    print(f"Calculation wall time: {perf_counter() - start:.2f} s")
-    aa, ion = result["electronic"]["species"][0]["result"], result["ion"]
-    factors = ion_orbital_form_factors(aa, r=ion["r"], k=ion["k"])
-    print("max |sum(n_ion_nl) - n_ion| =", np.max(np.abs(
-        aa["ion_orbital_density_r"].sum(axis=(0, 1)) - aa["n_ion"])))
-    print("max |sum(f_nl) - f| =", np.max(np.abs(factors.sum(axis=(0, 1)) - ion["f_k"][0])))
-    fig = plot_orbitals(aa, ion, multiply_fd=MULTIPLY_WAVEFUNCTION_BY_FD)
-    if SAVE_FIGURES:
-        print(save_figure(fig, FIGURE_STEM))
-    plt.show()
 
 
 if __name__ == "__main__":

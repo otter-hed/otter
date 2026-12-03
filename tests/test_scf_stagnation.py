@@ -29,9 +29,9 @@ def test_window_decision(scores, expected):
     assert stagnant(history(scores)) is expected
 
 
-def test_small_mixed_updates_do_not_hide_large_unmixed_error():
+def test_map_error_does_not_override_converged_iterate_changes():
     rows = [dict(dn_rel=1e-9, dv_rel=1e-9, err=.1) for _ in range(80)]
-    assert stagnant(rows)
+    assert not stagnant(rows)
     rows[-1]["err"] = np.nan
     assert not stagnant(rows)
     assert not _scf_stagnated(history([10.]*80), dn_tol=None, dv_tol=1e-5, tol=1e-3)

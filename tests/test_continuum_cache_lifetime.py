@@ -63,13 +63,16 @@ def test_internal_cache_released_on_return(monkeypatch, cyclic_gc_disabled, mode
     np.testing.assert_allclose(density, 1.0 + (1.1**3 - 0.1**3) / 3.0, rtol=1e-15)
 
 
+@pytest.mark.parametrize("resonance_search", [False, True])
 @pytest.mark.parametrize("mode", ["simpson", "bisection", "phase-root"])
-def test_internal_cache_released_on_failure(monkeypatch, cyclic_gc_disabled, mode):
+def test_internal_cache_released_on_failure(
+    monkeypatch, cyclic_gc_disabled, mode, resonance_search
+):
     run, references = _stub_integration(monkeypatch, fail_after=6)
     # Do not retain the exception/traceback: those intentionally own active
     # frame locals. Once discarded, no integration closure may keep the cache.
     try:
-        run(adaptive_mode=mode)
+        run(adaptive_mode=mode, resonance_search=resonance_search)
     except RuntimeError as exc:
         assert str(exc) == "synthetic scattering failure"
     else:

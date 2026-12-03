@@ -1,104 +1,53 @@
 """Minimal multicomponent workflow for g_ij(r) and S_ij(k)."""
 
-from __future__ import annotations
-
+from itertools import combinations_with_replacement
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-
 import matplotlib.pyplot as plt
-import numpy as np
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
-from otter.plotting import grid_figsize, save_figure, set_style
 
-# ===========================================
-#            user input parameters
-# -------------------------------------------
-ELEMENTS = ["C", "H", "O"]
-COUNTS = [10, 8, 4]
+from otter import run_formula_workflow
+from otter.plotting import grid_figsize, save_figure, style_context
+
+# =============================================================================
+# User input
+# =============================================================================
+FORMULA = "C10H8O4"
 RHO_G_CC = 1.3
 TE_EV = 8.617333262  # 100 kK
 TI_EV = TE_EV
-electronic_model= "tf" # Thomas-Fermi semiclassical mode, fast
-#electronic_model= "qm" # Kohn-Sham DFT, slow
-# ===========================================
+over_write = {"electronic_model": "tf"}  # Thomas–Fermi electrons for this mixture.
 SAVE_NPZ = False
-OUTPUT_PATH = ROOT / "outputs" / "ch136_state.npz"
 SAVE_FIGURES = False
-FIGURE_STEM = ROOT / "outputs" / "ch136_gij_sij"
-
-
-def _pair_label(species: list[str], i: int, j: int) -> str:
-    return f"{species[i]}-{species[j]}"
-
-
-def _plot_pair_matrices(ion: dict) -> None:
-    species = [str(item) for item in ion["species"]]
-    r = np.asarray(ion["r"], dtype=float)
-    k = np.asarray(ion["k"], dtype=float)
-    gij = np.asarray(ion["gij_r"], dtype=float)
-    sij = np.asarray(ion["sij_k"], dtype=float)
-    n_species = len(species)
-
-    set_style("docs", palette="deep_science")
-    fig, axes = plt.subplots(
-        1,
-        2,
-        figsize=grid_figsize(1, 2),
-        constrained_layout=True,
-    )
-    ax_g, ax_s = axes
-    for i in range(n_species):
-        for j in range(i, n_species):
-            label = _pair_label(species, i, j)
-            ax_g.plot(r, gij[i, j], label=label)
-            ax_s.plot(k, sij[i, j], label=label)
-
-    ax_g.set_xlabel("r [Bohr]")
-    ax_g.set_ylabel("g_ij(r)")
-    ax_g.set_xlim(-0.5, 20.0)
-    ax_g.legend()
-
-    ax_s.set_xlabel("k [1/Bohr]")
-    ax_s.set_ylabel("S_ij(k)")
-    ax_s.set_xlim(0.0, 20.0)
-    ax_s.legend()
-    if SAVE_FIGURES:
-        paths = save_figure(fig, FIGURE_STEM)
-        print(
-            "saved figures "
-            + ", ".join(str(path) for path in paths.values())
-        )
-    plt.show()
-
+# =============================================================================
 
 def main() -> None:
-    cfg = PlasmaWorkflowConfig(
-        elements=ELEMENTS,
-        counts=COUNTS,
-        temperature_ev=TE_EV,
-        rho_g_cc=RHO_G_CC,
-        ion_temperature_ev=TI_EV,
-        save_state_npz=SAVE_NPZ,
-        save_state_path=OUTPUT_PATH,
-        electronic_model= electronic_model,
+    options = {
+        "save_state_npz": SAVE_NPZ,
+        "save_state_path": Path("outputs/mixture_state.npz"),
+    }
+    result = run_formula_workflow(
+        FORMULA, TE_EV, RHO_G_CC, ion_temperature_ev=TI_EV, **(options | over_write)
     )
-    result = solve_plasma_workflow(cfg)
     ion = result["ion"]
-
-    mix_meta = result["electronic"]["result"].get("meta", {})
-    print(
-        "mixture root "
-        f"success={mix_meta.get('root_success')} "
-        f"nfev={mix_meta.get('root_nfev')} "
-        f"max|dmu|={float(mix_meta.get('mu_residual_max_ha', np.nan)):.3e} Ha "
-        f"method={mix_meta.get('root_method')}"
-    )
-
-    _plot_pair_matrices(ion)
-
-    if SAVE_NPZ:
-        print(f"saved {result['saved_paths']['state_npz']}")
+    species = ion["species"]
+    with style_context("thesis", palette="bing"):
+        fig, (ax_g, ax_s) = plt.subplots(
+            1, 2, figsize=grid_figsize(1, 2), layout="constrained"
+        )
+        for i, j in combinations_with_replacement(range(len(species)), 2):
+            label = f"{species[i]}-{species[j]}"
+            ax_g.plot(ion["r"], ion["gij_r"][i, j], label=label)
+            ax_s.plot(ion["k"], ion["sij_k"][i, j], label=label)
+        ax_g.set(xlabel=r"$r\,[a_B]$", ylabel=r"$g_{ij}(r)$", xlim=(-0.5, 20.0))
+        ax_s.set(xlabel=r"$k\,[a_B^{-1}]$", ylabel=r"$S_{ij}(k)$", xlim=(0.0, 20.0))
+        for ax in (ax_g, ax_s):
+            ax.legend()
+        if SAVE_FIGURES:
+            paths = save_figure(fig, Path("outputs/mixture_gij_sij"))
+            print("Saved figures", *paths.values())
+    if path := result.get("saved_paths", {}).get("state_npz"):
+        print("Saved", path)
+    plt.show()
 
 
 if __name__ == "__main__":

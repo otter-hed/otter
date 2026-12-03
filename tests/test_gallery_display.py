@@ -10,18 +10,20 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXED_PAGES = (
-    "docs/examples/plot_al_full_workflow.py",
-    "docs/examples/plot_al_is_sc_comparison.py",
-    "docs/examples/plot_al_qm_tf.py",
-    "docs/examples/plot_carbon_lfc_sensitivity.py",
-    "docs/examples/plot_ch136_mixture_workflow.py",
-    "benchmarks/examples/plot_argha_roy_carbon_sii.py",
-    "benchmarks/examples/plot_bethkenhagen_et_al_2020_carbon_ionization.py",
-    "benchmarks/examples/plot_ch2_hnc_md.py",
-    "benchmarks/examples/plot_ion_structure_library.py",
-    "benchmarks/examples/plot_johnson_et_al_2025_two_temperature_al.py",
-    "benchmarks/examples/plot_schorner_et_al_2022_al_sii.py",
-    "benchmarks/examples/plot_starrett_et_al_2014_mixtures_fig3.py",
+    "benchmarks/runners/gallery/plot_carbon_resonance_dos.py",
+    "examples/runners/plot_iron_resonance_dos.py",
+    "examples/runners/plot_al_full_workflow.py",
+    "examples/runners/plot_al_is_sc_comparison.py",
+    "examples/runners/plot_al_qm_tf.py",
+    "examples/runners/plot_carbon_lfc_sensitivity.py",
+    "examples/runners/plot_ch136_mixture_workflow.py",
+    "benchmarks/runners/gallery/plot_argha_roy_carbon_sii.py",
+    "benchmarks/runners/gallery/plot_bethkenhagen_et_al_2020_carbon_ionization.py",
+    "benchmarks/runners/gallery/plot_ch2_hnc_md.py",
+    "benchmarks/runners/gallery/plot_ion_structure_library.py",
+    "benchmarks/runners/gallery/plot_johnson_et_al_2025_two_temperature_al.py",
+    "benchmarks/runners/gallery/plot_schorner_et_al_2022_al_sii.py",
+    "benchmarks/runners/gallery/plot_starrett_et_al_2014_mixtures_fig3.py",
 )
 
 
@@ -60,7 +62,7 @@ def test_gallery_delegates_display_for_each_backend(path, backend):
 
 
 def test_examples_do_not_filter_or_force_matplotlib_backends():
-    for directory in ("examples", "docs/examples", "benchmarks/examples"):
+    for directory in ("examples", "examples/runners", "benchmarks/runners/gallery"):
         for path in (ROOT / directory).glob("*.py"):
             tree = ast.parse(path.read_text())
             assert not any(is_pyplot_call(node, name)

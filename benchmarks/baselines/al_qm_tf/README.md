@@ -26,5 +26,4 @@ recompute the metrics with:
 python benchmarks/runners/plot_al_qm_tf.py
 ```
 
-Set `USE_PRECOMPUTED_DATA = False` in that runner to stage a fresh candidate
-under `benchmarks/outputs`; it never overwrites this accepted package.
+Run `python examples/runners/plot_al_qm_tf.py` to calculate all eight QM/TF states.

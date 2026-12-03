@@ -49,8 +49,8 @@ def digest(path):
 
 def capture(root: Path, build: Path, destination: Path):
     records = {}
-    for source_dir, html_dir in (("docs/examples", "gen_examples"),
-                                 ("benchmarks/examples", "benchmarks/gen_benchmarks")):
+    for source_dir, html_dir in (("examples/runners", "gen_examples"),
+                                 ("benchmarks/runners/gallery", "benchmarks/gen_benchmarks")):
         for source in sorted((root / source_dir).glob("plot_*.py")):
             page = build / html_dir / (source.stem + ".html")
             html = page.read_text()

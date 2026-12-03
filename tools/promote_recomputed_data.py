@@ -1,6 +1,6 @@
 """Promote one complete set of recomputed Otter data into the baselines.
 
-The expensive producers write below ``benchmarks/outputs``.  This maintainer
+The benchmark runners write to ``benchmarks/outputs``.  This maintainer
 tool validates the complete candidate set, atomically replaces only the
 project-generated baseline NPZ files, refreshes their checksums and numerical
 diagnostics, and removes the candidate directories.  Literature reference
@@ -633,7 +633,7 @@ def _refresh_starrett_single_species_rmse(
 ) -> None:
     """Recompute recorded RMSE values from each newly promoted curve."""
     reference_dir = (
-        ROOT / "benchmarks" / "reference_data" / "starrett_single_species_2013_2014"
+        ROOT / "src" / "otter" / "data" / "reference_data" / "starrett_single_species_2013_2014"
     )
     reference_manifest = json.loads(
         (reference_dir / "manifest.json").read_text(encoding="utf-8")
@@ -972,7 +972,7 @@ def _refresh_producer_metadata(manifest: dict[str, Any]) -> None:
         producer["script_sha256"] = digest
     if (
         "current_controller_sha256" in producer
-        or str(relative).startswith("benchmarks/examples/")
+        or str(relative).startswith(("benchmarks/examples/", "benchmarks/runners/gallery/"))
     ):
         producer["current_controller_sha256"] = digest
 

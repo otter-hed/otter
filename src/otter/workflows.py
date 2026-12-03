@@ -30,12 +30,7 @@ from otter._version import __version__
 from otter._workflow_results import electronic_species_vectors, ionic_species_axes
 from otter.numerics.grids import create_linear_grid
 from otter.data.elements import element as element_info
-from otter.literature import (
-    CitationMixin,
-    citation_keys_for_chi0_model,
-    citation_keys_for_lfc_model,
-    citation_keys_for_xc_model,
-)
+from otter.literature import CitationMixin
 from otter.ionic import (
     QOZPotentialOptions,
     QOZResponseOptions,
@@ -360,6 +355,16 @@ def _electronic_convergence_issues(
             "stage2_unconverged": "full AA stage-2 unconverged",
             "mu_nonfinite": "non-finite electron chemical potential",
             "threshold_state_unresolved": "unresolved threshold bound state",
+            "full_matching_invalid": (
+                "invalid continuum matching window on the returned full potential"
+            ),
+            "external_matching_invalid": (
+                "invalid continuum matching window on the external "
+                "density's input potential"
+            ),
+            "bound_basis_saturated": (
+                "bound-state search reached its capacity; enlarge the bound basis"
+            ),
             "diffuse_threshold_requires_full_b3": (
                 "diffuse threshold state requires a self-consistent "
                 "b3_tail_target='full' calculation"
@@ -447,14 +452,14 @@ class PlasmaWorkflowConfig(CitationMixin):
     temperature_ev
         Electron temperature in eV.
     rho_g_cc
-        Mass density in g/cc.
+        Mass density in g/cm³.
     ion_temperature_ev
         Optional ion temperature in eV. When provided, the workflow continues
         from AA/full+ext to the QOZ/HNC ion-structure stage.
     aa_overrides
-        Optional single-AA controls. These are forwarded unchanged; the
-        workflow does not modify AA defaults unless the user explicitly
-        requests it here.
+        Average-atom options, for example ``{"ext_initial_potential": "tf"}``.
+        See :class:`otter.electronic.FullExternalConfig` and
+        :doc:`/user_guide/quantum_defaults` for names, units and defaults.
     species_overrides
         Optional per-species AA overrides for mixture runs.
     species_parallel_jobs
@@ -465,7 +470,8 @@ class PlasmaWorkflowConfig(CitationMixin):
         unconverged common-mu state is rejected before QOZ/HNC.
     allow_unconverged_aa
         Permit explicit diagnostic ion-structure continuation from a failed
-        final full or external AA stage. The production default rejects it.
+        final full/external stage or a failed matching/capacity check.
+        The production default rejects these inputs.
     qoz_screening_charge_rel_tol
         Maximum relative mismatch between the raw finite-box screening charge
         and the pseudoatom partition before QOZ/HNC. Scalar QOZ
@@ -778,22 +784,30 @@ class PlasmaWorkflowConfig(CitationMixin):
     @property
     def citation_keys(self) -> tuple[str, ...]:
         """Primary papers for the selected electronic and QOZ models."""
-        keys = [
-            "StarrettSaumon2014",
-            "StarrettEtAl2014",
-            *citation_keys_for_xc_model(self.xc_model),
-            *citation_keys_for_chi0_model(self.qoz_response_chi0_model),
-            *citation_keys_for_lfc_model(self.qoz_response_lfc_model),
-        ]
+        symbols, counts = resolve_plasma_composition(
+            formula=self.formula, elements=self.elements, counts=self.counts,
+            number_fraction=self.number_fraction,
+        )
+        electronic = _electronic_config(self, symbols=symbols, counts=counts)
+        if self.ion_temperature_ev is None:
+            return electronic.citation_keys
+        response = QOZResponseOptions(
+            chi0_model=self.qoz_response_chi0_model,
+            lfc_model=self.qoz_response_lfc_model,
+        )
+        keys = [*electronic.citation_keys, *response.citation_keys]
         if str(self.hnc_bridge_model) == "rosenfeld_ashcroft":
             keys.extend(
                 (
                     "RosenfeldAshcroft1979",
-                    "LadoFoilesAshcroft1983",
+                    "Rosenfeld1986",
                     "Faussurier2004",
                     "Wertheim1963",
                     "Thiele1963",
                     "CarnahanStarling1969",
+                    "Henderson2009",
+                    "SmithHenderson1970",
+                    "LuccoCastelloTolias2021",
                 )
             )
         return tuple(dict.fromkeys(keys))
@@ -803,13 +817,13 @@ class PlasmaWorkflowConfig(CitationMixin):
         return solve_plasma_workflow(self)
 
 
-def _solve_electronic_structure(
+def _electronic_config(
     cfg: PlasmaWorkflowConfig,
     *,
     symbols: list[str],
     counts: list[float],
-) -> tuple[str, dict[str, Any]]:
-    """Dispatch one unified formula state to single-AA or mixture AA."""
+) -> FullExternalConfig | MixtureConfig:
+    """Resolve the same AA options for the solver and its cited methods."""
     aa_overrides = dict(cfg.aa_overrides)
     configured_model = aa_overrides.pop("electronic_model", None)
     if configured_model is not None:
@@ -859,7 +873,7 @@ def _solve_electronic_structure(
     aa_overrides["gga_core_mode"] = str(cfg.gga_core_mode)
     aa_overrides["gga_core_zr"] = float(cfg.gga_core_zr)
     if len(symbols) == 1:
-        cfg_single = FullExternalConfig(
+        return FullExternalConfig(
             element=str(symbols[0]),
             temperature_ev=float(cfg.temperature_ev),
             rho_g_cc=float(cfg.rho_g_cc),
@@ -873,9 +887,8 @@ def _solve_electronic_structure(
             save_suffix=str(cfg.save_suffix),
             **aa_overrides,
         )
-        return "single_species", solve_full_then_external(cfg_single)
 
-    cfg_mix = MixtureConfig(
+    return MixtureConfig(
         species=list(symbols),
         counts=[float(val) for val in counts],
         temperature_ev=float(cfg.temperature_ev),
@@ -909,7 +922,15 @@ def _solve_electronic_structure(
         save_common_linear_grid=bool(cfg.save_common_linear_grid),
         save_linear_n_points=int(cfg.save_linear_n_points),
     )
-    return "mixture", solve_mixture_full_then_ext(cfg_mix)
+
+
+def _solve_electronic_structure(
+    cfg: PlasmaWorkflowConfig, *, symbols: list[str], counts: list[float],
+) -> tuple[str, dict[str, Any]]:
+    config = _electronic_config(cfg, symbols=symbols, counts=counts)
+    if isinstance(config, MixtureConfig):
+        return "mixture", solve_mixture_full_then_ext(config)
+    return "single_species", solve_full_then_external(config)
 
 
 def _screening_density_for_qoz(
@@ -1999,7 +2020,7 @@ def _validate_electronic_for_ion_structure(
     )
     if convergence_issues and not bool(cfg.allow_unconverged_aa):
         raise RuntimeError(
-            "Refusing to continue unconverged electronic structure into QOZ/HNC: "
+            "Refusing to continue an unqualified electronic state into QOZ/HNC: "
             + "; ".join(convergence_issues)
             + ". Set allow_unconverged_aa=True only for an explicit diagnostic continuation."
         )
@@ -2071,7 +2092,7 @@ def continue_plasma_workflow_from_electronic_result(
         workflow electronic stage.
     multicomponent_preparation
         Optional reusable QOZ preparation returned by
-        :func:`prepare_multicomponent_ion_structure_from_electronic_result`.
+        :func:`otter.workflows.prepare_multicomponent_ion_structure_from_electronic_result`.
         It skips all ion-temperature-independent QOZ work; HNC is still solved
         independently at the requested ``T_i``.
 

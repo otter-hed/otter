@@ -1,0 +1,32 @@
+# Johnson et al. (2025), Fig. 2: NVT equilibration and NVE RDF sampling.
+units           metal
+dimension       3
+boundary        p p p
+atom_style      atomic
+
+lattice         fcc {lattice_angstrom:.12f}
+region          box block 0 {cells_per_axis} 0 {cells_per_axis} 0 {cells_per_axis} units lattice
+create_box      1 box
+create_atoms    1 box
+mass            1 {mass_u:.10f}
+
+pair_style      table linear {table_points}
+pair_coeff      1 1 pair.table PAIR {cutoff_angstrom:.12f}
+neighbor        2.0 bin
+neigh_modify    delay 0 every 1 check yes
+
+velocity        all create {temperature_k:.8f} {seed} mom yes rot no dist gaussian
+timestep        {timestep_ps:.12e}
+thermo          1000
+thermo_style    custom step temp pe ke etotal press density
+thermo_modify   flush yes
+
+fix             thermostat all nvt temp {temperature_k:.8f} {temperature_k:.8f} {thermostat_damp_ps:.12e}
+run             {equilibration_steps}
+unfix           thermostat
+
+reset_timestep  0
+fix             integrator all nve
+compute         gr all rdf {rdf_bins} 1 1
+fix             rdf all ave/time {rdf_every} 50 {rdf_block_steps} c_gr[*] mode vector ave one file rdf_blocks.dat
+run             {production_steps}

@@ -308,6 +308,8 @@ class ThomasFermiConfig(CitationMixin):
     save_data: bool = False
     save_output_dir: str | Path = "outputs"
     save_suffix: str = ""
+    # Only set when TF prepares a starting potential for a PBE orbital solve.
+    _uniform_seed_xc: bool = False
 
     def __post_init__(self) -> None:
         self.gga_core_mode = str(self.gga_core_mode).strip().lower()
@@ -354,6 +356,8 @@ class ThomasFermiConfig(CitationMixin):
         """Primary papers for the TF pseudoatom and selected XC model."""
         return (
             "StarrettSaumon2014",
+            "StarrettEtAl2019",
+            "Eyert1996",
             *citation_keys_for_xc_model(self.xc_model),
         )
 
@@ -610,8 +614,9 @@ def _eyert_update(
     """
     Apply the short-history Eyert/Anderson update used by the KS-AA solver.
 
-    See V. Eyert, J. Comput. Phys. 124, 271 (1996), and Eqs. (59)--(63)
-    of Starrett et al., Comput. Phys. Commun. 235, 50 (2019).
+    The history update follows :cite:t:`Eyert1996` in the average-atom form
+    of :cite:t:`StarrettEtAl2019`, Eqs. (59)–(63). The TF solver adds a
+    constant diagonal ridge to its radial Gram matrix.
     """
     x_in = np.asarray(x_in, dtype=float)
     f_now = np.asarray(x_out, dtype=float) - x_in
@@ -707,6 +712,7 @@ def _solve_full(
             g_ii,
             float(z_nuc),
             xc_model=cfg.xc_model,
+            uniform_xc=cfg._uniform_seed_xc,
             ion_sphere_radius=analytic_ion_sphere_radius,
             gga_core_mode=cfg.gga_core_mode,
             gga_core_zr=cfg.gga_core_zr,
@@ -806,6 +812,7 @@ def _solve_full(
             g_ii,
             float(z_nuc),
             xc_model=cfg.xc_model,
+            uniform_xc=cfg._uniform_seed_xc,
             ion_sphere_radius=analytic_ion_sphere_radius,
             gga_core_mode=cfg.gga_core_mode,
             gga_core_zr=cfg.gga_core_zr,
@@ -891,6 +898,7 @@ def _solve_external(
             float(n0),
             g_ii,
             xc_model=cfg.xc_model,
+            uniform_xc=cfg._uniform_seed_xc,
             ion_sphere_radius=analytic_ion_sphere_radius,
             nuclear_charge=float(z_nuc),
             gga_core_mode=cfg.gga_core_mode,
@@ -918,6 +926,7 @@ def _solve_external(
             float(n0),
             g_ii,
             xc_model=cfg.xc_model,
+            uniform_xc=cfg._uniform_seed_xc,
             ion_sphere_radius=analytic_ion_sphere_radius,
             nuclear_charge=float(z_nuc),
             gga_core_mode=cfg.gga_core_mode,
@@ -986,6 +995,7 @@ def _solve_external(
             float(n0),
             g_ii,
             xc_model=cfg.xc_model,
+            uniform_xc=cfg._uniform_seed_xc,
             ion_sphere_radius=analytic_ion_sphere_radius,
             nuclear_charge=float(z_nuc),
             gga_core_mode=cfg.gga_core_mode,
@@ -1146,7 +1156,7 @@ def solve_thomas_fermi_full_then_external(
 
     n0_arr = np.full_like(r, float(n0))
     v_nuc = -float(z_nuc) / r
-    gga_core_radius = resolve_gga_core_radius(
+    gga_core_radius = None if cfg._uniform_seed_xc else resolve_gga_core_radius(
         cfg.xc_model,
         nuclear_charge=float(z_nuc),
         mode=cfg.gga_core_mode,
@@ -1158,11 +1168,13 @@ def solve_thomas_fermi_full_then_external(
         model=cfg.xc_model,
         r=r,
         gga_core_radius_bohr=gga_core_radius,
+        uniform_density=cfg._uniform_seed_xc,
     ) - xc_potential(
         n0_arr,
         model=cfg.xc_model,
         r=r,
         gga_core_radius_bohr=gga_core_radius,
+        uniform_density=cfg._uniform_seed_xc,
     )
     v_h = np.asarray(v_full - v_nuc - v_xc - v_corr_full, dtype=float)
     v_xc_ext = xc_potential(
@@ -1170,11 +1182,13 @@ def solve_thomas_fermi_full_then_external(
         model=cfg.xc_model,
         r=r,
         gga_core_radius_bohr=gga_core_radius,
+        uniform_density=cfg._uniform_seed_xc,
     ) - xc_potential(
         n0_arr,
         model=cfg.xc_model,
         r=r,
         gga_core_radius_bohr=gga_core_radius,
+        uniform_density=cfg._uniform_seed_xc,
     )
     v_h_ext = np.asarray(v_ext - v_xc_ext - v_corr_ext, dtype=float)
     core_diagnostics = radial_core_diagnostics(
@@ -1188,6 +1202,7 @@ def solve_thomas_fermi_full_then_external(
     xc_provenance_record = xc_provenance(cfg.xc_model)
     meta = {
         "element": str(elem.symbol),
+        "citation_keys": cfg.citation_keys,
         "Z": int(z_nuc),
         "atomic_mass": float(elem.atomic_mass),
         "rho_g_cc": float(cfg.rho_g_cc),

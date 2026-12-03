@@ -31,10 +31,12 @@ from otter.electronic.ks_dft import (
     _enforce_source_charge_closure,
     _guard_continuum_potential_mix,
     _rebuild_continuum_on_full_grid,
+    _resolve_g_ii_profile,
     _resolve_iteration_continuum_l_max,
     _source_electron_charge_target,
     _split_continuum_params_for_full_ext,
     _ion_level_weight,
+    _scf_changes_converged,
     _validate_scf_convergence_steps,
     solve_ks_dft_is,
 )
@@ -61,6 +63,7 @@ from otter.electronic.potential import (
     effective_potential_full,
 )
 from otter.electronic.xc import (
+    _is_pbe,
     radial_core_diagnostics,
     resolve_gga_core_radius,
     xc_potential,
@@ -70,10 +73,30 @@ from otter.literature import CitationMixin, citation_keys_for_xc_model
 from otter.electronic.solvers.bound import solve_bound_states_sparse_numerov
 
 
+def _normalize_b3_model(model: str, field_name: str) -> str:
+    choices = (
+        "five_column",
+        "three_column",
+        "starrett",
+        "response_linear",
+        "full",
+        "auto",
+        "a_only",
+        "five",
+        "response_five",
+        "response_pole",
+    )
+    value = str(model).strip().lower()
+    if value not in choices:
+        raise ValueError(f"{field_name} must be one of {', '.join(choices)}.")
+    aliases = {"five_column": "response_linear", "starrett": "three_column"}
+    return aliases.get(value, value)
+
+
 def _default_b3_geometry_from_density(rho_g_cc: float) -> tuple[float, float, float]:
     """Return the density-independent A3/B3 radius multipliers."""
     rho = float(rho_g_cc)
-    return 7.0, 5.0, 4.0
+    return 7.0, 6.5, 5.5
 
 
 def _resolve_outer_geometry(cfg: "FullExternalConfig", *, r_ws: float) -> dict[str, float | None]:
@@ -494,13 +517,12 @@ def _auto_bound_basis_from_z(
 
     Notes
     -----
-    The selection follows the standard aufbau filling order up to 7p, which is
-    sufficient for Z <= 118. For each occupied angular momentum l we count the
-    number of occupied subshells n and then add a small buffer ``n_pad`` so the
-    bound solver also covers the first unoccupied state of that l channel. We
-    additionally include ``l_pad`` extra angular channels above the highest
-    occupied l; higher-l channels are then pruned cheaply by the sparse bound
-    solver as soon as their lowest state becomes non-bound.
+    The Aufbau sequence through 7p sets the initial basis for Z <= 118.
+    For each occupied angular momentum channel in the neutral-atom reference,
+    the initial radial basis contains one state per occupied subshell plus
+    ``n_pad`` additional states. The angular basis extends ``l_pad`` channels
+    beyond the highest occupied l.
+
     """
     remaining = max(int(z_nuc), 0)
     occupied_shell_count: dict[int, int] = {}
@@ -645,7 +667,20 @@ class FullExternalConfig(CitationMixin):
     -----------------------
     - element: atomic number (e.g. 13) or symbol (e.g. "Al")
     - temperature_ev: electron temperature in eV
-    - rho_g_cc: mass density in g/cc
+    - rho_g_cc: mass density in g/cm³
+
+    Pass these options directly here or through ``PlasmaWorkflowConfig.aa_overrides``.
+    See :doc:`/user_guide/quantum_defaults` for the full and external defaults.
+
+    Automatic bound search
+    ----------------------
+    In automatic QM mode, ``bound_auto_expand=True`` enlarges the shell-based
+    initial capacities before occupations on each SCF potential. Manual bases
+    remain fixed. ``bound_auto_max_states`` (radial slots per l) and
+    ``bound_auto_l_max`` (highest l) are safety limits, not convergence
+    tolerances; exhausting a limit raises an error. Actual capacities and
+    expansion records are returned in the result and metadata. This checks
+    the finite-box spectrum, independently of grid and threshold convergence.
     """
 
     # ----- Minimal required state -----
@@ -654,13 +689,17 @@ class FullExternalConfig(CitationMixin):
     temperature_ev: float
     # Electron temperature Te in eV (converted internally to Hartree).
     rho_g_cc: float
-    # Mass density in g/cc.
+    # Mass density in g/cm³.
     electronic_model: str = "qm"
     # Electronic-structure approximation. ``"qm"`` uses the orbital KS-AA
     # solver; ``"tf"`` uses the finite-temperature Thomas--Fermi full/external
     # construction of Starrett and Saumon, HEDP 10, 35--42 (2014), Eqs. (2)--(11).
     xc_model: str = "dirac"
     # Exchange-correlation model: dirac, pbe, an LDA alias, or libxc:<names>.
+    initial_potential: str = field(default="tf", kw_only=True)
+    # Full-system quantum start; supplied full potentials and states take precedence.
+    ext_initial_potential: str = field(default="zero", kw_only=True)
+    # Starting potential for the separate fixed-mu quantum SCF: zero or screened TF.
     gga_core_mode: str = "finite"
     # ``finite`` regularizes the nuclear GGA core; ``strict`` keeps raw GGA.
     gga_core_zr: float = 0.05
@@ -684,11 +723,9 @@ class FullExternalConfig(CitationMixin):
     # interpolated onto the target grid, which is the safe path for density or
     # temperature scans where r_max changes between neighboring states.
     v_ext_init: np.ndarray | None = None
-    # Optional initial guess for the external effective potential on the target
-    # radial grid.
+    # Optional starting profile for the external TF preparation on the target grid.
     v_ext_init_r: np.ndarray | None = None
-    # Optional source radial grid for v_ext_init. Kept for API symmetry and
-    # future external-branch continuation workflows.
+    # Optional source radial grid for the external preparation potential.
     v_corr_full: np.ndarray | None = None
     # Experimental additive full-system correlation potential on the target
     # grid, or on v_corr_full_r when provided.  This is intended for SC/QTCP
@@ -726,7 +763,7 @@ class FullExternalConfig(CitationMixin):
     continuation_scf_mix: float | None = 0.3
     # Full-SCF mix parameter for direct stage-2 continuation starts. This is
     # deliberately applied only when a continuation V_eff initializes stage-2;
-    # cold-start and stage-1 remain on the conservative scf_mix default.
+    # cold-start and stage-1 use scf_mix.
 
     # ----- Radial domain + SCF staging -----
     rmax_mult: float = 15.0
@@ -831,6 +868,11 @@ class FullExternalConfig(CitationMixin):
     # Extra radial states added to each occupied l channel in auto mode.
     bound_auto_l_pad: int = 1
     # Extra angular channels above the highest occupied l in auto mode.
+    bound_auto_expand: bool = field(default=True, kw_only=True)
+    # Grow the element-based initial search until its finite-box edges are open.
+    bound_auto_max_states: int = field(default=128, kw_only=True)
+    bound_auto_l_max: int = field(default=128, kw_only=True)
+    # Hard safety limits; exhaustion raises instead of accepting missing levels.
 
     # ----- Continuum energy integration -----
     cont_energy_mode: str = "adaptive"
@@ -838,11 +880,13 @@ class FullExternalConfig(CitationMixin):
     cont_adaptive_mode_stage1: str = "bisection"
     # Adaptive mode for stage-1 full solve.
     cont_adaptive_mode_stage2: str = "simpson"
-    # Adaptive mode for stage-2 full solve. Keep the published/validated
-    # workflow on global Simpson refinement by default; phase-shift-localized
-    # bisection remains available as an optional experimental mode.
+    # Explicit phase-root selects the independent full-system comparison method.
     cont_n_e_base: int = 100
     # Number of initial energy grid points before adaptive refinement.
+    cont_resonance_search: bool = field(default=True, kw_only=True)
+    # In adaptive QM, correct Simpson panels in confirmed full-system peak windows.
+    scf_resonance_retry_tf: bool = field(default=True, kw_only=True)
+    # Retry a rejected cold-start peak window once from a self-consistent TF seed.
     cont_e_tol: float = 2e-3
     # Adaptive refinement tolerance in energy integration.
     cont_e_max_depth: int = 10
@@ -932,8 +976,11 @@ class FullExternalConfig(CitationMixin):
     cont_b3_density_domain: bool = True
     cont_partial_wave_tol: float = 1.0e-7
     # Add the omitted free angular density after native truncation checks.
-    # This diagnostic leaves angular selection, radii and B3 unchanged.
-    cont_free_completion: bool = field(default=False, kw_only=True)
+    # None enables completion for QM and leaves TF unchanged. Angular
+    # selection, radii and B3 are independent of this setting.
+    cont_free_completion: bool | None = field(default=None, kw_only=True)
+    # Zero retains the legacy origin initializer; sixteen selects a short series.
+    cont_origin_points: int = field(default=0, kw_only=True)
     # l-cap policy for continuum partial-wave summation. "match" is the
     # validated default: the actual per-energy l_cap(E) is set by the A3
     # matching window rather than by the full simulation box.
@@ -954,7 +1001,7 @@ class FullExternalConfig(CitationMixin):
     cont_match_min_points: int = 16
     # Minimum points required in match window.
     cont_match_r_cut_frac: float = 0.85
-    # Right-edge cutoff of match window as fraction of r_max.
+    # Left edge of the match window as a fraction of the continuum solve radius.
     cont_match_width_frac: float = 0.15
     # Match-window width as fraction of r_max.
 
@@ -977,7 +1024,7 @@ class FullExternalConfig(CitationMixin):
     # external system has no bound states, so its total density is n_cont.
     b3_tail_fit_points: int = 20
     # Number of fit samples used by the B3 least-squares handoff.
-    b3_tail_local_fit_width_mult: float | None = 0.064
+    b3_tail_local_fit_width_mult: float | None = 0.6
     # Physical width of the local B3 matching stencil in units of R_ws.
     # A fixed point count alone changes the fitted radial interval when
     # n_points changes.  None retains that legacy, grid-dependent behavior.
@@ -992,12 +1039,25 @@ class FullExternalConfig(CitationMixin):
     #                 b3_tail_local_fit_width_mult=None)
     b3_tail_blend_points: int = 10
     # Number of smoothing samples around the A3 -> B3 splice.
-    b3_tail_model: str = "full"
+    b3_tail_model: str = "five_column"
     # Tail model choice:
-    #   "full"   -> always use the full B3 oscillatory ansatz (default)
+    #   "five_column" -> alias for the default response_linear fit
+    #   "three_column" -> Starrett B3 with the same mixer preconditioner
+    #   "starrett" -> compatibility alias for three_column
+    #   "full" -> legacy three-column B3 without mixer preconditioning
+    #   "five" -> five-column form without a prescribed response
+    #   "response_linear" -> five columns with linear local Fermi response (default)
+    #   "response_five" -> five columns with the local Fermi response
+    #   "response_pole" -> five columns with the experimental pole response
     #   "a_only" -> force the monotone Yukawa/TF term only
     #   "auto"   -> diagnostic selector: keep the full B3 term only when it
     #               improves the fit enough
+    scf_tail_response: bool = field(default=True, kw_only=True)
+    # Precondition the potential-mixing residual for response_linear and three_column.
+    b3_tail_stage1_model: str | None = field(default="full", kw_only=True)
+    # Optional closure for coarse preparation only. None reuses b3_tail_model;
+    # "full" avoids applying a weak-field response to an unscreened initial
+    # potential. The main full and external closures remain unchanged.
     b3_tail_auto_rel_improve_tol: float = 0.2
     # In auto mode, require at least this relative RMS improvement before the
     # oscillatory B3 term is accepted over the simpler A-only tail.
@@ -1005,13 +1065,9 @@ class FullExternalConfig(CitationMixin):
     # In auto mode, also require the fit-window signal `|n(r)-n0|` to exceed
     # this fraction of `n0`; otherwise the oscillatory term is suppressed.
     b3_r_fit_max_mult: float | None = None
-    # Right edge of the B3 fit window in units of R_ws:
-    #   r_fit_max = b3_r_fit_max_mult * R_ws
-    # If None, fall back to the historical trusted radius
-    #   r_fit_max = source_r_trust_frac * r_max
+    # Maximum B3 fit radius in units of R_geometry; None resolves to 6.5.
     b3_r_cut_mult: float | None = None
-    # Direct B3 handoff radius in units of R_ws:
-    #   r_cut = b3_r_cut_mult * R_ws
+    # Direct B3 handoff radius in units of R_geometry; None resolves to 5.5.
     # If set, this takes precedence over b3_cut_width and legacy r_cut aliases.
     b3_cut_width: float | None = None
     # B3 handoff width in units of R_ws:
@@ -1045,11 +1101,8 @@ class FullExternalConfig(CitationMixin):
     #   "off"    -> aligned A3/source-closure external branch
     #   "in_scf" -> truncated A3 solve + B3 rebuild during each ext iteration
     ext_b3_tail_model: str | None = None
-    # Optional external-only override for the B3 tail model:
-    #   None     -> reuse b3_tail_model
-    #   "full"   -> force the full oscillatory B3 ansatz
-    #   "a_only" -> force the monotone Yukawa/TF tail only
-    #   "auto"   -> let the external branch choose automatically
+    # None inherits b3_tail_model. The separate external SCF accepts the
+    # same choices as full, including "five_column" and "three_column".
     ext_energy_floor_tail_frac: float = 0.90
     # Tail fraction used to estimate external energy floor when ext_match_v_tol=None.
     ext_energy_floor_margin: float = 1e-3
@@ -1141,16 +1194,16 @@ class FullExternalConfig(CitationMixin):
     # If None, reuse the resolved B3 r_fit_max for the final stage.
 
     # ----- Full SCF mixer -----
-    scf_mix: float = 0.15
+    scf_mix: float = 0.3
     # Base linear/Eyert mix parameter for full SCF map.
     scf_tol: float = 1e-3
-    # Residual tolerance for full SCF map.
-    scf_dn_tol: float = 1e-5
+    # Diagnostic tolerance for the full SCF map; not a stopping criterion.
+    scf_dn_tol: float = 1e-6
     # Density change tolerance for full SCF convergence.
-    scf_dv_tol: float = 1e-5
+    scf_dv_tol: float = 1e-6
     # Potential change tolerance for full SCF convergence.
     scf_convergence_steps: int | None = None
-    # Consecutive passes of the branch's existing gates. None selects three
+    # Consecutive dn/dv passes. None selects three
     # for QM full/external SCF and retains the separate TF stopping policy.
     scf_mixing_scheme: str = "eyert"
     # "eyert" (recommended) or "linear".
@@ -1162,8 +1215,8 @@ class FullExternalConfig(CitationMixin):
     # Poisson-Helmholtz preconditioner [Bohr^-1]. A positive value screens
     # the Hartree source only during the first ``ph_kappa_iters`` updates of
     # each SCF stage. It is a convergence aid, not part of the final physical
-    # model: an accepted fixed point must include an ordinary kappa=0 Poisson
-    # update. The default preserves the historical unscreened workflow.
+    # model. Final kappa is reported separately from dn/dv convergence.
+    # The default preserves the historical unscreened workflow.
     ph_kappa_iters: int = 0
     # Number of initial updates that use ``ph_kappa``. Stage-1, stage-2, and
     # the optional external fixed-mu SCF each count their own iterations.
@@ -1189,9 +1242,9 @@ class FullExternalConfig(CitationMixin):
     ext_scf_mix: float = 0.25
     # Base mixing factor in external SCF. With Eyert mixing this slightly
     # larger fixed value converges faster than the older 0.2 default.
-    ext_scf_dn_tol: float = 1e-5
+    ext_scf_dn_tol: float = 1e-6
     # Density tolerance for external SCF convergence.
-    ext_scf_dv_tol: float = 1e-5
+    ext_scf_dv_tol: float = 1e-6
     # Potential tolerance for external SCF convergence.
     ext_scf_adaptive_mix: bool = False
     # Adapt external mixing strength based on iteration stability. Disabled by
@@ -1238,6 +1291,10 @@ class FullExternalConfig(CitationMixin):
     # ----- Runtime diagnostics -----
     neutrality_mode: str = "ws"
     # Neutrality target for full SCF ("ws" recommended).
+    mu_charge_tol: float = field(default=1e-8, kw_only=True)
+    # Absolute electron-count residual accepted by the neutral QM root.
+    mu_xtol: float = field(default=1e-10, kw_only=True)
+    # Brent chemical-potential position tolerance (Ha).
     perf_diag: bool = False
     # Enable per-iteration performance diagnostics from low-level solver.
     perf_show_stage: bool = True
@@ -1283,6 +1340,22 @@ class FullExternalConfig(CitationMixin):
         if electronic_model not in {"qm", "tf"}:
             raise ValueError("electronic_model must be 'qm' or 'tf'.")
         self.electronic_model = electronic_model
+        if not isinstance(self.bound_auto_expand, (bool, np.bool_)):
+            raise ValueError("bound_auto_expand must be a boolean.")
+        for name, minimum in (("bound_auto_max_states", 1), ("bound_auto_l_max", 0)):
+            value = getattr(self, name)
+            if (
+                isinstance(value, (bool, np.bool_))
+                or not isinstance(value, (int, np.integer))
+                or value < minimum
+            ):
+                raise ValueError(f"{name} must be an integer >= {minimum}.")
+        self.initial_potential = str(self.initial_potential).strip().lower()
+        if self.initial_potential not in ("coulomb", "tf"):
+            raise ValueError("initial_potential must be coulomb or tf.")
+        self.ext_initial_potential = str(self.ext_initial_potential).strip().lower()
+        if self.ext_initial_potential not in ("zero", "tf"):
+            raise ValueError("ext_initial_potential must be zero or tf.")
         if self.scf_convergence_steps is None:
             self.scf_convergence_steps = 3 if electronic_model == "qm" else 1
         _validate_scf_convergence_steps(self.scf_convergence_steps)
@@ -1291,6 +1364,10 @@ class FullExternalConfig(CitationMixin):
         self.gga_core_mode = str(self.gga_core_mode).strip().lower()
         if self.gga_core_mode not in {"finite", "strict"}:
             raise ValueError("gga_core_mode must be 'finite' or 'strict'.")
+        for name in ("mu_charge_tol", "mu_xtol"):
+            value = float(getattr(self, name))
+            if not np.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive.")
         if (
             not np.isfinite(float(self.gga_core_zr))
             or float(self.gga_core_zr) <= 0.0
@@ -1456,6 +1533,12 @@ class FullExternalConfig(CitationMixin):
 
         if not 0 < float(self.cont_partial_wave_tol) < 1:
             raise ValueError("cont_partial_wave_tol must be between zero and one.")
+        from .continuum.origin import validate_origin_points
+        self.cont_origin_points = validate_origin_points(self.cont_origin_points)
+        if self.cont_origin_points and self.electronic_model != "qm":
+            raise ValueError("cont_origin_points is available only for QM.")
+        if self.cont_free_completion is None:
+            self.cont_free_completion = self.electronic_model == "qm"
         if not isinstance(self.cont_free_completion, (bool, np.bool_)):
             raise ValueError("cont_free_completion must be a boolean.")
         self.cont_free_completion = bool(self.cont_free_completion)
@@ -1487,10 +1570,11 @@ class FullExternalConfig(CitationMixin):
             and float(self.b3_r_cut_mult) >= float(self.b3_r_fit_max_mult)
         ):
             raise ValueError("Require b3_r_cut_mult < b3_r_fit_max_mult.")
-        tail_model = str(self.b3_tail_model).strip().lower()
-        if tail_model not in ("auto", "full", "a_only"):
-            raise ValueError("b3_tail_model must be 'auto', 'full', or 'a_only'.")
-        self.b3_tail_model = tail_model
+        self.b3_tail_model = _normalize_b3_model(self.b3_tail_model, "b3_tail_model")
+        if self.b3_tail_stage1_model is not None:
+            self.b3_tail_stage1_model = _normalize_b3_model(
+                self.b3_tail_stage1_model, "b3_tail_stage1_model"
+            )
         fit_window_mode = str(self.b3_tail_fit_window_mode).strip().lower()
         if fit_window_mode not in ("auto", "physical", "local"):
             raise ValueError(
@@ -1505,10 +1589,13 @@ class FullExternalConfig(CitationMixin):
                 )
             self.b3_tail_local_fit_width_mult = local_width_mult
         if self.ext_b3_tail_model is not None:
-            ext_tail_model = str(self.ext_b3_tail_model).strip().lower()
-            if ext_tail_model not in ("auto", "full", "a_only"):
-                raise ValueError("ext_b3_tail_model must be 'auto', 'full', or 'a_only'.")
-            self.ext_b3_tail_model = ext_tail_model
+            self.ext_b3_tail_model = _normalize_b3_model(
+                self.ext_b3_tail_model, "ext_b3_tail_model"
+            )
+        if ("response_pole" in (self.b3_tail_model, self.ext_b3_tail_model,
+                               self.b3_tail_stage1_model)
+                and str(self.xc_model).strip().lower() != "dirac"):
+            raise ValueError("The pole-response control requires Dirac exchange.")
         if isinstance(self.full_b3_use_source_closure, str):
             source_mode = str(self.full_b3_use_source_closure).strip().lower()
             if source_mode == "auto":
@@ -1586,7 +1673,8 @@ class FullExternalConfig(CitationMixin):
         """
         Return the resolved bound basis as ``(l_list, n_states_by_l)``.
 
-        Auto mode derives per-channel limits from neutral-shell filling.
+        Auto mode derives initial per-channel limits from neutral-shell filling.
+        The quantum solver expands these when bound_auto_expand is enabled.
         Manual mode uses the same radial-state limit for every angular channel.
         """
         if not self._use_manual_bound_basis():
@@ -1625,14 +1713,87 @@ class FullExternalConfig(CitationMixin):
     @property
     def citation_keys(self) -> tuple[str, ...]:
         """Primary papers for the full/external calculation and XC model."""
+        xc = citation_keys_for_xc_model(self.xc_model)
+        if self.electronic_model == "tf":
+            return ("StarrettSaumon2014", "StarrettEtAl2019", "Eyert1996", *xc)
+
+        external = self.run_mode.strip().lower() != "full" and self.ext_scf_enabled
+        tf_seed = (
+            self.initial_potential == "tf"
+            and self.v_full_init is None
+            and self.full_result_init is None
+        )
+        continuation = self.continuation_stage2_from_init and (
+            tf_seed or self.v_full_init is not None
+        )
+        main_mixer = self.scf_mixing_scheme
+        if continuation and self.continuation_scf_mixing_scheme is not None:
+            main_mixer = self.continuation_scf_mixing_scheme
+        mixers = [main_mixer]
+        tail_modes = [self.b3_tail_stage2_mode]
+        if self.stage1_max_iter > 0:
+            mixers.append(self.scf_mixing_scheme)
+            tail_modes.append(self.b3_tail_stage1_mode)
+        if external:
+            mixers.append(self.ext_mixing_scheme)
+            tail_modes.append(self.ext_b3_tail_mode)
+        use_eyert = tf_seed or (external and self.ext_initial_potential == "tf")
+        use_eyert |= any(str(m).strip().lower() == "eyert" for m in mixers)
+        use_b3 = any(
+            _normalize_b3_stage_mode(m, legacy_tail_match=self.cont_tail_match) != "off"
+            for m in tail_modes
+        )
         return (
             "StarrettSaumon2014",
             "PillaiGoglioWalker2012",
             "WilsonEtAl2006",
             "StarrettEtAl2019",
+            *(("Eyert1996",) if use_eyert else ()),
+            *(("PironBlenski2011",) if use_b3 else ()),
             *(("NISTDLMF",) if self.cont_free_completion else ()),
-            *citation_keys_for_xc_model(self.xc_model),
+            *xc,
         )
+
+
+def _check_full_state_inputs(cfg, state, v_corr_full):
+    """Verify physical inputs before skipping the full solve."""
+    meta = state["meta"]
+    if meta.get("temperature_ev") != cfg.temperature_ev:
+        raise ValueError("full_result_init: different or missing temperature_ev.")
+    if str(meta.get("xc_model", "")).strip().lower() != cfg.xc_model.strip().lower():
+        raise ValueError("full_result_init: different or missing xc_model.")
+    if cfg.full_fixed_mu_ha is None:
+        # Otter records NaN for a neutral solve and the imposed mu in Ha otherwise.
+        saved_mu = meta.get("full_fixed_mu_ha")
+        if not (isinstance(saved_mu, (float, np.floating)) and np.isnan(saved_mu)):
+            raise ValueError(
+                "full_result_init: full_fixed_mu_ha must record a neutral solve. "
+                "Use v_full_init to start a fresh full SCF."
+            )
+
+    for key in (
+        "bound_occ_mode", "bound_energy_cut_mode", "ion_cut_mode", "ion_cut_c",
+        "ion_gamma_mode", "ion_gamma_scale", "ion_bound_gamma",
+        "gga_core_mode", "gga_core_zr",
+    ):
+        if key in meta and meta[key] != getattr(cfg, key):
+            raise ValueError(f"full_result_init: different {key}.")
+    if cfg.bound_energy_cut_mode in ("fixed", "v_frac"):
+        if meta.get("bound_energy_cut_value") != cfg.bound_energy_cut:
+            raise ValueError("full_result_init: different or missing bound_energy_cut.")
+
+    custom_background = cfg.g_ii_override is not None
+    if meta.get("g_ii_override_used", False) != custom_background:
+        raise ValueError("full_result_init: different ion background.")
+    if custom_background:
+        profile = _resolve_g_ii_profile(cfg, state["r"], state["r_ws"])
+        if not np.array_equal(profile, state["g_ii"]):
+            raise ValueError("full_result_init: different ion background profile.")
+    if meta.get("v_corr_full_used", False) or v_corr_full is not None:
+        if v_corr_full is None or not np.array_equal(
+            state.get("v_corr_full"), v_corr_full
+        ):
+            raise ValueError("full_result_init: different or missing v_corr_full.")
 
 
 def _ws_charge(
@@ -2022,6 +2183,19 @@ def _threshold_refine_cont_rmax_mult(cfg: FullExternalConfig) -> float:
     See Starrett & Saumon (2014), Appendix B, doi:10.1016/j.hedp.2013.12.001.
     """
     return float(cfg.rmax_mult)
+
+
+def _full_resonance_method(params: dict[str, Any]) -> str:
+    """Name the full-system detector used by adaptive quantum quadrature."""
+    if params.get("resonance_search"):
+        return "pocket"
+    if params.get("energy_mode") == "adaptive" and params.get("adaptive_mode") in (
+        "phase-root",
+        "theta-scout",
+        "theta-local",
+    ):
+        return "phase-root"
+    return "off"
 
 
 def _threshold_energy_refinement(cfg: FullExternalConfig) -> FullExternalConfig:
@@ -2529,6 +2703,8 @@ def _apply_b3_post_to_full_result(
             model=str(controls["model"]),
             auto_rel_improve_tol=float(controls["auto_rel_improve_tol"]),
             auto_signal_rel_tol=float(controls["auto_signal_rel_tol"]),
+            potential=result.get("v_eff"),
+            quantum_rmax=controls.get("solve_rmax"),
         )
     except Exception:
         if not bool(controls["fallback_on_error"]):
@@ -2600,12 +2776,21 @@ def _build_continuum_params(
         setting=cfg.full_b3_use_source_closure,
         tail_target=str(b3["target"]),
     )
+    adaptive_mode = str(adaptive_mode).strip().lower()
+    adaptive_qm = cfg.electronic_model == "qm" and cfg.cont_energy_mode == "adaptive"
+    full_pockets = cfg.cont_resonance_search and adaptive_mode == "simpson"
     params: dict[str, Any] = {
         "l_max": int(max(l_max_value, 0)),
         "l_max_ceiling": None,
         "l_max_soft": cfg.cont_l_max_soft,
         "partial_wave_tol": float(cfg.cont_partial_wave_tol),
         "free_completion": cfg.cont_free_completion,
+        "origin_points": cfg.cont_origin_points,
+        "nuclear_charge": 0.0 if for_external else float(element_info(cfg.element).z),
+        "resonance_search": bool(adaptive_qm and full_pockets and not for_external),
+        "ext_resonance_search": False,
+        "resonance_radius": float(r_ws),
+        "ext_nuclear_charge": 0.0,
         "l_pad": int(l_pad),
         "e_min": float(cfg.cont_e_min),
         "near_zero_log_grid": bool(cfg.cont_near_zero_log_grid),
@@ -2673,6 +2858,7 @@ def _build_continuum_params(
         "tail_fit_window_mode": str(b3["fit_window_mode"]),
         "tail_blend_points": int(b3["blend_points"]),
         "tail_model": str(tail_model),
+        "tail_response_precondition": bool(cfg.scf_tail_response),
         "tail_auto_rel_improve_tol": float(b3["auto_rel_improve_tol"]),
         "tail_auto_signal_rel_tol": float(b3["auto_signal_rel_tol"]),
         "tail_fallback_on_error": bool(b3["fallback_on_error"]),
@@ -2727,6 +2913,12 @@ def _build_continuum_params(
         params["adaptive_shards"] = cfg.cont_shards
         params["adaptive_shard_policy"] = str(cfg.cont_shard_policy)
         params["adaptive_reuse_basis"] = bool(cfg.cont_adaptive_reuse_basis)
+    if adaptive_qm:
+        params.update(ext_adaptive_mode="simpson", ext_delta_tol=float("inf"),
+                      ext_resonance_tol=None)
+        if for_external:
+            params.update(adaptive_mode="simpson", delta_tol=float("inf"),
+                          resonance_tol=None)
     return params
 
 
@@ -2876,7 +3068,8 @@ def _build_ks_config(
         mu_strategy="inner",
         mu_bounds=tuple(float(x) for x in mu_bounds),
         mu_solver="brent",
-        mu_tol=1e-10,
+        mu_tol=float(cfg.mu_charge_tol),
+        mu_xtol=float(cfg.mu_xtol),
         mu_max_iter=100,
         mu_verbose=False,
         n_i=float(n_i),
@@ -2901,6 +3094,11 @@ def _build_ks_config(
         l_list=cfg.resolved_l_list(),
         n_states=cfg.resolved_n_states(),
         n_states_by_l=cfg.resolved_n_states_by_l(),
+        bound_auto_expand=bool(
+            cfg.bound_auto_expand and not cfg._use_manual_bound_basis()
+        ),
+        bound_auto_max_states=cfg.bound_auto_max_states,
+        bound_auto_l_max=cfg.bound_auto_l_max,
         xc_model=str(cfg.xc_model),
         gga_core_mode=str(cfg.gga_core_mode),
         gga_core_zr=float(cfg.gga_core_zr),
@@ -3065,6 +3263,7 @@ def _build_bound_tables_and_dos(
     r_target: np.ndarray | None = None,
     r_ws: float | None = None,
     ws_weight_min: float = 0.0,
+    continuum_energy_ha: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """
     Build bound-level tables and DOS arrays for saving/inspection.
@@ -3154,9 +3353,19 @@ def _build_bound_tables_and_dos(
     e_min = float(np.min(e_bound) - 0.5) if e_bound.size else -1.0
     e_max = max(float(np.max(e_finite) + 0.5), 0.5) if e_finite.size else 0.5
     e_grid = np.linspace(e_min, e_max, 3000)
+    if continuum_energy_ha is not None:
+        positive = np.asarray(continuum_energy_ha, dtype=float)
+        positive = positive[np.isfinite(positive) & (positive > 0.0)]
+        if positive.size:
+            # Preserve bound-peak resolution and the actual continuum nodes;
+            # bound energies cannot determine the continuum plotting range.
+            bound_upper = min(e_max, float(positive.max()))
+            e_grid = np.unique(np.r_[np.linspace(e_min, bound_upper, 3000), positive])
     sigma = 0.05
     dos_bound = np.zeros_like(e_grid)
     dos_bound_fd = np.zeros_like(e_grid)
+    dos_bound_ws = np.zeros_like(e_grid)
+    has_ws_weights = wavefunctions is not None and r_ws is not None and r_ws <= r[-1]
     for li, lval in enumerate(l_arr):
         g_l = 2.0 * (2.0 * float(lval) + 1.0)
         for si in range(e_mat.shape[1]):
@@ -3166,6 +3375,13 @@ def _build_bound_tables_and_dos(
             gauss = np.exp(-0.5 * ((e_grid - e_nl) / sigma) ** 2) / (sigma * np.sqrt(2.0 * np.pi))
             dos_bound += g_l * gauss
             dos_bound_fd += g_l * float(fd_mat[li, si]) * gauss
+            if has_ws_weights:
+                # Starrett & Saumon (2014), Eq. A2, before Fermi occupation.
+                probability_ws = _ws_charge(
+                    r, wavefunctions[li, si]**2 / (4.0 * np.pi), r_ws,
+                    interpolate_boundary=True,
+                )
+                dos_bound_ws += g_l * probability_ws * gauss
 
     e_pos = e_grid[e_grid > 0.0]
     dos_cont = np.zeros_like(e_pos)
@@ -3202,6 +3418,8 @@ def _build_bound_tables_and_dos(
     if wavefunctions is not None:
         output["r_bound"] = r
         output["bound_wavefunction_r"] = wavefunctions
+    if has_ws_weights:
+        output["dos_bound_ws"] = dos_bound_ws
     if (
         vectors is not None
         and ion_cutoff is not None
@@ -3244,8 +3462,10 @@ def _build_scattering_continuum_dos(
     We use the standard DOS correction proportional to d(delta_l)/dE and scale
     it by the WS volume so it can be compared against the ideal continuum DOS
     already plotted as a density-like quantity. The saved arrays are therefore
-    best interpreted as practical diagnostics, not as a rigorously normalized
-    many-body DOS observable.
+    best interpreted as unvalidated SCF-mesh diagnostics. The SCF nodes may
+    undersample resonances, and this cache does not retain the matching
+    reference. Use compute_continuum_spectrum for an explicit free-reference
+    sampling study, or dos_cont_ws for the finite-volume wavefunction spectrum.
     """
     e = np.asarray(energy_ha, dtype=float)
     delta = np.asarray(phase_shift_rad, dtype=float)
@@ -3435,6 +3655,30 @@ def _print_bound_levels(
         print(f"  {label:>5s} | {energy:10.5f} | {occupation:9.5f}")
 
 
+def _print_resonance_peaks(peaks: list[dict[str, Any]] | None, undersampled=()) -> None:
+    """Report WS DOS peak energies and widths for the final full potential."""
+    if peaks is None:
+        print("\nFull continuum resonances: unavailable")
+        return
+    detail = ""
+    if undersampled:
+        channels = ", ".join(str(ell) for ell in undersampled)
+        detail = f", insufficient sampling for l = {channels}"
+    print(f"\nFull continuum resonances ({len(peaks)} detected{detail})")
+    if not peaks:
+        return
+    print(f"  {'l':<7} | {'E_peak [Ha]':>12} | {'FWHM [Ha]':>12}")
+    print("  --------+--------------+-------------")
+    for peak in peaks:
+        ell = int(peak["l"])
+        channel = (f"{ell} ({_ORBITAL_LETTERS[ell]})"
+                   if 0 <= ell < len(_ORBITAL_LETTERS) else str(ell))
+        position, width = peak["peak_ha"], peak["fwhm_ha"]
+        energy_text = "unresolved" if position is None else f"{position:.6g}"
+        width_text = "unresolved" if width is None else f"{width:.6g}"
+        print(f"  {channel:<7} | {energy_text:>12} | {width_text:>12}")
+
+
 def _external_fixed_mu_scf(
     *,
     r: np.ndarray,
@@ -3465,19 +3709,24 @@ def _external_fixed_mu_scf(
     g_ii: np.ndarray | None = None,
     v_corr_ext: np.ndarray | None = None,
     convergence_steps: int = 3,
+    v_ext_init: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """
     External-only SCF loop with fixed (mu, n0).
 
+    v_ext_init, when supplied, is in Ha on r. Only the initial potential changes.
     The external reference follows StarrettSaumon2014, Eq. (7) and Appendix A.
     Matching-window backtracking and residual checks are Otter numerical
     safeguards; they do not change the physical map or its tolerances.
+    Return the last evaluated input potential with its density. The pending
+    mixed proposal has no density yet; the unmixed map residual is diagnostic.
     """
     from otter.electronic.ks_dft import _select_continuum_model, _require_density_domain_tail
 
     _validate_scf_convergence_steps(convergence_steps)
     convergence_streak = 0
     ext_params = dict(ext_params_base)
+    ext_params["sample_unoccupied_spectrum"] = True
     scheme = str(mixing_scheme).strip().lower()
     if scheme not in ("linear", "eyert"):
         raise ValueError("mixing_scheme must be 'linear' or 'eyert'.")
@@ -3525,7 +3774,12 @@ def _external_fixed_mu_scf(
 
     n_ext = np.full_like(r, float(n0), dtype=float)
     n_ext_pre_tail = np.full_like(r, float(n0), dtype=float)
-    v_ext = np.zeros_like(r, dtype=float)
+    if v_ext_init is None:
+        v_ext = np.zeros_like(r, dtype=float)
+    else:
+        v_ext = np.array(v_ext_init, dtype=float, copy=True)
+        if v_ext.shape != r.shape or not np.all(np.isfinite(v_ext)):
+            raise ValueError("v_ext_init must be a finite array on the external grid.")
     if v_corr_ext is not None and np.asarray(v_corr_ext).shape != np.asarray(r).shape:
         raise ValueError("external v_corr_ext must match the radial grid.")
     v_corr_use = (
@@ -3775,12 +4029,14 @@ def _external_fixed_mu_scf(
             perf["closure"] = time.perf_counter() - t_stage
             t_stage = time.perf_counter()
 
-        # 4) Mix V_ext (linear or Eyert).
+        # 4) Mix V_ext; retain the physical map for diagnostics below.
+        from .scf_response import tail_mixing_target
+        target = tail_mixing_target(r, v_prev, v_new, mu, temperature_ha, params_iter)
         if scheme == "linear":
-            v_ext = current_mix * v_new + (1.0 - current_mix) * v_ext
+            v_ext = current_mix * target + (1.0 - current_mix) * v_ext
         else:
             x_in = v_ext
-            x_out = v_new
+            x_out = target
             f_now = x_out - x_in
             if x_prev is not None and f_prev is not None:
                 dx_hist.append(x_in - x_prev)
@@ -3808,7 +4064,7 @@ def _external_fixed_mu_scf(
 
         matching_input_valid = _continuum_matching_window_valid(r, v_prev, params_iter)
         v_ext, matching_backtracks = _guard_continuum_potential_mix(
-            r, v_prev, v_new, v_ext, current_mix, params_iter
+            r, v_prev, target, v_ext, current_mix, params_iter
         )
         # Preserve secants between valid, evaluated inputs after backtracking.
         # A density evaluated on free fallback cannot supply such a secant.
@@ -3935,35 +4191,19 @@ def _external_fixed_mu_scf(
             "perf": perf if perf_diag else None,
         })
 
-        # Poisson-Helmholtz is only a preconditioner. Even if the screened map
-        # appears converged, require at least one ordinary Poisson update
-        # before accepting the external fixed point.
-        b3_constraint_required = bool(
-            use_b3_tail
-            and params_iter.get("b3_source_charge_constraint", False)
-        )
-        b3_constraint_ok = bool(
-            (not b3_constraint_required) or b3_charge_constraint_applied
-        )
-        passed = (
-            (not in_ph_stage)
-            and b3_constraint_ok
-            and matching_input_valid
-            and matching_output_valid
-            and map_err < float(dv_tol)
-            and dn_rel < float(dn_tol)
-            and dv_rel < float(dv_tol)
-        )
+        passed = _scf_changes_converged(dn_rel, dv_rel, dn_tol, dv_tol)
         convergence_streak = convergence_streak + 1 if passed else 0
         history[-1]["convergence_streak"] = convergence_streak
         if convergence_streak >= convergence_steps:
             status = {
                 "iters": it + 1,
-                "err": err,
+                "err": map_err,
                 "map_err": map_err,
                 "converged": True,
-                "continuum_matching_window_ext_valid": True,
-                "continuum_matching_window_ext_output_valid": True,
+                "continuum_matching_window_ext_valid": bool(matching_input_valid),
+                "continuum_matching_window_ext_output_valid": bool(
+                    matching_output_valid
+                ),
                 "scf_convergence_steps": int(convergence_steps),
                 "history": history,
                 "ph_kappa": float(ph_kappa_use),
@@ -3972,7 +4212,7 @@ def _external_fixed_mu_scf(
                 "tail_meta": dict(tail_meta_ext),
                 "n_ext_pre_tail": np.asarray(n_ext_pre_tail, dtype=float),
             }
-            return n_ext, v_ext, status
+            return n_ext, v_prev, status
 
         if adaptive_mix:
             if (err > prev_err * 1.05) or (dv_rel > prev_dv * 1.25):
@@ -3984,7 +4224,7 @@ def _external_fixed_mu_scf(
 
     status = {
         "iters": int(max_iter),
-        "err": float(prev_err),
+        "err": float(history[-1]["map_err"]) if history else float(prev_err),
         "map_err": float(history[-1]["map_err"]) if history else np.nan,
         "converged": False,
         "continuum_matching_window_ext_valid": (
@@ -4003,7 +4243,125 @@ def _external_fixed_mu_scf(
         "tail_meta": dict(tail_meta_ext),
         "n_ext_pre_tail": np.asarray(n_ext_pre_tail, dtype=float),
     }
-    return n_ext, v_ext, status
+    return n_ext, v_prev if history else v_ext, status
+
+
+def _solve_tf_system(cfg: FullExternalConfig, *, uniform_seed_xc: bool = False):
+    """Dispatch the TF calculation for a standalone result or a quantum seed."""
+    # Import lazily so the mature orbital path keeps its historical import
+    # graph and startup behavior.  The TF result implements the same
+    # full/external pseudoatom payload consumed below by QOZ/HNC.
+    from otter.electronic.thomas_fermi import (
+        ThomasFermiConfig,
+        solve_thomas_fermi_full_then_external,
+    )
+
+    return solve_thomas_fermi_full_then_external(
+        ThomasFermiConfig(
+            element=cfg.element,
+            temperature_ev=float(cfg.temperature_ev),
+            rho_g_cc=float(cfg.rho_g_cc),
+            xc_model=str(cfg.xc_model),
+            _uniform_seed_xc=uniform_seed_xc,
+            gga_core_mode=str(cfg.gga_core_mode),
+            gga_core_zr=float(cfg.gga_core_zr),
+            r_ws_override_bohr=cfg.r_ws_override_bohr,
+            n_i_override_bohr3=cfg.n_i_override_bohr3,
+            run_mode=str(cfg.run_mode),
+            rmax_mult=float(cfg.rmax_mult),
+            n_points=int(cfg.n_points),
+            mix=float(cfg.tf_scf_mix),
+            mixing_history=int(cfg.tf_scf_mixing_m),
+            mixing_regularization=float(cfg.tf_scf_mixing_w0),
+            max_iter=int(cfg.tf_scf_max_iter),
+            tol=float(cfg.tf_scf_tol),
+            polish_tol=float(cfg.tf_polish_tol),
+            polish_max_iter=int(cfg.tf_polish_max_iter),
+            mu_tol=float(cfg.tf_mu_tol),
+            mu_bounds=(
+                float(cfg.mu_bounds[0]),
+                float(cfg.mu_bounds[1]),
+            ),
+            mu_guess_zbar=float(cfg.mu_guess_zbar),
+            ion_cut_c=float(cfg.ion_cut_c),
+            quadrature_order=int(cfg.tf_quadrature_order),
+            show_progress=bool(cfg.show_scf_progress),
+            debug=bool(cfg.debug or cfg.verbose),
+            verbose=bool(cfg.verbose),
+            v_full_init=cfg.v_full_init,
+            v_full_init_r=cfg.v_full_init_r,
+            v_ext_init=cfg.v_ext_init,
+            v_ext_init_r=cfg.v_ext_init_r,
+            full_fixed_mu_ha=cfg.full_fixed_mu_ha,
+            g_ii_override=cfg.g_ii_override,
+            g_ii_override_r=cfg.g_ii_override_r,
+            v_corr_full=cfg.v_corr_full,
+            v_corr_full_r=cfg.v_corr_full_r,
+            v_corr_ext=cfg.v_corr_ext,
+            v_corr_ext_r=cfg.v_corr_ext_r,
+            save_data=bool(cfg.save_data),
+            save_output_dir=cfg.save_output_dir,
+            save_suffix=str(cfg.save_suffix),
+        )
+    )
+
+
+def _solve_tf_initial_state(cfg: FullExternalConfig):
+    """Compute screened starting potentials for the requested geometry."""
+    options = dict(electronic_model="tf", initial_potential="coulomb",
+        scf_convergence_steps=1, cont_free_completion=False, cont_origin_points=0,
+        b3_tail_model="full", v_full_init=None, v_full_init_r=None,
+        full_result_init=None,
+        ext_b3_tail_model=None, save_data=False, show_scf_progress=False,
+        show_summary=False, debug=False, verbose=False)
+    # The TF solver needs 64 points. The quantum grid may be smaller, and
+    # its geometry floor can give the two grids different physical radii.
+    options["n_points"] = max(64, cfg.n_points)
+    profiles = ("v_ext_init", "v_corr_full", "v_corr_ext", "g_ii_override")
+    native_profiles = [name for name in profiles if getattr(cfg, name) is not None
+                       and getattr(cfg, name + "_r") is None]
+    if native_profiles:
+        _, r_ws = _resolve_species_geometry(
+            cfg, atomic_weight=element_info(cfg.element).atomic_mass)
+        geometry = _resolve_outer_geometry(cfg, r_ws=r_ws)
+        quantum_r = _target_radial_grid(rmax=geometry["rmax"], n_points=cfg.n_points)
+        for name in native_profiles:
+            options[name + "_r"] = quantum_r
+    seed = _solve_tf_system(
+        replace(cfg, **options), uniform_seed_xc=_is_pbe(cfg.xc_model)
+    )
+    if not seed.get("converged", False):
+        raise RuntimeError("The TF initial potential did not converge.")
+    if (
+        cfg.ext_initial_potential == "tf" and cfg.ext_scf_enabled
+        and str(cfg.run_mode).strip().lower() != "full" and seed.get("v_ext") is None
+    ):
+        raise RuntimeError("The TF solve did not return an external potential.")
+    return seed
+
+
+def _prepare_qm_initial_potential(cfg: FullExternalConfig):
+    """Reuse the local TF solution only as a quantum starting potential.
+
+    No density, bound level or stopping test is transferred to the quantum
+    solution. Explicit full potentials and retained full states take precedence.
+    The TF solve uses the same material, background and imposed corrections.
+    The PBE starting potential uses the functional at zero density gradient.
+    """
+    if (cfg.initial_potential != "tf" or cfg.v_full_init is not None
+            or cfg.full_result_init is not None):
+        return cfg, {"model": "provided" if (cfg.v_full_init is not None
+            or cfg.full_result_init is not None) else "coulomb", "seconds": 0.}
+    began = time.perf_counter()
+    seed = _solve_tf_initial_state(cfg)
+    initial = dict(v_full_init=seed["v_full"], v_full_init_r=seed["r"])
+    use_tf_external = cfg.v_ext_init is None or cfg.ext_initial_potential == "tf"
+    if use_tf_external and "v_ext" in seed:
+        initial.update(v_ext_init=seed["v_ext"], v_ext_init_r=seed["r"])
+    info = {"model": "tf", "seconds": time.perf_counter() - began, "converged": True}
+    if _is_pbe(cfg.xc_model):
+        info["xc_evaluation"] = "pbe_zero_gradient"
+    return replace(cfg, **initial), info
 
 
 @qmod._free_basis_cache_scope()
@@ -4025,62 +4383,10 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
     report = bool(cfg.show_summary or scf_report)
     debug = bool(cfg.debug or cfg.verbose)
     if str(cfg.electronic_model).strip().lower() == "tf":
-        # Import lazily so the mature orbital path keeps its historical import
-        # graph and startup behavior.  The TF result implements the same
-        # full/external pseudoatom payload consumed below by QOZ/HNC.
-        from otter.electronic.thomas_fermi import (
-            ThomasFermiConfig,
-            solve_thomas_fermi_full_then_external,
-        )
+        return _solve_tf_system(cfg)
 
-        return solve_thomas_fermi_full_then_external(
-            ThomasFermiConfig(
-                element=cfg.element,
-                temperature_ev=float(cfg.temperature_ev),
-                rho_g_cc=float(cfg.rho_g_cc),
-                xc_model=str(cfg.xc_model),
-                gga_core_mode=str(cfg.gga_core_mode),
-                gga_core_zr=float(cfg.gga_core_zr),
-                r_ws_override_bohr=cfg.r_ws_override_bohr,
-                n_i_override_bohr3=cfg.n_i_override_bohr3,
-                run_mode=str(cfg.run_mode),
-                rmax_mult=float(cfg.rmax_mult),
-                n_points=int(cfg.n_points),
-                mix=float(cfg.tf_scf_mix),
-                mixing_history=int(cfg.tf_scf_mixing_m),
-                mixing_regularization=float(cfg.tf_scf_mixing_w0),
-                max_iter=int(cfg.tf_scf_max_iter),
-                tol=float(cfg.tf_scf_tol),
-                polish_tol=float(cfg.tf_polish_tol),
-                polish_max_iter=int(cfg.tf_polish_max_iter),
-                mu_tol=float(cfg.tf_mu_tol),
-                mu_bounds=(
-                    float(cfg.mu_bounds[0]),
-                    float(cfg.mu_bounds[1]),
-                ),
-                mu_guess_zbar=float(cfg.mu_guess_zbar),
-                ion_cut_c=float(cfg.ion_cut_c),
-                quadrature_order=int(cfg.tf_quadrature_order),
-                show_progress=bool(cfg.show_scf_progress),
-                debug=debug,
-                verbose=bool(cfg.verbose),
-                v_full_init=cfg.v_full_init,
-                v_full_init_r=cfg.v_full_init_r,
-                v_ext_init=cfg.v_ext_init,
-                v_ext_init_r=cfg.v_ext_init_r,
-                full_fixed_mu_ha=cfg.full_fixed_mu_ha,
-                g_ii_override=cfg.g_ii_override,
-                g_ii_override_r=cfg.g_ii_override_r,
-                v_corr_full=cfg.v_corr_full,
-                v_corr_full_r=cfg.v_corr_full_r,
-                v_corr_ext=cfg.v_corr_ext,
-                v_corr_ext_r=cfg.v_corr_ext_r,
-                save_data=bool(cfg.save_data),
-                save_output_dir=cfg.save_output_dir,
-                save_suffix=str(cfg.save_suffix),
-            )
-        )
-
+    citation_keys = cfg.citation_keys
+    cfg, initialization = _prepare_qm_initial_potential(cfg)
     elem = element_info(cfg.element)
     z_nuc = int(elem.z)
     symbol = str(elem.symbol)
@@ -4146,8 +4452,10 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             debug=debug,
         )
 
+    stage1_cfg = (cfg if cfg.b3_tail_stage1_model is None else
+                  replace(cfg, b3_tail_model=cfg.b3_tail_stage1_model))
     cont_stage1 = _build_continuum_params(
-        cfg,
+        stage1_cfg,
         l_max=l_max,
         r_ws=r_ws,
         rmax=rmax,
@@ -4185,7 +4493,9 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         if int(candidate.get("scf_convergence_steps", 1)) < cfg.scf_convergence_steps:
             raise ValueError("full_result_init does not meet the requested SCF confirmation count; recompute full.")
         expected_ws_quadrature = (
-            "exact_boundary_linear" if cfg.exact_ws_boundary_quadrature else "sampled_step_grid"
+            "exact_boundary_cubic"
+            if cfg.exact_ws_boundary_quadrature
+            else "sampled_step_grid"
         )
         candidate_meta = candidate.get("meta", {})
         if (not isinstance(candidate_meta, dict)
@@ -4194,11 +4504,39 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
                 "full_result_init has incompatible or unrecorded WS charge quadrature; "
                 "recompute full with the requested exact_ws_boundary_quadrature."
             )
+        saved_model = candidate_meta.get("b3_tail_model")
+        if cfg.electronic_model == "qm" and cont_stage2["tail_mode"] != "off":
+            if saved_model is None and cfg.b3_tail_model == "three_column":
+                raise ValueError(
+                    "full_result_init has no recorded B3 model for three_column."
+                )
+            if (
+                saved_model is not None
+                and _normalize_b3_model(saved_model, "b3_tail_model")
+                != cfg.b3_tail_model
+            ):
+                raise ValueError(
+                    "full_result_init uses a different B3 model; recompute full."
+                )
+        if candidate_meta.get("cont_origin_points", 0) != cfg.cont_origin_points:
+            raise ValueError("full_result_init uses different cont_origin_points.")
         candidate_completion = candidate_meta.get("cont_free_completion", False)
         if candidate_completion != cfg.cont_free_completion:
             raise ValueError(
                 "full_result_init uses a different cont_free_completion setting; "
                 "recompute full with the requested setting."
+            )
+        if (
+            cfg.electronic_model == "qm"
+            and cfg.bound_auto_expand
+            and not cfg._use_manual_bound_basis()
+            and not candidate.get("bound_auto_search", {}).get(
+                "capacity_checked", False
+            )
+        ):
+            raise ValueError(
+                "full_result_init has no automatic bound-capacity check; "
+                "recompute full."
             )
         candidate_r = np.asarray(candidate["r"], dtype=float)
         if (
@@ -4220,7 +4558,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             raise ValueError(
                 "full_result_init has incompatible arrays: " + ", ".join(bad_arrays)
             )
-        if "Z" in candidate and int(round(float(candidate["Z"]))) != int(z_nuc):
+        if candidate.get("Z", candidate_meta.get("Z")) != z_nuc:
             raise ValueError("full_result_init belongs to a different element.")
         if not np.isclose(
             float(candidate["r_ws"]), float(r_ws), rtol=1.0e-10, atol=1.0e-12
@@ -4233,6 +4571,25 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             atol=1.0e-12,
         ):
             raise ValueError("full_result_init has a different fixed chemical potential.")
+        if cfg.electronic_model == "qm":
+            saved_method = candidate_meta.get("full_resonance_method")
+            if saved_method is None and isinstance(
+                candidate.get("full_resonance_peaks"), list
+            ):
+                # Earlier pocket runs recorded the terminal detections before
+                # they recorded the method. An empty list is a completed search.
+                saved_method = "pocket"
+            if saved_method is None:
+                # Pre-selector archives used the legacy scout only when explicitly
+                # requested. No legacy Simpson result contains a peak correction.
+                saved_method = _full_resonance_method({
+                    "energy_mode": candidate_meta.get("cont_energy_mode", "adaptive"),
+                    "adaptive_mode": candidate_meta.get("cont_adaptive_mode_stage2"),
+                })
+            if saved_method != _full_resonance_method(cont_stage2):
+                raise ValueError("full_result_init uses a different resonance method; "
+                                 "recompute full with the requested method.")
+        _check_full_state_inputs(cfg, candidate, v_corr_full)
         reusable_full = candidate
 
     def _run_stage1_once(
@@ -4270,7 +4627,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         stage1_local = solve_ks_dft_is(cfg1_local)
         return _apply_b3_post_to_full_result(
             stage1_local,
-            cfg,
+            stage1_cfg,
             r_ws=float(r_ws),
             rmax=float(rmax),
             stage_mode=str(cfg.b3_tail_stage1_mode),
@@ -4422,19 +4779,82 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         )
         return full_local
 
-    full = (
-        dict(reusable_full)
-        if reusable_full is not None
-        else _run_stage2_once(
-            mu_bounds_stage2=mu_bounds2,
-            cont_params_stage2=cont_stage2,
+    failed_window = None
+    try:
+        full = (
+            dict(reusable_full)
+            if reusable_full is not None
+            else _run_stage2_once(
+                mu_bounds_stage2=mu_bounds2,
+                cont_params_stage2=cont_stage2,
+            )
         )
-    )
+    except qmod.ResonanceQuadratureError as exc:
+        if (
+            not cfg.scf_resonance_retry_tf
+            or cfg.initial_potential != "coulomb"
+            or cfg.full_fixed_mu_ha is not None
+            or cfg.v_full_init is not None
+            or cfg.v_ext_init is not None
+            or reusable_full is not None
+        ):
+            raise
+        failed_window = str(exc)
+
+    if failed_window is not None:
+        # Leave the exception handler before the next solve so its traceback
+        # does not retain the rejected potential's scattering-wave cache.
+        first_seconds = time.perf_counter() - started
+        if report:
+            print(f"[AA] {failed_window} Retrying quantum SCF from a TF potential.")
+        retry_cfg = replace(
+            cfg,
+            initial_potential="tf",
+            continuation_stage2_from_init=True,
+            stage1_max_iter=0,
+            continuation_scf_mixing_scheme=None,
+            continuation_scf_mixing_m=None,
+            continuation_scf_mix=None,
+            scf_resonance_retry_tf=False,
+            save_data=False,
+        )
+        try:
+            retried = solve_full_then_external(retry_cfg)
+        except Exception as exc:
+            exc.add_note(f"Original Coulomb-start peak-window failure: {failed_window}")
+            raise
+        retry = {
+            "initial_potential": "coulomb",
+            "retry_initial_potential": "tf",
+            "reason": failed_window,
+            "first_pass_seconds": first_seconds,
+            "retry_seconds": retried["runtime_s"],
+        }
+        elapsed = time.perf_counter() - started
+        retried.update(scf_resonance_retry=retry, runtime_s=elapsed)
+        retried["meta"].update(scf_resonance_retry=retry, runtime_s=elapsed)
+        if cfg.save_data:
+            retried["saved_paths"] = save_full_external_data(
+                output_dir=cfg.save_output_dir,
+                element_symbol=symbol,
+                z=int(z_nuc),
+                temperature_ev=cfg.temperature_ev,
+                rho_g_cc=cfg.rho_g_cc,
+                suffix=cfg.save_suffix,
+                result=retried,
+                metadata=retried["meta"],
+            )
+        return retried
 
     result = dict(full)
+    result["initialization"] = initialization
     result["stage1_history"] = list(
         full.get("stage1_history", stage1.get("history", []))
     )
+    result["stage1_continuum_energy_retries"] = list(full.get(
+        "stage1_continuum_energy_retries",
+        stage1.get("continuum_energy_retries", []),
+    ))
     result["stage1_mu"] = float(full.get("stage1_mu", mu_stage1))
     result["stage1_skipped"] = bool(
         reusable_full is not None or full.get("stage1_skipped", skip_stage1)
@@ -4506,6 +4926,8 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             "error": refined.get("refinement_error"),
         }
         if accepted:
+            refined["initialization"] = initialization
+            refined["meta"]["initial_potential"] = dict(initialization)
             refined["scf_energy_refine_retry"] = energy_refine_record
             refined["runtime_s"] = total_s
             refined["meta"] = {**refined.get("meta", {}), "runtime_s": total_s,
@@ -4578,14 +5000,6 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             stage2_max_iter=max(int(cfg.stage2_max_iter), 300),
             scf_dn_tol=min(float(cfg.scf_dn_tol), 1.0e-6),
             scf_dv_tol=min(float(cfg.scf_dv_tol), 1.0e-6),
-            # A requested bound-pole search range is not evidence of a
-            # high-l continuum resonance. Only an actually unresolved high-l
-            # threshold warrants overriding the user's integration strategy.
-            cont_adaptive_mode_stage2=(
-                "phase-root"
-                if unresolved and shallow_l >= 1
-                else str(cfg.cont_adaptive_mode_stage2)
-            ),
             full_result_init=None,
             threshold_state_refine_retry=False,
             save_data=False,
@@ -4613,7 +5027,9 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         retried["threshold_state_refine_retry"] = retry_record
         if energy_refine_record is not None:
             retried["scf_energy_refine_retry"] = energy_refine_record
+        retried["initialization"] = initialization
         retried_meta = dict(retried.get("meta", {}))
+        retried_meta["initial_potential"] = dict(initialization)
         if energy_refine_record is not None:
             retried_meta["scf_energy_refine_retry"] = energy_refine_record
         retried_meta.update(
@@ -4690,8 +5106,20 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             print("[AA/external SCF]")
             if not debug:
                 print("  iter |       d_n |       d_v")
+        ext_start = None
+        if cfg.ext_initial_potential == "tf":
+            if initialization["model"] == "tf":
+                # The full preparation already solved both TF branches on this geometry.
+                ext_start = v_ext_init
+            else:
+                tf_state = _solve_tf_initial_state(cfg)
+                ext_start, _ = _resample_initial_potential(
+                    values=tf_state["v_ext"], source_r=tf_state["r"],
+                    target_r=r_full, name="v_ext_init",
+                )
         n_ext_fix, v_ext_fix, ext_status = _external_fixed_mu_scf(
             r=r_full,
+            v_ext_init=ext_start,
             g_ii=np.asarray(full["g_ii"], dtype=float),
             mu=mu_fix,
             temperature_ha=temperature_ha,
@@ -4729,6 +5157,9 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         result["n_pa"] = np.asarray(result["n_full"], dtype=float) - result["n_ext"]
         result["n_scr"] = result["n_pa"] - np.asarray(result["n_ion"], dtype=float)
         result["ext_status"] = dict(ext_status)
+        result["ext_status"]["initial_potential"] = cfg.ext_initial_potential
+        if cfg.ext_initial_potential == "tf" and _is_pbe(cfg.xc_model):
+            result["ext_status"]["initial_xc_evaluation"] = "pbe_zero_gradient"
         result["ext_history"] = list(ext_status.get("history", []))
         result["n_ext_tail_meta"] = dict(
             ext_status.get("tail_meta", {})
@@ -4858,6 +5289,8 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
     # finite-core provenance.  See https://libxc.gitlab.io/#citing-libxc.
     result["xc_provenance"] = xc_provenance(cfg.xc_model)
     result["v_scf"] = np.asarray(result["v_full"], dtype=float)
+    if v_corr_full is not None:
+        result["v_corr_full"] = v_corr_full.copy()
     result["v_decomposition_source_density"] = str(potential_source_key)
     result["v_decomposition_source_provenance"] = str(
         result.get(
@@ -4882,11 +5315,17 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
     v_full_diag = np.asarray(result["v_full"], dtype=float)
     if r_bound_diag.shape != r.shape or not np.allclose(r_bound_diag, r):
         v_full_diag = np.interp(r_bound_diag, r, v_full_diag, right=0.0)
+    bound_basis_l = np.asarray(
+        result.get("bound_basis_l_list", cfg.resolved_l_list()), dtype=int
+    )
+    bound_basis_caps = np.asarray(
+        result.get("bound_basis_n_states_by_l", cfg.resolved_n_states_by_l()), dtype=int
+    )
     bound_diag = _build_bound_tables_and_dos(
         r=r_bound_diag,
         v_full=v_full_diag,
-        l_list=cfg.resolved_l_list(),
-        n_states=cfg.resolved_n_states_by_l(),
+        l_list=bound_basis_l,
+        n_states=bound_basis_caps,
         mu=float(result["mu"]),
         temperature_ha=float(temperature_ha),
         energy_cut=float(energy_cut),
@@ -4900,14 +5339,15 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         r_target=r,
         r_ws=float(result["r_ws"]),
         ws_weight_min=float(cfg.ion_ws_weight_min),
+        continuum_energy_ha=result.get(
+            "dos_cont_ws_energy_ha", result.get("cont_phase_energy_ha"),
+        ),
     )
     result.update(bound_diag)
     result.pop("_bound_eigvals", None)
     result.pop("_bound_eigvecs", None)
     result.pop("_bound_energy_cut", None)
     result.pop("_bound_ion_cutoff", None)
-    bound_basis_l = cfg.resolved_l_list()
-    bound_basis_caps = cfg.resolved_n_states_by_l()
     bound_basis_diag = _bound_basis_saturation(
         np.asarray(result.get("bound_energy_ha", np.empty((0, 0))), dtype=float),
         bound_basis_l,
@@ -5008,7 +5448,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             r, np.asarray(result["n_ext"], dtype=float), float(result["r_ws"]),
             interpolate_boundary=exact_ws_boundary,
         )
-        if "n_ext" in result
+        if do_external and "n_ext" in result
         else np.nan
     )
     zbar_ws = float(z_nuc) - q_ion_ws
@@ -5131,12 +5571,12 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
                         "applied": False,
                         "error": "missing r_cut",
                     }
-    if "n_scr" in result:
+    if do_external and "n_scr" in result:
         q_scr_all = 4.0 * np.pi * trapz_integral(
             (r**2) * np.asarray(result["n_scr"], dtype=float), r
         )
         result["q_scr_all"] = float(q_scr_all)
-    if "n_pa" in result:
+    if do_external and "n_pa" in result:
         q_pa_all = 4.0 * np.pi * trapz_integral(
             (r**2) * np.asarray(result["n_pa"], dtype=float), r
         )
@@ -5165,17 +5605,6 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         result.get("ext_status", {}).get("final_ph_kappa", 0.0)
     )
     final_ph_kappa = max(stage2_final_ph_kappa, ext_final_ph_kappa)
-    if bool(result.get("stage2_converged", False)) and stage2_final_ph_kappa > 0.0:
-        raise RuntimeError(
-            "Internal error: stage-2 SCF was accepted before an unscreened "
-            "Poisson update after Poisson-Helmholtz preconditioning."
-        )
-    if bool(result.get("ext_status", {}).get("converged", False)) and ext_final_ph_kappa > 0.0:
-        raise RuntimeError(
-            "Internal error: external SCF was accepted before an unscreened "
-            "Poisson update after Poisson-Helmholtz preconditioning."
-        )
-
     final_tail_target = str(full_controls["target"])
     if final_tail_target in ("full", "both"):
         final_charge_tail_meta = dict(result.get("n_full_tail_meta", {}))
@@ -5195,6 +5624,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
 
     meta = {
         "element": symbol,
+        "citation_keys": citation_keys,
         "Z": int(z_nuc),
         "atomic_mass": atomic_weight,
         "rho_g_cc": float(cfg.rho_g_cc),
@@ -5220,7 +5650,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         "n_i_bohr3": float(n_i),
         "r_ws_bohr": float(r_ws),
         "ws_charge_quadrature": (
-            "exact_boundary_linear" if exact_ws_boundary else "sampled_step_grid"
+            "exact_boundary_cubic" if exact_ws_boundary else "sampled_step_grid"
         ),
         "ion_sphere_background_quadrature": (
             "analytic_sharp_shell"
@@ -5261,6 +5691,8 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         "full_fixed_mu_ha": (
             float(cfg.full_fixed_mu_ha) if cfg.full_fixed_mu_ha is not None else np.nan
         ),
+        "initial_potential": dict(initialization),
+        "ext_initial_potential": result["ext_status"].get("initial_potential"),
         "mu_stage1_ha": float(mu_stage1),
         "mu_final_ha": float(result["mu"]),
         "final_mu": float(result["mu"]),
@@ -5275,11 +5707,24 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         ),
         "cont_n_jobs": int(cfg.cont_n_jobs),
         "cont_n_e_base": int(cfg.cont_n_e_base),
+        "cont_e_tol": float(cfg.cont_e_tol),
         "cont_energy_mode": str(cfg.cont_energy_mode),
         "cont_adaptive_mode_stage1": str(cfg.cont_adaptive_mode_stage1),
         "cont_adaptive_mode_stage2": str(cfg.cont_adaptive_mode_stage2),
+        "cont_resonance_search": bool(cfg.cont_resonance_search),
+        "full_resonance_method": (_full_resonance_method(cont_stage2)
+                                  if cfg.electronic_model == "qm" else "off"),
+        "ext_resonance_method": "off",
         "cont_e_base_grid": str(cfg.cont_e_base_grid),
         "cont_dE_min": float(cfg.cont_dE_min),
+        "dos_bound_units": "states / Ha / ion",
+        "dos_bound_ws_units": "states / Ha / WS sphere",
+        "dos_cont_ideal_units": "states / Ha / Bohr^3",
+        "dos_cont_scattering_definition": "phase-shift excess plus ideal per volume",
+        "dos_cont_scattering_validation": "unvalidated SCF energy mesh and reference",
+        "dos_cont_ws_available": "dos_cont_ws" in result,
+        "dos_cont_ws_units": "states / Ha / WS sphere",
+        "dos_cont_ws_source": "final continuum basis before Fermi weighting and B3 tail reconstruction",
         "cont_e_min": float(cfg.cont_e_min),
         "cont_near_zero_log_grid": bool(cfg.cont_near_zero_log_grid),
         "cont_near_zero_log_points_per_decade": int(
@@ -5343,6 +5788,9 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         "full_cont_density_rmax": cont_stage2.get("density_rmax"),
         "cont_partial_wave_tol": float(cfg.cont_partial_wave_tol),
         "cont_free_completion": cfg.cont_free_completion,
+        "cont_origin_points": cfg.cont_origin_points,
+        "mu_charge_tol_e": float(cfg.mu_charge_tol),
+        "mu_xtol_ha": float(cfg.mu_xtol),
         "adaptive_basis_quadrature": (
             "panel_quadratic_with_integrated_fd"
             if cfg.cont_energy_mode == "adaptive" and cfg.cont_adaptive_reuse_basis
@@ -5378,6 +5826,8 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         "b3_tail_fit_window_mode_resolved": str(full_controls["fit_window_mode"]),
         "b3_tail_blend_points": int(cfg.b3_tail_blend_points),
         "b3_tail_model": str(cfg.b3_tail_model),
+        "b3_tail_stage1_model": str(stage1_cfg.b3_tail_model),
+        "scf_tail_response": bool(cfg.scf_tail_response),
         "b3_tail_auto_rel_improve_tol": float(cfg.b3_tail_auto_rel_improve_tol),
         "b3_tail_auto_signal_rel_tol": float(cfg.b3_tail_auto_signal_rel_tol),
         "b3_r_fit_max_mult": cfg.b3_r_fit_max_mult,
@@ -5516,7 +5966,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         "ext_n0_mode": str(
             _resolve_n0_mode(cfg, b3_tail_mode=str(ext_controls["mode"]))
         ),
-        "ext_r_dft_max_bohr": (
+        "ext_r_dft_max_bohr": np.nan if not do_external else (
             float(ext_controls["solve_rmax"])
             if ext_controls["solve_rmax"] is not None
             else float(rmax)
@@ -5638,6 +6088,12 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         "bound_basis_saturated": bool(
             result.get("bound_basis_saturated", False)
         ),
+        "bound_auto_expand": bool(cfg.electronic_model == "qm"
+                                  and cfg.bound_auto_expand
+                                  and not cfg._use_manual_bound_basis()),
+        "bound_auto_max_states": int(cfg.bound_auto_max_states),
+        "bound_auto_l_max": int(cfg.bound_auto_l_max),
+        "bound_auto_search": dict(result.get("bound_auto_search", {})),
         "bound_basis_radial_saturated_l": [
             int(value) for value in np.asarray(
                 result.get("bound_basis_radial_saturated_l", []), dtype=int
@@ -5746,6 +6202,11 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             l_vals,
             energy_cut=float(energy_cut),
         )
+        if cfg.electronic_model == "qm":
+            _print_resonance_peaks(
+                result.get("full_resonance_peaks"),
+                result.get("full_resonance_undersampled_l"),
+            )
         if bool(result.get("bound_basis_saturated", False)):
             radial = np.asarray(
                 result.get("bound_basis_radial_saturated_l", []), dtype=int

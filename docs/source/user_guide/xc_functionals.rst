@@ -194,8 +194,6 @@ The behavior is controlled at any high-level entry point:
        temperature_ev=2.0,
        rho_g_cc=1.0,
        xc_model="pbe",
-       gga_core_mode="finite",  # default
-       gga_core_zr=0.05,
    )
 
 Use ``gga_core_mode="strict"`` only to inspect or reproduce the unregularized

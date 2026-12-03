@@ -49,7 +49,9 @@ def _walk(value: Any, *, path: str = "") -> list[tuple[str, str]]:
 def public_release_blockers(root: Path) -> list[dict[str, str]]:
     """Return unresolved redistribution gates under ``root/benchmarks``."""
     records: list[dict[str, str]] = []
-    for manifest in sorted((root / "benchmarks").rglob("manifest.json")):
+    manifests = (root / "benchmarks").rglob("manifest.json")
+    references = (root / "src/otter/data/reference_data").glob("*/manifest.json")
+    for manifest in sorted((*manifests, *references)):
         payload = json.loads(manifest.read_text(encoding="utf-8"))
         for key_path, value in _walk(payload):
             records.append(

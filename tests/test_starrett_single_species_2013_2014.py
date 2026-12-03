@@ -106,7 +106,7 @@ def _ion_sphere_radius_bohr(
 
 
 def test_reference_manifest_is_complete_attributed_and_checksummed() -> None:
-    directory = ROOT / "benchmarks" / "reference_data" / BENCHMARK_ID
+    directory = ROOT / "src" / "otter" / "data" / "reference_data" / BENCHMARK_ID
     manifest = _json(directory / "manifest.json")
     assert manifest["schema_version"] == "otter_reference_manifest_v1"
     assert manifest["redistribution_status"] == (
@@ -136,7 +136,7 @@ def test_reference_manifest_is_complete_attributed_and_checksummed() -> None:
 def test_reference_source_and_coordinate_units_are_explicit() -> None:
     manifest = _json(
         ROOT
-        / "benchmarks"
+        / "src" / "otter" / "data"
         / "reference_data"
         / BENCHMARK_ID
         / "manifest.json"
@@ -151,14 +151,17 @@ def test_reference_source_and_coordinate_units_are_explicit() -> None:
     assert by_name["gii_H_80gcc_5.0ev_starrett.csv"][
         "column_1_unit"
     ] == "Bohr"
-    assert all(
-        record["citation_key"] == "StarrettSaumon2014"
-        for record in manifest["files"]
-    )
-    assert manifest["publication"]["doi"] == (
-        "10.1016/j.hedp.2013.12.001"
-    )
-    assert manifest["publication"]["pii"] == "S1574181813001900"
+    for record in manifest["files"]:
+        key = record["citation_key"]
+        assert key in manifest["publications"]
+        assert record["figure"]
+        if record["element"] in {"C", "Fe"}:
+            assert key == "StarrettSaumon2013"
+        else:
+            assert key == "StarrettSaumon2014"
+    carbon = by_name["gii_C_12.64gcc_64.64ev_starrett.csv"]
+    assert carbon["figure"] == "8"
+    assert "unresolved" in carbon["trace_identity"]
 
 
 @pytest.mark.private_baseline
@@ -245,12 +248,6 @@ def test_baseline_coverage_and_strict_promotion_are_explicit() -> None:
                     rtol=1.0e-12,
                     atol=1.0e-14,
                 )
-    controller = (
-        ROOT
-        / "benchmarks"
-        / "examples"
-        / "plot_starrett_single_species_2013_2014.py"
-    )
     # The capture revision is historical; reproduction wiring can evolve.
     assert len(manifest["producer"]["current_controller_sha256"]) == 64
 
@@ -258,7 +255,7 @@ def test_baseline_coverage_and_strict_promotion_are_explicit() -> None:
 @pytest.mark.private_baseline
 def test_reference_coordinate_rmse_is_independently_reproduced() -> None:
     baseline_dir = ROOT / "benchmarks" / "baselines" / BENCHMARK_ID
-    reference_dir = ROOT / "benchmarks" / "reference_data" / BENCHMARK_ID
+    reference_dir = ROOT / "src" / "otter" / "data" / "reference_data" / BENCHMARK_ID
     manifest = _json(baseline_dir / "manifest.json")
     records = {record["state_id"]: record for record in manifest["states"]}
 
@@ -327,15 +324,14 @@ def test_reference_coordinate_rmse_is_independently_reproduced() -> None:
 def test_gallery_is_standalone_and_saves_png_and_pdf() -> None:
     path = (
         ROOT
-        / "benchmarks"
-        / "examples"
+        / "benchmarks/runners/gallery"
         / "plot_starrett_single_species_2013_2014.py"
     )
     source = path.read_text(encoding="utf-8")
     ast.parse(source, filename=str(path))
-    assert "USE_PRECOMPUTED_DATA = False" in source
     assert "PlasmaWorkflowConfig" in source
     assert "solve_plasma_workflow(" in source
+    source += (ROOT / "benchmarks/runners/starrett_single_species_2013_2014_records.py").read_text()
     assert "reference_records_by_file" in source
     assert "validated_two_column_curve" in source
     assert "validate_baseline_payload" in source

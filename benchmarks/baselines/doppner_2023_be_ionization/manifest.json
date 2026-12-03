@@ -281,5 +281,13 @@
   "review": {
     "date": "2026-09-09",
     "scope": "48 full-AA states: SCF residuals, threshold status and scattering-window availability; finer-grid control at 50 eV, 65 g/cm3"
+  },
+  "display_scan": {
+    "data_file": "Be_ionization_0p4p5.npz",
+    "data_sha256": "4642f9f6c656d20047d52400f0380d91036ef30e61fa9237781b32b1d9f5a79f",
+    "calculation_source_revision": "461b54b55a7ad49640f804b8de19a1dcc73a8a42",
+    "source_log_sha256": "798535ef2e19b5cc0626388fab8a9be7aba185b8060598136dd5fe8c433a63af",
+    "xc_model": "dirac",
+    "description": "48 converged full SCF states. Ionization and chemical potential are retained at the six decimal places printed by the benchmark runner."
   }
 }

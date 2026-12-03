@@ -1,8 +1,7 @@
 """Regenerate the Otter carbon LFC-sensitivity comparison at 5 g/cc.
 
-For each temperature the expensive full/external KS average atom is solved
-once.  The converged electronic payload is then reused for all five local
-field corrections, so differences in :math:`V_{ii}`, :math:`g_{ii}`, and
+At each temperature, all five local-field corrections use the same
+converged full and external Kohn–Sham solutions. Differences in :math:`V_{ii}`, :math:`g_{ii}`, and
 :math:`S_{ii}` isolate only the downstream jellium-response model.
 
 Candidate files are written below
@@ -12,10 +11,8 @@ checksummed data package is never overwritten by this program.
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
-import hashlib
 import json
 from pathlib import Path
-import subprocess
 import sys
 import time
 from typing import Any
@@ -24,10 +21,19 @@ import numpy as np
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+if __name__ == "__main__" and str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from benchmarks.runners.provenance import (
+    git_commit as _git_commit,
+    git_status as _git_status_porcelain,
+    text_sha256 as _text_sha256,
+)
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from otter.io.files import sha256_file as _sha256
 from otter import (  # noqa: E402
     PlasmaWorkflowConfig,
     continue_plasma_workflow_from_electronic_result,
@@ -59,43 +65,6 @@ OUTPUT_DIR = (
 )
 SCHEMA = "otter_carbon_lfc_sensitivity_state_v2"
 STORAGE_PROFILE = "benchmark_analysis"
-
-
-def _git_commit() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
-
-
-def _git_status_porcelain() -> str:
-    """Return the exact dirty-tree description used by the producer."""
-    try:
-        return subprocess.check_output(
-            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return "git metadata unavailable\n"
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _text_sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _producer_metadata() -> dict[str, Any]:
@@ -428,7 +397,7 @@ def regenerate(*, output_dir: Path = OUTPUT_DIR) -> list[Path]:
                 "configuration": json.loads(str(payloads[temperature_ev]["producer_signature_json"].item())),
             }
         )
-        print(f"[saved] {path.relative_to(ROOT)}", flush=True)
+        print(f"[saved] {path}", flush=True)
 
     manifest = {
         "schema_version": "otter_benchmark_manifest_v2",
@@ -511,7 +480,7 @@ def regenerate(*, output_dir: Path = OUTPUT_DIR) -> list[Path]:
         json.dumps(manifest, indent=2, sort_keys=False) + "\n",
         encoding="utf-8",
     )
-    print(f"[saved] {manifest_path.relative_to(ROOT)}", flush=True)
+    print(f"[saved] {manifest_path}", flush=True)
     return paths
 
 

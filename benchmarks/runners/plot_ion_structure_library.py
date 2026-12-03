@@ -8,13 +8,13 @@ reference units explicitly, and recomputes pointwise interpolation metrics.
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import os
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import otter.io.files as otter_files
 import otter.numerics.constants as otter_constants
 import otter.plotting as otter_plotting
 
@@ -22,7 +22,7 @@ import otter.plotting as otter_plotting
 SHOW_FIGURES = False
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE_DIR = ROOT / "benchmarks" / "baselines" / "ion_structure_library"
-REFERENCE_DIR = ROOT / "benchmarks" / "reference_data" / "ion_structure_library"
+REFERENCE_DIR = ROOT / "src" / "otter" / "data" / "reference_data" / "ion_structure_library"
 OUTPUT_DIR = ROOT / "benchmarks" / "outputs" / "ion_structure_library"
 MANIFEST_PATH = BASELINE_DIR / "manifest.json"
 METRICS_PATH = OUTPUT_DIR / "metrics.csv"
@@ -202,14 +202,6 @@ OTTER_SERIES.update(
 MD_MIN_HALF_SPACE_MODES_PER_BIN = 4
 
 
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def load_manifest(path: Path = MANIFEST_PATH) -> dict[str, Any]:
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if manifest.get("schema_version") != "otter_benchmark_manifest_v1":
@@ -227,8 +219,7 @@ def load_manifest(path: Path = MANIFEST_PATH) -> dict[str, Any]:
 
 
 def load_baseline(path: Path) -> dict[str, np.ndarray]:
-    with np.load(path, allow_pickle=False) as archive:
-        data = {key: np.asarray(archive[key]) for key in archive.files}
+    data = otter_files.load_npz(path)
     if str(data["schema_version"].item()) not in SCHEMAS:
         raise ValueError(f"Unsupported baseline schema in {path}.")
     for key, value in data.items():
@@ -251,7 +242,7 @@ def load_states(
         if path.parent != baseline_dir.resolve():
             raise ValueError("Baseline path escapes its package directory.")
         if verify_checksums and baseline_dir.resolve() == BASELINE_DIR.resolve():
-            if sha256_file(path) != state["baseline_sha256"]:
+            if otter_files.sha256_file(path) != state["baseline_sha256"]:
                 raise RuntimeError(f"Checksum mismatch for {path}.")
         data = load_baseline(path)
         state_id = str(data["state_id"].item())

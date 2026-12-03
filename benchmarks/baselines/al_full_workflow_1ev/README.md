@@ -14,7 +14,5 @@ the standalone producer script and data hashes, common AA-domain settings,
 strict HNC and finite-DST closure tolerances, units, and the development
 worktree fingerprint used for this reviewed calculation.
 
-The gallery defaults to this checksummed file.  Set
-`RECOMPUTE_WITH_OTTER = True` in
-`docs/examples/plot_al_full_workflow.py` to stage a fresh result under
-`benchmarks/outputs/al_full_workflow_1ev/recomputed`.
+The gallery calculates the state and saves its orbitals and DOS under
+`benchmarks/outputs/al_full_workflow_1ev/`.

@@ -30,7 +30,7 @@ def test_both_reproduction_paths_use_default_carbon_precision():
                  rho_g_cc=20., te_ev=50., ti_ev=50.)
     for relative, function, kwargs in (
         ("benchmarks/runners/regenerate_ion_structure_library.py", "_configuration", {}),
-        ("benchmarks/examples/plot_ion_structure_library.py", "workflow_config", {"ion_temperature_ev": 50.}),
+        ("benchmarks/runners/gallery/plot_ion_structure_library.py", "workflow_config", {"ion_temperature_ev": 50.}),
     ):
         spec = importlib.util.spec_from_file_location("library_settings_test", root / relative)
         module = importlib.util.module_from_spec(spec)

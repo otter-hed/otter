@@ -209,7 +209,7 @@ def style_rcparams(
     Parameters
     ----------
     profile
-        ``"thesis"`` for publication-quality gallery/slide figures,
+        ``"thesis"`` for gallery figures and slides,
         ``"docs"`` for compact screen figures, or ``"paper"`` for journal
         figures.
     palette

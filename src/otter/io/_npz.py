@@ -1,4 +1,4 @@
-"""Private helpers for safe NumPy archive writes."""
+"""Atomic NumPy archive writes."""
 
 from __future__ import annotations
 
@@ -16,7 +16,11 @@ def save_npz_atomic(
     *,
     compressed: bool = True,
 ) -> Path:
-    """Write an NPZ beside ``path`` and atomically replace the destination."""
+    """Save named arrays and return the destination path.
+
+    The keys in ``payload`` are the NPZ field names. Set ``compressed=False``
+    for an uncompressed archive. A write error leaves an existing file intact.
+    """
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
     saver = np.savez_compressed if bool(compressed) else np.savez

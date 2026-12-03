@@ -1,12 +1,12 @@
 """Load and validate the precomputed Al IS/SC gallery result."""
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import otter.io.files as otter_files
 import otter.numerics.constants as otter_constants
 
 
@@ -22,14 +22,6 @@ CANDIDATE_PATH = (
     / "Al_rho8p1gcc_Te15eV_Ti15eV_qm_tf_is_sc.npz"
 )
 SCHEMA = "otter_al_is_sc_comparison_v1"
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def load_manifest() -> dict[str, Any]:
@@ -99,12 +91,11 @@ def load_state(
         archive_path = BASELINE_DIR / manifest["state"]["data_file"]
         if verify_checksum:
             expected = manifest["state"]["data_sha256"]
-            if sha256_file(archive_path) != expected:
+            if otter_files.sha256_file(archive_path) != expected:
                 raise RuntimeError("Al IS/SC example-result checksum mismatch.")
     else:
         archive_path = Path(path)
-    with np.load(archive_path, allow_pickle=False) as archive:
-        state = {key: np.asarray(archive[key]) for key in archive.files}
+    state = otter_files.load_npz(archive_path)
     for key, value in state.items():
         if value.dtype.hasobject:
             raise TypeError(f"Object dtype is forbidden for {key!r}.")

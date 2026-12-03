@@ -1,4 +1,4 @@
-"""Fast contract tests for the expensive Al KS-DFT/TF producer."""
+"""Check the convergence criteria for the aluminium KS-DFT and TF comparison."""
 from __future__ import annotations
 
 import importlib.util

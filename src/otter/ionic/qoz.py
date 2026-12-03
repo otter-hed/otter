@@ -13,12 +13,7 @@ especially Eq. (20), DOI 10.1103/PhysRevE.90.033110.  Chabrier's
 finite-temperature jellium LFC is the production default; model-specific
 references and implementation provenance are recorded in
 ``otter.ionic.lfc``.  The canonical keys are
-:cite:`StarrettSaumon2014,StarrettEtAl2014,Mermin1970,Chabrier1990`.
-
-The ``lindhard_fd`` path evaluates the collisionless static
-finite-temperature Lindhard response.  Mermin's relaxation-time construction
-:cite:`Mermin1970` is cited for the dielectric-response context; this path
-does not introduce Mermin's finite collision frequency.
+:cite:`StarrettSaumon2014,StarrettEtAl2014,Chabrier1990`.
 
 Anderson mixing, matrix-free Newton iterations, adaptive potential
 continuation, high-k tapering and discrete-transform charge closure are
@@ -82,12 +77,11 @@ class QOZResponseOptions(CitationMixin):
 
     @property
     def citation_keys(self) -> tuple[str, ...]:
-        return (
+        return tuple(dict.fromkeys((
             "StarrettSaumon2014",
-            "StarrettEtAl2014",
             *citation_keys_for_chi0_model(self.chi0_model),
             *citation_keys_for_lfc_model(self.lfc_model),
-        )
+        )))
 
 
 @dataclass(frozen=True)
@@ -539,11 +533,10 @@ def chi0_lindhard_finite_t(
 
     References
     ----------
-    N. D. Mermin, Phys. Rev. B 1, 2362 (1970),
-    DOI 10.1103/PhysRevB.1.2362.  That paper gives the conserving
-    relaxation-time construction based on the Lindhard dielectric function.
-    This routine evaluates only its collisionless, static non-interacting
-    input and does not implement a finite relaxation rate.
+    :cite:t:`Chabrier1990`, Eq. (13), gives the two-spin screening integral
+    in units of the Fermi wave number. In atomic units its screening wave
+    number satisfies ``K_e(k)**2 = -4*pi*chi0(k)``. Eqs. (15)--(16) give
+    the long-wavelength limit.
     """
     k_arr = np.ascontiguousarray(np.asarray(k, dtype=np.float64))
     if np.any(k_arr < 0.0):
@@ -1199,7 +1192,7 @@ def hnc_solver(
       N_new(k) = h(k) - c(k)
 
     The OZ/HNC closure is the one used in Starrett--Saumon (2014),
-    Eqs. (14)--(18).  Anderson/Picard mixing and the physical iterate guards
+    Eqs. (12)--(13).  Anderson/Picard mixing and the physical iterate guards
     are Otter numerical choices, not prescriptions from that reference.
     """
     r = np.asarray(r, dtype=float)
@@ -1286,20 +1279,11 @@ def hnc_solver(
         tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
     ]:
         """
-        Reject obviously non-physical HNC iterates before accepting them.
+        Test a trial HNC iterate before mixing. The static structure factor
+        must be finite and within the configured bounds. The mean of g(r)
+        over the outer radial samples must lie within the prescribed range
+        around unity. If either check fails, the outer iteration backtracks.
 
-        Why this exists
-        ---------------
-        Plain fixed-point / Anderson updates occasionally jump to a branch with
-        negative S(k), huge spikes, or a tail that no longer tends to 1. Once
-        the iteration enters such a branch it rarely recovers on its own.
-
-        This helper acts as a guard:
-          - S(k) must stay finite and mostly positive
-          - the far tail of g(r) must stay near 1
-
-        If a trial point fails these tests, the outer loop backtracks instead
-        of accepting it.
         """
         if not np.all(np.isfinite(cand_n)):
             return False, None

@@ -1,13 +1,13 @@
 .. Recorded validation output; presentation only, not solver input.
 
 .. image:: /_static/gallery_results/plot_ion_structure_library/figure_001.svg
-   :alt: Recorded result for plot_ion_structure_library
+   :alt: Aluminium and beryllium static ion structure factors with reference data.
 
 .. image:: /_static/gallery_results/plot_ion_structure_library/figure_002.svg
-   :alt: Recorded result for plot_ion_structure_library
+   :alt: Pair distributions of beryllium and carbon with reference data.
 
-Recorded terminal output
-~~~~~~~~~~~~~~~~~~~~~~~~
+Numerical results
+~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 

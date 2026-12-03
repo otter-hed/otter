@@ -16,10 +16,8 @@ archive and checksum manifest under
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
-import hashlib
 import json
 from pathlib import Path
-import subprocess
 import sys
 import time
 from typing import Any
@@ -28,10 +26,20 @@ import numpy as np
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+if __name__ == "__main__" and str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from benchmarks.runners.provenance import (
+    git_commit as _git_commit,
+    git_status as _git_status_porcelain,
+    text_sha256 as _text_sha256,
+)
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from otter.electronic.orbitals import finite_bound_levels as _finite_bound_levels
+from otter.io.files import sha256_file as _sha256
 from otter.electronic.full_external import FullExternalConfig
 from otter import PlasmaWorkflowConfig, solve_plasma_workflow  # noqa: E402
 from otter.experimental import (  # noqa: E402
@@ -73,43 +81,6 @@ MANIFEST_PATH = OUTPUT_DIR / "manifest.json"
 SCHEMA = "otter_al_is_sc_comparison_v1"
 
 
-def _git_commit() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
-
-
-def _git_status_porcelain() -> str:
-    """Return the complete tracked/untracked producer status."""
-    try:
-        return subprocess.check_output(
-            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return "git metadata unavailable\n"
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _text_sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def configuration(model: str) -> PlasmaWorkflowConfig:
     """Return the documented IS workflow used as the SC starting point."""
     model_key = str(model).strip().lower()
@@ -124,56 +95,6 @@ def configuration(model: str) -> PlasmaWorkflowConfig:
         **model_override,
         hnc_closure_transform_tol=HNC_CLOSURE_TOL,
     )
-
-
-def _finite_bound_levels(electronic: dict[str, Any]) -> dict[str, np.ndarray]:
-    """Flatten finite negative-energy KS levels for a portable archive."""
-    energies = np.asarray(
-        electronic.get("bound_energy_ha", np.empty((0, 0))),
-        dtype=float,
-    )
-    l_values = np.asarray(
-        electronic.get("bound_l_list", np.arange(energies.shape[0])),
-        dtype=int,
-    )
-    fd = np.asarray(
-        electronic.get("bound_fd", np.zeros_like(energies)),
-        dtype=float,
-    )
-    occupations = np.asarray(
-        electronic.get("bound_occ_deg_fd", np.zeros_like(energies)),
-        dtype=float,
-    )
-    records: list[tuple[int, int, float, float, float]] = []
-    for li in range(energies.shape[0]):
-        for ni in range(energies.shape[1]):
-            energy = float(energies[li, ni])
-            if np.isfinite(energy) and energy < 0.0:
-                records.append(
-                    (
-                        int(l_values[li]),
-                        int(ni + 1),
-                        energy,
-                        float(fd[li, ni]),
-                        float(occupations[li, ni]),
-                    )
-                )
-    if not records:
-        return {
-            "bound_l": np.empty(0, dtype=int),
-            "bound_n_index": np.empty(0, dtype=int),
-            "bound_energy_ha": np.empty(0),
-            "bound_fd": np.empty(0),
-            "bound_occ_deg_fd": np.empty(0),
-        }
-    values = np.asarray(records, dtype=float)
-    return {
-        "bound_l": values[:, 0].astype(int),
-        "bound_n_index": values[:, 1].astype(int),
-        "bound_energy_ha": values[:, 2],
-        "bound_fd": values[:, 3],
-        "bound_occ_deg_fd": values[:, 4],
-    }
 
 
 def _extract_path(workflow: dict[str, Any]) -> dict[str, Any]:
@@ -483,7 +404,7 @@ def regenerate(
         json.dumps(manifest, indent=2) + "\n",
         encoding="utf-8",
     )
-    print(f"[saved candidate] {output_path.relative_to(ROOT)}", flush=True)
+    print(f"[saved candidate] {output_path}", flush=True)
     print(
         "[note] Accepted gallery data were not modified; review before promotion.",
         flush=True,

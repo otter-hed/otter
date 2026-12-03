@@ -10,7 +10,7 @@
     "git_commit": "cd0582639d6e5509cdd30475310e14d77db97e22",
     "script_relative_path": "benchmarks/runners/regenerate_carbon_lfc_sensitivity.py",
     "script_sha256": "f54eb68c154a53cb2d82f9338c726bf90c01ec80b4387e4cdfb3557b387e9ffd",
-    "script_sha256_current": "005a129f3cc3fdb219797abd50cc33300742c952e3e4a032577e2a17cf6304bf",
+    "script_sha256_current": "8db42141ebf95ad74edac6e93d998da804274947edac613a0a7305a83196a9c7",
     "worktree_clean_at_generation": false,
     "git_status_porcelain_sha256": "735aed4dd6543b1f3c57e19482cb230a2257d2f444d6ce8b0db0b9734ed135ff",
     "note": "git_commit identifies HEAD only. When worktree_clean_at_generation is false, script_sha256 and the status hash disclose that uncommitted source participated.",

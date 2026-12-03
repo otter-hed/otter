@@ -2,22 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import importlib.util
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-
-ROOT = Path(__file__).resolve().parents[1]
-MODULE_PATH = ROOT / "tools" / "otter_lammps_md.py"
-SPEC = importlib.util.spec_from_file_location("otter_lammps_md", MODULE_PATH)
-assert SPEC is not None and SPEC.loader is not None
-md = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = md
-SPEC.loader.exec_module(md)
+from otter.ionic import md
 
 
 def _potential(left: str, right: str, scale: float = 1.0):
@@ -189,6 +180,33 @@ def test_shifted_coulomb_table_matches_analytic_energy_and_force(
     )
 
 
+def test_hh_core_continuation_preserves_tabulated_outer_potentials(tmp_path):
+    species = (md.MDSpecies("C", 12., 10, 3.4), md.MDSpecies("H", 1., 20, 1.))
+    config = replace(_config(tmp_path, species), table_points=1024)
+    r = np.linspace(.05, 20., 512)
+    pairs = [md.PairPotential(a.symbol, b.symbol, r,
+                              a.charge_e * b.charge_e / r - np.exp(-r))
+             for i, a in enumerate(species) for b in species[i:]]
+    path = tmp_path / "pair_potentials.table"
+    md.prepare_lammps_run(config, pairs)
+    other, hh = path.read_text().split("V_H_H\n")
+    old = np.loadtxt(hh.splitlines()[2:])
+    pairs[-1] = replace(pairs[-1], screened_core_min_bohr=.01)
+    md.prepare_lammps_run(config, pairs)
+    same, hh = path.read_text().split("V_H_H\n")
+    assert same == other
+    table = np.loadtxt(hh.splitlines()[2:])
+    assert int(hh.splitlines()[0].split()[1]) == len(table)
+    np.testing.assert_array_equal(table[-len(old):, 1:], old[:, 1:])
+    radius, energy, force = table[:len(table)-len(old)+1, 1:].T
+    assert radius[0] == pytest.approx(.01 * md.BOHR_TO_ANGSTROM)
+    np.testing.assert_allclose(force, force[-1] * radius / radius[-1])
+    np.testing.assert_allclose(
+        np.diff(energy), -.5 * (force[:-1] + force[1:]) * np.diff(radius),
+        atol=1e-10,
+    )
+
+
 def test_otter_potential_matrix_conversion() -> None:
     radius = np.linspace(0.1, 2.0, 8)
     matrix = np.empty((2, 2, radius.size))
@@ -318,3 +336,57 @@ def test_completion_requires_the_end_of_the_nve_run(tmp_path: Path) -> None:
     assert md._completed_lammps_run(tmp_path)
     (tmp_path / "in.otter_md").write_text("changed input\n", encoding="utf-8")
     assert not md._completed_lammps_run(tmp_path)
+
+
+def test_benchmark_table_and_multichannel_rdf(tmp_path):
+    from otter.io.lammps import read_rdf_blocks, write_shifted_force_table
+    from otter.numerics.constants import BOHR_TO_ANGSTROM, HA_TO_EV
+
+    radius = np.linspace(.1, 2., 12)
+    table = tmp_path / "pair.table"
+    size, cutoff = write_shifted_force_table(table, radius, radius**2, r_max_bohr=2.,
+                                             section="PAIR", description="quadratic")
+    rows = np.loadtxt(table, skiprows=5)
+    assert size == len(rows) and cutoff == pytest.approx(2 * BOHR_TO_ANGSTROM)
+    np.testing.assert_allclose(rows[:, 2], (radius-2)**2 * HA_TO_EV, atol=1e-11)
+    np.testing.assert_allclose(rows[:, 3], -2*(radius-2)*HA_TO_EV/BOHR_TO_ANGSTROM, atol=1e-11)
+
+    rdf = tmp_path / "rdf"
+    rdf.write_text("# two pairs\n0 2\n1 1 2 0 3 0\n2 2 4 0 5 0\n100 2\n1 1 6 0 7 0\n2 2 8 0 9 0\n")
+    r, blocks = read_rdf_blocks(rdf, 2)
+    np.testing.assert_allclose(r * BOHR_TO_ANGSTROM, [1., 2.])
+    np.testing.assert_array_equal(blocks, [[[2, 3], [4, 5]], [[6, 7], [8, 9]]])
+    rdf.write_text("0 -1\n")
+    with pytest.raises(ValueError, match="block length"):
+        read_rdf_blocks(rdf, 1)
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_cubic_trajectory_and_first_reciprocal_shell(tmp_path, typed):
+    from otter.io.lammps import read_trajectory
+    from otter.ionic.structure_factor import static_structure_factors
+    from otter.numerics.constants import BOHR_TO_ANGSTROM
+
+    header = "id type x y z" if typed else "id x y z"
+    rows = ["1 1 0 0 0", "2 2 1 0 0"] if typed else ["1 0 0 0", "2 1 0 0"]
+    frames = []
+    for step, atoms in enumerate((rows, rows[::-1])):
+        frames.extend(["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "2",
+                       "ITEM: BOX BOUNDS pp pp pp", "0 2", "0 2", "0 2",
+                       "ITEM: ATOMS " + header, *atoms])
+    path = tmp_path / "trajectory.lammpstrj"
+    path.write_text("\n".join(frames))
+    positions, types, length = read_trajectory(path)
+    np.testing.assert_array_equal(positions[0], positions[1])
+    np.testing.assert_array_equal(types, [1, 2 if typed else 1])
+    np.testing.assert_allclose(length, 2 / BOHR_TO_ANGSTROM)
+    k0 = 2 * np.pi / length
+    k, total, sem, partial, partial_sem, modes = static_structure_factors(
+        positions, types, length, k_max_bohr_inv=1.1*k0, bin_width_bohr_inv=k0/2)
+    # Half-box separation cancels the x mode. The y and z modes each give S=2.
+    np.testing.assert_allclose(k, [k0])
+    np.testing.assert_array_equal(modes, [3])
+    np.testing.assert_allclose(total, [4/3])
+    np.testing.assert_allclose(partial, [[1, 1/3, 1]] if typed else [[4/3]])
+    np.testing.assert_array_equal(sem, 0)
+    np.testing.assert_array_equal(partial_sem, 0)

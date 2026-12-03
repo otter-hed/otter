@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from otter._version import __version__
 from otter.electronic.orbitals import bound_wavefunctions, ion_orbital_form_factors
+from otter.electronic.spectra import compute_electronic_spectrum
 from otter.workflows import (
     PlasmaWorkflowConfig,
     PreparedMulticomponentIonStructure,
@@ -21,6 +22,7 @@ from otter.io.state import (
     load_plasma_state,
     save_plasma_state,
 )
+from otter.ionic.structure_factor import rayleigh_weight
 from otter.literature import (
     CitationMixin,
     bibliography_entries,
@@ -41,6 +43,7 @@ __all__ = [
     "continue_plasma_workflow_from_electronic_result",
     "bibliography_entries",
     "bound_wavefunctions",
+    "compute_electronic_spectrum",
     "get_bibtex_ref_string",
     "get_cite_ref_string",
     "get_formatted_ref_string",
@@ -48,6 +51,7 @@ __all__ = [
     "parse_formula_composition",
     "prepare_multicomponent_ion_structure_from_electronic_result",
     "load_plasma_state",
+    "rayleigh_weight",
     "resolve_plasma_composition",
     "run_formula_workflow",
     "save_plasma_state",

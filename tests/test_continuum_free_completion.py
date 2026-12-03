@@ -199,19 +199,42 @@ def test_full_external_and_basis_discovery_receive_same_switch(enabled):
         controls = ks._adaptive_reuse_spectral_controls(params)
         assert controls["free_completion"] is enabled
     assert cfg.cont_rmax_mult == 7
-    assert cfg.b3_r_cut_mult == 4
-    assert cfg.b3_r_fit_max_mult == 5
+    assert cfg.b3_r_cut_mult == 5.5
+    assert cfg.b3_r_fit_max_mult == 6.5
 
 
 @pytest.mark.parametrize("value", ["false", 1, None])
 def test_invalid_completion_switch_is_rejected(value):
     with pytest.raises(ValueError, match="boolean"):
         sc._scattering_density_and_phase(**settings(), free_completion=value)
-    with pytest.raises(ValueError, match="boolean"):
-        fe.FullExternalConfig(
-            element="Be", temperature_ev=10.0, rho_g_cc=10.0,
-            cont_free_completion=value,
+    if value is not None:
+        with pytest.raises(ValueError, match="boolean"):
+            fe.FullExternalConfig(
+                element="Be", temperature_ev=10.0, rho_g_cc=10.0,
+                cont_free_completion=value,
+            )
+
+
+@pytest.mark.parametrize("model,enabled", [("qm", True), ("tf", False)])
+def test_workflow_default_resolves_completion_for_the_electronic_model(model, enabled):
+    cfg = fe.FullExternalConfig("Be", 10., 10., electronic_model=model)
+    assert cfg.cont_free_completion is enabled
+    for external in (False, True):
+        params = fe._build_continuum_params(
+            cfg, l_max=50, r_ws=1., rmax=15., adaptive_mode="simpson",
+            b3_stage_mode="in_scf", e_max_mode="fixed", for_external=external,
         )
+        assert params["free_completion"] is enabled
+    assert (cfg.cont_rmax_mult, cfg.b3_r_cut_mult, cfg.b3_r_fit_max_mult) == (7, 5.5, 6.5)
+
+
+def test_automatic_completion_is_resolved_before_config_serialization():
+    from dataclasses import asdict
+
+    cfg = fe.FullExternalConfig("Be", 10., 10., cont_free_completion=None)
+    assert asdict(cfg)["cont_free_completion"] is True
+    restored = fe.FullExternalConfig(**asdict(cfg))
+    assert restored.cont_free_completion is True
 
 
 def test_tf_cannot_silently_accept_quantum_completion():
@@ -239,7 +262,7 @@ def test_reused_full_rejects_a_different_completion_mode(enabled):
     candidate.update(
         converged=True, scf_convergence_steps=3,
         meta={"cont_free_completion": not enabled,
-              "ws_charge_quadrature": "exact_boundary_linear"},
+              "ws_charge_quadrature": "exact_boundary_cubic"},
     )
     cfg = fe.FullExternalConfig(
         element="Be", temperature_ev=10.0, rho_g_cc=10.0,
@@ -264,3 +287,16 @@ def test_bessel_identity_is_included_in_enabled_model_citations():
         cont_free_completion=True,
     )
     assert "NISTDLMF" in cfg.citation_keys
+
+
+@pytest.mark.parametrize("recorded", [None, False])
+def test_new_default_rejects_legacy_uncompleted_restarts(recorded):
+    meta = {"ws_charge_quadrature": "exact_boundary_cubic"}
+    if recorded is not None:
+        meta["cont_free_completion"] = recorded
+    candidate = {key: np.ones(2) for key in (
+        "r", "r_ws", "mu", "n0", "g_ii", "n_full", "n_ion", "v_full")}
+    candidate.update(converged=True, scf_convergence_steps=3, meta=meta)
+    cfg = fe.FullExternalConfig("Be", 10., 10., full_result_init=candidate)
+    with pytest.raises(ValueError, match="different cont_free_completion"):
+        fe.solve_full_then_external(cfg)

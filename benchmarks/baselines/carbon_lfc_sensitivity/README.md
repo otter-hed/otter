@@ -36,11 +36,8 @@ produce separated effective potentials.
 Recreate the capability-gallery plot with the complete standalone example:
 
 ```bash
-python docs/examples/plot_carbon_lfc_sensitivity.py
+python examples/runners/plot_carbon_lfc_sensitivity.py
 ```
 
-Set `RECOMPUTE_WITH_OTTER = True` in that file (or export
-`OTTER_RECOMPUTE_CARBON_LFC=1`) to stage a fresh current-Otter candidate
-under `benchmarks/outputs`; accepted files are never replaced automatically.
-The lower-level reviewed-data maintenance runner remains
-`benchmarks/runners/regenerate_carbon_lfc_sensitivity.py`.
+The example calculates the electronic states and writes the LFC comparisons
+under `benchmarks/outputs`.

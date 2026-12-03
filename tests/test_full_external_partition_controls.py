@@ -1,12 +1,7 @@
 """
-tests/test_full_external_partition_controls.py
+Check that bound-state partition parameters reach the full and external
+solvers and are recorded in the diagnostics.
 
-Purpose
--------
-Lock in the high-level bound-partition controls used by `solve_full_then_external`.
-
-These checks are intentionally lightweight: they verify config plumbing and
-diagnostic reporting without running a full SCF solve.
 """
 from __future__ import annotations
 

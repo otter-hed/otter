@@ -107,6 +107,14 @@ def _libxc_components(model: str) -> tuple[str, ...] | None:
     return components
 
 
+def _is_pbe(model: str) -> bool:
+    """Recognize the full PBE exchange/correlation pair in either order."""
+    components = _libxc_components(model)
+    return components is not None and sorted(components) == sorted(
+        _LIBXC_ALIASES["pbe"]
+    )
+
+
 def _functional_family(name: str) -> str:
     """Return the supported semilocal family encoded in a Libxc name."""
     if name.startswith("lda_"):
@@ -524,6 +532,7 @@ def _evaluate_libxc(
     *,
     r: np.ndarray | None,
     gga_core_radius_bohr: float | None = None,
+    uniform_density: bool = False,
 ) -> tuple[
     np.ndarray,
     np.ndarray,
@@ -533,7 +542,7 @@ def _evaluate_libxc(
     """Return total zk, vrho, vsigma, and the radial GGA context."""
     families = tuple(_functional_family(name) for name in components)
     has_gga = "gga" in families
-    if has_gga:
+    if has_gga and not uniform_density:
         density, radius = _radial_inputs(density, r)
         derivative = _radial_derivative_operator(radius)
         raw_gradient = derivative.apply(density)
@@ -547,7 +556,7 @@ def _evaluate_libxc(
         )
     else:
         density = _clean_density(density)
-        sigma = None
+        sigma = np.zeros_like(density) if has_gga else None
         gga_context = None
 
     shape = density.shape
@@ -555,7 +564,7 @@ def _evaluate_libxc(
     positive = density_flat > 0.0
     zk = np.zeros_like(density_flat)
     vrho = np.zeros_like(density_flat)
-    vsigma = np.zeros_like(density_flat) if has_gga else None
+    vsigma = np.zeros_like(density_flat) if gga_context is not None else None
 
     if np.any(positive):
         rho_eval = density_flat[positive]
@@ -573,8 +582,7 @@ def _evaluate_libxc(
             count = int(np.count_nonzero(positive))
             zk[positive] += _extract_output(output, "zk", count, name)
             vrho[positive] += _extract_output(output, "vrho", count, name)
-            if family == "gga":
-                assert vsigma is not None
+            if family == "gga" and vsigma is not None:
                 vsigma[positive] += _extract_output(output, "vsigma", count, name)
 
     return (
@@ -621,8 +629,14 @@ def xc_potential(
     *,
     r: np.ndarray | None = None,
     gga_core_radius_bohr: float | None = None,
+    uniform_density: bool = False,
 ) -> np.ndarray:
     r"""Return the spin-unpolarized XC potential in Hartree.
+
+    With ``uniform_density=True``, evaluate each density at zero gradient.
+    Otter uses this limit to initialize a quantum PBE calculation.
+    The uniform limits of the correlation and exchange terms follow
+    :cite:t:`PerdewBurkeErnzerhof1996`, Eqs. (7) and (14).
 
     For a spherical GGA, Libxc returns the partial derivatives vrho and
     vsigma of the energy density. Otter evaluates the discrete functional
@@ -655,6 +669,7 @@ def xc_potential(
         density,
         components,
         r=r,
+        uniform_density=uniform_density,
         gga_core_radius_bohr=gga_core_radius_bohr,
     )
     if vsigma is None:
