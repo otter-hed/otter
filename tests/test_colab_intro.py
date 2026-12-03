@@ -47,6 +47,8 @@ def workflow_result():
     for index, key in enumerate(("v_full", "v_ext", "v_H", "v_xc", "v_nuc"), 1):
         electronic[key] = -index * np.exp(-r)
     electronic.update(
+        dos_cont_ws_energy_ha=np.array([0.01, 0.1, 1.0]),
+        dos_cont_ws=np.array([0.05, 0.4, 1.5]),
         r_bound=np.linspace(0.01, 6.0, 113),
         bound_energy_ha=np.array([[-1.0]]), bound_energy_cut_ha=0.0,
         bound_l_list=np.array([0]), bound_fd=np.array([[0.8]]),
@@ -59,7 +61,7 @@ def workflow_result():
         "vii_k": 1.0 / (1.0 + k**2), "vii_r": np.exp(-r_ion) / r_ion,
         "gii_r": 1.0 - np.exp(-r_ion), "sii_k": 1.0 - np.exp(-k),
     }
-    return {"electronic": {"result": electronic}, "ion": ion}
+    return {"electronic": {"species": [{"element": "Al", "result": electronic}]}, "ion": ion}
 
 
 @pytest.mark.parametrize("temperatures", [(1.0, 1.0), (5.0, 10.0)])
@@ -102,18 +104,27 @@ def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
     )
     assert asdict(calls[0]) == asdict(expected)
     assert calls[0].show_progress is True
-    assert namespace["electronic"] is result["electronic"]["result"]
+    assert namespace["electronic"] is result["electronic"]["species"][0]["result"]
     assert namespace["ion"] is result["ion"]
     namespace["solve_plasma_workflow"] = forbidden
     try:
         execute("plot-orbitals", namespace)
         execute("plot-electronic", namespace)
         execute("plot-ionic", namespace)
+        execute("plot-dos", namespace)
         electronic, ionic = namespace["fig_electronic"], namespace["fig_ionic"]
         orbitals, pipeline = namespace["fig_orbitals"], namespace["fig_pipeline"]
         figures = (orbitals, electronic, pipeline, ionic)
         assert [len(fig.axes) for fig in figures] == [3, 3, 3, 3]
-        assert [plt.figure(n) for n in plt.get_fignums()] == list(figures)
+        dos = namespace["fig_dos"]
+        assert [plt.figure(n) for n in plt.get_fignums()] == [*figures, dos]
+        bound, cont = dos.axes
+        assert bound.get_xscale() == "log" and bound.xaxis_inverted()
+        assert cont.get_xscale() == "linear"
+        assert [text.get_text() for text in bound.texts] == ["1s"]
+        np.testing.assert_array_equal(bound.lines[0].get_xdata(), [1., 1.])
+        np.testing.assert_array_equal(cont.lines[0].get_xdata(), namespace["electronic"]["dos_cont_ws_energy_ha"])
+        np.testing.assert_array_equal(cont.lines[0].get_ydata(), namespace["electronic"]["dos_cont_ws"])
         assert pipeline.axes[0].get_legend() is None
         for fig in figures:
             np.testing.assert_array_equal(fig.get_size_inches(), grid_figsize(1, 3))
@@ -125,8 +136,8 @@ def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
         for ax in orbitals.axes[1:]:
             labels = [text.get_text() for text in ax.get_legend().get_texts()]
             assert "Total" in labels and "Sum" not in labels
-        wave_mask = result["electronic"]["result"]["r_bound"] <= 5.0
-        aa = result["electronic"]["result"]
+        wave_mask = result["electronic"]["species"][0]["result"]["r_bound"] <= 5.0
+        aa = result["electronic"]["species"][0]["result"]
         np.testing.assert_array_equal(
             orbitals.axes[0].lines[0].get_ydata(),
             (4 * np.pi * aa["r_bound"]**2 * aa["bound_wavefunction_r"][0, 0])[wave_mask],
@@ -145,15 +156,15 @@ def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
             r"$q(k)=n_{\rm scr}(k)$", r"$V_{ii}(k)$", r"$V_{ii}(r)$",
             r"$g_{ii}(r)$", r"$S_{ii}(k)$", "Rayleigh weight",
         ]
-        r_e = result["electronic"]["result"]["r"]
+        r_e = result["electronic"]["species"][0]["result"]["r"]
         mask_e = r_e <= 8.0
         np.testing.assert_array_equal(
             electronic.axes[0].lines[1].get_ydata(),
-            (4 * np.pi * r_e**2 * result["electronic"]["result"]["n_ion"])[mask_e],
+            (4 * np.pi * r_e**2 * result["electronic"]["species"][0]["result"]["n_ion"])[mask_e],
         )
         np.testing.assert_array_equal(
             electronic.axes[2].lines[3].get_ydata(),
-            result["electronic"]["result"]["v_nuc"][mask_e],
+            result["electronic"]["species"][0]["result"]["v_nuc"][mask_e],
         )
         for ax, key in zip(pipeline.axes + ionic.axes, ("q_k", "vii_k", "vii_r", "gii_r", "sii_k")):
             mask = result["ion"]["r"] <= 12.0 if key in ("vii_r", "gii_r") else result["ion"]["k"] <= 8.0
@@ -170,12 +181,13 @@ def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
             fig.canvas.draw()
             return hashlib.sha256(fig.canvas.buffer_rgba()).hexdigest()
 
-        before = [pixels(fig) for fig in figures]
+        before = [pixels(fig) for fig in (*figures, dos)]
         plt.close("all")
         execute("plot-orbitals", namespace)
         execute("plot-electronic", namespace)
         execute("plot-ionic", namespace)
-        assert [pixels(namespace[key]) for key in ("fig_orbitals", "fig_electronic", "fig_pipeline", "fig_ionic")] == before
+        execute("plot-dos", namespace)
+        assert [pixels(namespace[key]) for key in ("fig_orbitals", "fig_electronic", "fig_pipeline", "fig_ionic", "fig_dos")] == before
         assert len(calls) == 1
         assert not list(tmp_path.iterdir())
     finally:
@@ -210,10 +222,12 @@ def test_colab_configuration_matches_al_gallery(monkeypatch):
 def test_colab_has_no_repository_dependency_or_extra_overrides():
     notebook = json.loads(NOTEBOOK.read_text())
     assert notebook["nbformat"] == 4
-    # Colab installs the latest published version, never an unreleased candidate.
-    version = re.findall(r"^## (\d+\.\d+\.\d+) — \d{4}-\d{2}-\d{2}",
-                         (ROOT / "CHANGELOG.md").read_text(), re.MULTILINE)[0]
-    assert "".join(cells()["install"]["source"]) == f'%pip install -q "otter-hed=={version}"'
+    install = "".join(cells()["install"]["source"])
+    assert re.fullmatch(
+        r'%pip install -q "otter-hed @ git\+https://github\.com/otter-hed/otter\.git@[0-9a-f]{40}"',
+        install,
+    )
+    assert f"Otter {otter.__version__}" in "".join(cells()["install-note"]["source"])
     sources = []
     for cell in notebook["cells"]:
         if cell["cell_type"] != "code":
