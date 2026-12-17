@@ -5,8 +5,8 @@
 
 .. code-block:: text
 
-   Carbon, 1 eV, 1 g/cm³. WS p peak 0.00074385 Ha. FWHM 4.593e-05 Ha.
+   Carbon, 1 eV, 1 g/cm³. WS p peak 0.00076055 Ha. FWHM 4.749e-05 Ha.
    Occupied WS p electrons in [0.0001, 0.0020] Ha
-       Resolved energy integral     1.86395398
-       Independent momentum check   1.86395398
-       Three-point Simpson          0.31508701
+       Resolved energy integral     1.86250066
+       Independent momentum check   1.86250070
+       Three-point Simpson          0.35117292

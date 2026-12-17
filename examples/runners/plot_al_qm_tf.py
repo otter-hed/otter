@@ -143,12 +143,10 @@ def plot_results(states):
                     label=labels[model],
                 )
 
-            rho = float(state["rho_g_cc"])
             temperature = float(state["temperature_ev"])
             density_axes[row, 0].set_ylabel(
-                rf"{rho:g} g cm$^{{-3}}$, {temperature:g} eV"
-                + "\n"
-                + r"$4\pi r^2 n(r)$ [Bohr$^{-1}$]"
+                rf"$T_e={temperature:g}$ eV"
+                + "\n" + r"$4\pi r^2 n(r)$ [Bohr$^{-1}$]"
             )
             density_axes[row, 0].set_xlim(-0.2, 4.0)
             density_axes[row, 1].set_xlim(-0.5, 12.0)
@@ -163,8 +161,8 @@ def plot_results(states):
             r"$4\pi r^2 n_{\rm scr}$ [Bohr$^{-1}$]"
         )
         fig_density.suptitle(
-            f"{states[0].get('element', 'Al')} electronic structure: "
-            "KS-DFT versus Thomas–Fermi",
+            f"{states[0].get('element', 'Al')} electronic structure at "
+            rf"{states[0]['rho_g_cc']:g} g cm$^{{-3}}$",
             y=0.985,
         )
         fig_density.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
@@ -194,13 +192,13 @@ def plot_results(states):
                     color=colors[model],
                     label=labels[model],
                 )
-            rho = float(state["rho_g_cc"])
-            temperature = float(state["temperature_ev"])
-            ti = float(state.get("ion_temperature_ev", temperature))
-            ionic_axes[row, 0].set_ylabel(
-                rf"{rho:g} g cm$^{{-3}}$, $T_e={temperature:g},\ T_i={ti:g}$ eV"
-                + "\n" + r"$g_{ii}(r)$"
+            te = float(state["temperature_ev"])
+            ti = float(state.get("ion_temperature_ev", te))
+            temperature = (
+                rf"$T_e=T_i={te:g}$ eV" if te == ti
+                else rf"$T_e={te:g}$ eV" + "\n" + rf"$T_i={ti:g}$ eV"
             )
+            ionic_axes[row, 0].set_ylabel(temperature + "\n" + r"$g_{ii}(r)$")
             ionic_axes[row, 0].set_xlim(-0.5, 12.0)
             ionic_axes[row, 1].set_xlim(0.0, 6.0)
             ionic_axes[row, 1].axhline(1.0, color="0.45", lw=0.8, ls=":")
@@ -212,7 +210,8 @@ def plot_results(states):
         ionic_axes[-1, 1].set_xlabel(r"$k$ [Bohr$^{-1}$]")
         ionic_axes[0, 1].set_ylabel(r"$S_{ii}$")
         fig_ionic.suptitle(
-            f"{states[0].get('element', 'Al')} ionic structure: KS-DFT versus Thomas–Fermi",
+            rf"{states[0].get('element', 'Al')} at {states[0]['rho_g_cc']:g} g cm$^{{-3}}$"
+            "  ·  KS-DFT versus Thomas–Fermi",
             y=0.985,
         )
         fig_ionic.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))

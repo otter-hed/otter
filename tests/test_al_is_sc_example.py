@@ -77,7 +77,7 @@ def test_producer_configuration_is_documented_production_is_start() -> None:
         assert cfg.ion_temperature_ev == 15.0
         assert cfg.aa_overrides.get("bound_occ_mode", "fd") == "fd"
         assert cfg.aa_overrides.get("b3_tail_model", "full") == "full"
-        assert cfg.aa_overrides.get("bound_rmax_mult") is None
+        assert "bound_rmax_mult" not in cfg.aa_overrides
         assert cfg.qoz_zbar_mode == "pseudoatom_partition"
         assert cfg.qoz_renormalize_nscr_to_zbar
         assert cfg.qoz_response_chi0_model == "lindhard_fd"

@@ -2,10 +2,10 @@
 
 Methods
 -------
-- Solve bound states with sparse Numerov on a bound-state grid.
+- Solve bound states with sparse Numerov on the common radial grid.
 - Compute continuum density with a selectable continuum model.
 - Assemble V_eff using Starrett2014 Eqs. (4) and (7) with g_II(r).
-- Interpolate bound density onto the continuum grid for SCF updates.
+- Sum the bound and continuum densities on that grid for SCF updates.
 - Iterate with linear mixing; optionally enforce mu neutrality.
 - Optional Poisson-Helmholtz screening stabilizes non-neutral iterations.
 - Define n_ion from bound states with cutoff and M(e) weights, then set
@@ -23,11 +23,10 @@ Effective potentials (Starrett2014 Eqs. 4,7):
 
 References
 ----------
-- :cite:`StarrettSaumon2014`, High Energy Density Physics 10, 35--42 (2014),
-  Eqs. (4), (7), (A2), (A3), and Appendix B,
-  DOI 10.1016/j.hedp.2013.12.001.
-- :cite:`StarrettSaumon2013` for the pressure-ionization partition and
-  cutoff construction.
+- :cite:t:`StarrettSaumon2014`, p. 37, Eqs. (4) and (7), and p. 40,
+  Eqs. (A2)–(A4) and (B1), for the potentials, densities and radial grid.
+- :cite:t:`StarrettSaumon2013`, p. 013104-7, Eqs. (79)–(81), for the
+  pressure-ionization weight and radial cutoff.
 
 Adaptive real-energy integration, phase-root resonance scouting,
 charge-constrained tails and threshold-state diagnostics are Otter numerical
@@ -501,22 +500,11 @@ class KSDTFConfig(CitationMixin):
     # Keep rmax_mult as a legacy fallback: if rmax is None, use
     #   rmax = rmax_mult * R_ws
     rmin: float = 1e-5
-    bound_rmax: float | None = None
-    # Optional experimental box used only by the discrete bound-state solver.
-    # Values beyond the SCF domain see an artificial zero potential, so a
-    # larger value tests finite-wall sensitivity but is not extra physical
-    # plasma volume.  The production full/external workflow leaves this unset,
-    # following the shared-domain Appendix-A construction of Starrett--Saumon
-    # (HEDP 10, 35--42, 2014).
+    # Match shallow states at the physical AA boundary when requested
+    # (Starrett et al. 2019, p. 52, Eqs. 21–22). The final scout only diagnoses
+    # missing poles and never inserts charge after convergence.
     bound_zero_tail_refine: bool = False
     bound_spectrum_check: bool = True
-    # Final, bounded pole scout independent of the finite-wall level list.
-    # It diagnoses missing candidates; it never adds density after convergence.
-    # Optional shallow l=0 exterior-matching check.  Direct matching to an
-    # analytic exterior solution is physically meaningful only after the
-    # common SCF boundary is asymptotic.  A separately enlarged zero-potential
-    # bound box is only a sensitivity diagnostic.  See Starrett et al.,
-    # Comput. Phys. Commun. 235, 50--62 (2019), Eqs. (21)--(22).
     bound_zero_tail_min_binding: float = 1.0e-8
     bound_zero_tail_max_binding: float = 1.0e-3
     bound_zero_tail_scan_points: int = 24
@@ -653,7 +641,9 @@ def _resolve_r_ws(n_i: float | None, r_ws: float | None) -> float:
         raise ValueError("Either r_ws or n_i must be provided.")
     return ion_sphere_radius_from_density(float(n_i))
 
-def _build_grid_pair(config: KSDTFConfig) -> Tuple[np.ndarray, float, str, np.ndarray, float, str]:
+
+def _build_grid(config: KSDTFConfig) -> tuple[np.ndarray, float, str]:
+    """Use one square-root grid for the potential, orbitals and densities."""
     r_ws = _resolve_r_ws(config.n_i, config.r_ws)
     if config.rmax is not None:
         rmax = float(config.rmax)
@@ -662,28 +652,10 @@ def _build_grid_pair(config: KSDTFConfig) -> Tuple[np.ndarray, float, str, np.nd
             raise ValueError("Either rmax or rmax_mult must be provided.")
         rmax = float(config.rmax_mult) * r_ws
 
-    # Sqrt grid is the only supported production path for both bound and
-    # continuum channels in this solver.
-    kind_bound = "sqrt"
-    kind_cont = "sqrt"
-    grid_cont = create_sqrt_grid(rmax=rmax, N=config.n_points, rmin=config.rmin)
-    bound_rmax = float(rmax if config.bound_rmax is None else config.bound_rmax)
-    if not np.isfinite(bound_rmax) or bound_rmax <= 0.0:
-        raise ValueError("bound_rmax must be finite and positive.")
-    if bound_rmax < rmax:
-        raise ValueError("bound_rmax must be greater than or equal to the continuum rmax.")
-    if np.isclose(bound_rmax, rmax, rtol=1.0e-14, atol=1.0e-14):
-        n_bound = int(config.n_points)
-    else:
-        # Keep dxi approximately unchanged so extending the bound box changes
-        # the outer boundary, not the already validated inner-grid resolution.
-        span_bound = np.sqrt(bound_rmax) - np.sqrt(float(config.rmin))
-        n_bound = int(np.ceil(span_bound / float(grid_cont.dxi))) + 1
-    grid_bound = create_sqrt_grid(rmax=bound_rmax, N=n_bound, rmin=config.rmin)
-    r_bound, step_bound = grid_bound.r, grid_bound.dxi
-    r_cont, step_cont = grid_cont.r, grid_cont.dxi
-
-    return r_cont, step_cont, kind_cont, r_bound, step_bound, kind_bound
+    if not np.isfinite(rmax) or rmax <= 0.0:
+        raise ValueError("rmax must be finite and positive.")
+    grid = create_sqrt_grid(rmax=rmax, N=config.n_points, rmin=config.rmin)
+    return grid.r, grid.dxi, "sqrt"
 
 
 def _resolve_g_ii_profile(config: KSDTFConfig, r: np.ndarray, r_ws: float) -> np.ndarray:
@@ -1848,10 +1820,8 @@ def _refine_shallow_bound_states_zero_tail(
     eigvals: np.ndarray,
     eigvecs: np.ndarray,
     l_list: np.ndarray,
-    v_bound: np.ndarray,
-    *,
-    potential_r: np.ndarray,
     potential: np.ndarray,
+    *,
     enabled: bool,
     min_binding: float,
     max_binding: float,
@@ -1859,46 +1829,28 @@ def _refine_shallow_bound_states_zero_tail(
     l_max: int,
     edge_rel_tol: float,
     provisional: bool = False,
+    nuclear_charge: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
     """Replace unresolved shallow box states by matched all-space poles.
 
-    A finite Dirichlet box gives the wrong threshold normalization when
-    ``kappa * R_box`` is small: its unit-normalized s orbital retains a finite
-    interior amplitude instead of vanishing as ``sqrt(kappa)``.  This helper
-    searches for a genuine negative-energy pole, imposes the analytic
-    decaying exterior boundary condition, and normalizes that orbital
-    including its analytic tail beyond the numerical boundary.  By default
-    the match is made at the physical SCF boundary.  A separate bound-only
-    zero-potential extension is supported only as an explicit sensitivity
-    diagnostic.
-
-    The correction is deliberately narrow and fail-safe:
-
-    * only configured low-l channels and a small negative-energy window are
-      considered;
-    * either the physical SCF boundary is already asymptotic, or an explicitly
-      requested diagnostic bound extension contains a literal zero potential;
-    * for accepting direct physical-boundary matching the *absolute* outer
-      potential must be small relative to the matched binding energy; an extended
-      diagnostic additionally rejects an attractive SCF remainder; and
-    * failure to bracket a pole never deletes a finite-box state.
+    For small kappa times the AA radius, a finite wall can miss a
+    negative-energy pole or overestimate its interior probability. Match
+    the regular solution to a decaying exterior at the physical boundary
+    and include the exterior probability in the normalization. Require
+    the edge potential to be small on the scale of the binding energy.
+    An unsuccessful search leaves the finite-box orbitals intact.
 
     This is the orbital counterpart of Wilson et al., JQSRT 99, 658 (2006),
     Appendix A.4, and Starrett et al., CPC 235, 50--62 (2019), Eqs. 21--22.
     During SCF, ``provisional=True`` retains a direct-boundary pole even when
     that truncation is not yet certified. Deleting it at a quality threshold
     makes the density map discontinuous without changing the Hamiltonian.
-    Its failed guard remains explicit and makes the final state unresolved;
-    this is not permission to accept a non-asymptotic boundary. Diagnostic
-    bound-only extensions retain the original rejection policy. Occupations
-    remain ordinary Fermi--Dirac occupations, not the post-SCF M(E) partition.
+    A failed guard still marks the final state unresolved.
     """
     values = np.asarray(eigvals, dtype=float).copy()
     vectors = np.asarray(eigvecs, dtype=float).copy()
     r_b = np.asarray(r_bound, dtype=float)
-    v_b = np.asarray(v_bound, dtype=float)
-    r_p = np.asarray(potential_r, dtype=float)
-    v_p = np.asarray(potential, dtype=float)
+    v_b = np.asarray(potential, dtype=float)
     angular = np.asarray(l_list, dtype=int)
     meta: Dict[str, Any] = {
         "enabled": bool(enabled),
@@ -1908,41 +1860,15 @@ def _refine_shallow_bound_states_zero_tail(
     }
     if not enabled:
         return values, vectors, meta
-    if (
-        r_b.ndim != 1
-        or v_b.shape != r_b.shape
-        or r_p.ndim != 1
-        or v_p.shape != r_p.shape
-        or r_b[-1] < r_p[-1] * (1.0 - 1.0e-10)
-    ):
-        meta["reason"] = "bound_grid_does_not_cover_scf_potential"
+    if r_b.ndim != 1 or r_b.size < 2 or v_b.shape != r_b.shape:
+        meta["reason"] = "invalid_radial_grid_or_potential"
         return values, vectors, meta
-    has_extension = bool(r_b[-1] > r_p[-1] * (1.0 + 1.0e-10))
-    if has_extension:
-        extension = r_b > r_p[-1] * (1.0 + 1.0e-12)
-        if np.count_nonzero(extension) < 8:
-            meta["reason"] = "zero_tail_extension_too_short"
-            return values, vectors, meta
-        extension_abs_max = float(np.max(np.abs(v_b[extension])))
-        if extension_abs_max > 1.0e-12:
-            meta["reason"] = "bound_extension_potential_not_zero"
-            meta["extension_abs_max_ha"] = extension_abs_max
-            return values, vectors, meta
-        matching_mode = "diagnostic_zero_extension"
-        matching_tail_tolerance = 1.0e-6
-    else:
-        # No artificial bound-only volume is required.  The Robin condition
-        # is imposed directly at the physical SCF boundary, but the pole is
-        # accepted only if that boundary is already asymptotic on its own
-        # binding-energy scale.
-        matching_mode = "direct_physical_boundary"
-        matching_tail_tolerance = float(edge_rel_tol)
-    meta["matching_mode"] = matching_mode
+    meta["matching_mode"] = "direct_physical_boundary"
 
-    edge_width = max(0.02 * float(r_p[-1] - r_p[0]), 2.0 * float(grid_dx) ** 2)
-    edge_mask = r_p >= float(r_p[-1] - edge_width)
-    edge_abs_max = float(np.max(np.abs(v_p[edge_mask])))
-    edge_min = float(np.min(v_p[edge_mask]))
+    edge_width = max(0.02 * float(r_b[-1] - r_b[0]), 2.0 * float(grid_dx) ** 2)
+    edge_mask = r_b >= float(r_b[-1] - edge_width)
+    edge_abs_max = float(np.max(np.abs(v_b[edge_mask])))
+    edge_min = float(np.min(v_b[edge_mask]))
     edge_attractive_max = float(max(0.0, -edge_min))
     meta["potential_edge_window_abs_max_ha"] = edge_abs_max
     meta["potential_edge_window_min_ha"] = edge_min
@@ -1963,6 +1889,7 @@ def _refine_shallow_bound_states_zero_tail(
                 r_b,
                 float(grid_dx),
                 int(l_value),
+                nuclear_charge=nuclear_charge,
                 min_binding=float(min_binding),
                 max_binding=float(max_binding),
                 n_scan=int(scan_points),
@@ -2004,30 +1931,17 @@ def _refine_shallow_bound_states_zero_tail(
         edge_abs_ratio = float(
             edge_abs_max / max(abs(float(energy)), np.finfo(float).tiny)
         )
-        edge_guard_ratio = (
-            edge_abs_ratio
-            if matching_mode == "direct_physical_boundary"
-            else edge_ratio
-        )
-        guard_passed = edge_guard_ratio <= float(edge_rel_tol)
+        guard_passed = edge_abs_ratio <= float(edge_rel_tol)
         if not guard_passed:
+            meta["reason"] = "scf_potential_not_asymptotic_at_physical_boundary"
             meta.setdefault("rejected_states", []).append({
                 "l": int(l_value),
                 "energy_ha": float(energy),
                 "edge_relative_to_binding": edge_ratio,
                 "edge_absolute_relative_to_binding": edge_abs_ratio,
-                "reason": (
-                    "scf_potential_not_asymptotic_at_physical_boundary"
-                    if matching_mode == "direct_physical_boundary"
-                    else "scf_potential_has_attractive_outer_tail"
-                ),
+                "reason": meta["reason"],
             })
-            meta["reason"] = (
-                "scf_potential_not_asymptotic_at_physical_boundary"
-                if matching_mode == "direct_physical_boundary"
-                else "scf_potential_has_attractive_outer_tail"
-            )
-            if not (provisional and matching_mode == "direct_physical_boundary"):
+            if not provisional:
                 continue
 
         if shallow_finite.size:
@@ -2056,7 +1970,7 @@ def _refine_shallow_bound_states_zero_tail(
             "matched_energy_ha": float(energy),
             "edge_relative_to_binding": edge_ratio,
             "edge_absolute_relative_to_binding": edge_abs_ratio,
-            "matching_mode": matching_mode,
+            "matching_mode": meta["matching_mode"],
             "boundary_guard_passed": bool(guard_passed),
             **dict(state_meta),
         }
@@ -2068,8 +1982,7 @@ def _refine_shallow_bound_states_zero_tail(
 
 def _audit_bound_spectrum(
     config: KSDTFConfig, diagnostics: Dict[str, Any], r_bound: np.ndarray,
-    eigvals: np.ndarray, eigvecs: np.ndarray, potential_r: np.ndarray,
-    potential: np.ndarray,
+    eigvals: np.ndarray, eigvecs: np.ndarray, potential: np.ndarray,
 ) -> Dict[str, Any]:
     """Check for unrepresented shallow poles on the returned Hamiltonian.
 
@@ -2086,13 +1999,12 @@ def _audit_bound_spectrum(
     if not config.bound_spectrum_check or config.bound_energy_cut_mode != "zero":
         out["spectrum_check"] = {"status": "not_checked"}
         return out
-    rb, rp = np.asarray(r_bound), np.asarray(potential_r)
-    max_binding = max(float(config.bound_zero_tail_max_binding), 12.5 / rp[-1]**2)
+    rb = np.asarray(r_bound)
+    max_binding = max(float(config.bound_zero_tail_max_binding), 12.5 / rb[-1]**2)
     values = np.asarray(eigvals)
     _, _, probe = _refine_shallow_bound_states_zero_tail(
         rb, float(np.sqrt(rb[1])-np.sqrt(rb[0])), values, eigvecs,
-        np.asarray(config.l_list), np.interp(rb, rp, potential, right=0.),
-        potential_r=rp, potential=potential, enabled=True,
+        np.asarray(config.l_list), potential, nuclear_charge=config.Z, enabled=True,
         min_binding=float(config.bound_zero_tail_min_binding), max_binding=max_binding,
         scan_points=max(64, int(config.bound_zero_tail_scan_points)),
         l_max=max(config.l_list), edge_rel_tol=min(.1, float(config.bound_zero_tail_edge_rel_tol)))
@@ -2791,7 +2703,7 @@ def _ion_cutoff_starrett(r: np.ndarray, r_ws: float, c: float) -> np.ndarray:
     numerator = 1.0 + math.exp(-1.0 / c)
     exponent = (r - r_ws) / (c * r_ws)
     # exp(-logaddexp(0, x)) is the logistic 1/(1+exp(x)) without
-    # overflowing on the deliberately enlarged shallow-bound grid.
+    # overflowing at large radii.
     return numerator * np.exp(-np.logaddexp(0.0, exponent))
 
 def _ion_density(r: np.ndarray,
@@ -3263,12 +3175,12 @@ def _scf_fixed_mu(config: KSDTFConfig,
 
     Algorithm (major steps)
     -----------------------
-    1) Build grids and the ion-correlation profile `g_ii(r)`.
+    1) Build the radial grid and the ion-correlation profile `g_ii(r)`.
     2) Initialize n0 (ideal/tail/fixed).
     3) Per SCF step: bound solve → continuum density → n_full assembly
        → V_eff construction → mixing → convergence checks.
     """
-    r_cont, step_cont, kind_cont, r_bound, step_bound, kind_bound = _build_grid_pair(config)
+    r_cont, step_cont, kind_cont = _build_grid(config)
     r_ws = _resolve_r_ws(config.n_i, config.r_ws)
     if config.n_i is None:
         n_i_val = 3.0 / (4.0 * np.pi * r_ws ** 3)
@@ -3496,16 +3408,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
         else:
             energy_cut = 0.0
 
-        # (2) Map V_eff to the bound grid if grids differ.
-        if r_bound.shape == r_cont.shape and np.allclose(r_bound, r_cont):
-            v_full_bound = v_full
-        else:
-            # V_eff is defined to approach zero outside the neutral AA box.
-            # Do not let np.interp extend the last finite-box value as an
-            # unphysical constant when the bound solver uses a larger box.
-            v_full_bound = np.interp(r_bound, r_cont, v_full, right=0.0)
-
-        # (3) Prepare continuum parameters and caches.
+        # (2) Prepare continuum parameters and caches.
         cont_params_full, cont_params_ext = _split_continuum_params_for_full_ext(config.continuum_params)
         cont_params_full["nuclear_charge"] = float(config.Z)
         cont_params_ext["nuclear_charge"] = 0.0
@@ -3559,7 +3462,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
                 r_eval_max=float(r_cont_solve_ext[-1]),
             )
 
-        # (4) Precompute scattering basis once per SCF step (no FD occupancy).
+        # (3) Precompute scattering basis once per SCF step (no FD occupancy).
         # This is the key acceleration for inner-mu: V_eff is fixed within the
         # current SCF iteration, so the expensive scattering solve can be reused
         # while only FD occupations change during mu root finding.
@@ -3621,7 +3524,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
             perf["prep_basis"] = time.perf_counter() - t_stage
             t_stage = time.perf_counter()
 
-        # (5) Continuum density from scattering/ideal model (Eq. A3).
+        # (4) Continuum density from scattering/ideal model (Eq. A3).
         # Disable the model's optional B3 postprocessing while evaluating A3,
         # then apply any requested continuum-tail representation explicitly.
         # This preserves an exact copy of the positive-energy state sum.
@@ -3662,19 +3565,19 @@ def _scf_fixed_mu(config: KSDTFConfig,
             perf["continuum"] = time.perf_counter() - t_stage
             t_stage = time.perf_counter()
 
-        # (6) Bound states via sparse Numerov (Eq. A2).
+        # (5) Solve the radial equation (A4) for the bound states.
         vals, vecs = _solve_configured_bound_states(
-            config, v_full_bound, r_bound, step_bound,
+            config, v_full, r_cont, step_cont,
         )
+        # (6) Match eligible shallow states at the physical boundary.
         vals, vecs, zero_tail_bound_meta = _refine_shallow_bound_states_zero_tail(
-            r_bound,
-            step_bound,
+            r_cont,
+            step_cont,
             vals,
             vecs,
             np.asarray(config.l_list),
-            v_full_bound,
-            potential_r=r_cont,
-            potential=v_full,
+            v_full,
+            nuclear_charge=config.Z,
             enabled=bool(config.bound_zero_tail_refine),
             min_binding=float(config.bound_zero_tail_min_binding),
             max_binding=float(config.bound_zero_tail_max_binding),
@@ -3683,8 +3586,9 @@ def _scf_fixed_mu(config: KSDTFConfig,
             edge_rel_tol=float(config.bound_zero_tail_edge_rel_tol),
             provisional=True,
         )
-        n_bound_bound_raw = _bound_density(
-            r_bound,
+        # (7) Sum occupied orbitals on the AA grid.
+        n_bound = _bound_density(
+            r_cont,
             vals,
             vecs,
             config.l_list,
@@ -3696,19 +3600,14 @@ def _scf_fixed_mu(config: KSDTFConfig,
             r_ws=r_ws,
             ws_weight_min=0.0,
         )
-        # (7) Interpolate bound density to continuum grid if needed.
-        if r_bound.shape == r_cont.shape and np.allclose(r_bound, r_cont):
-            n_bound = n_bound_bound_raw
-        else:
-            n_bound = interp_to_grid(r_bound, n_bound_bound_raw, r_cont)
 
         # (8) Ion density for Zbar (Starrett cutoff + M(e)).
         cut_width = float(config.ion_cut_width) * float(r_ws)
         ion_cut_mode = str(config.ion_cut_mode).lower().strip()
         ion_cut_c = float(config.ion_cut_c)
-        ion_cut = _ion_cutoff(r_bound, r_ws, cut_width, mode=ion_cut_mode, c=ion_cut_c)
-        n_ion_bound = _ion_density(
-            r_bound,
+        ion_cut = _ion_cutoff(r_cont, r_ws, cut_width, mode=ion_cut_mode, c=ion_cut_c)
+        n_ion = _ion_density(
+            r_cont,
             vals,
             vecs,
             config.l_list,
@@ -3720,10 +3619,6 @@ def _scf_fixed_mu(config: KSDTFConfig,
             r_ws=r_ws,
             ws_weight_min=config.ion_ws_weight_min,
         )
-        if r_bound.shape == r_cont.shape and np.allclose(r_bound, r_cont):
-            n_ion = n_ion_bound
-        else:
-            n_ion = interp_to_grid(r_bound, n_ion_bound, r_cont)
         # (9) Full density assembly.
         n_full = n_bound + n_cont
         n_full_pre_tail = np.asarray(n_bound + n_cont_pre_tail, dtype=float)
@@ -4278,7 +4173,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
             scf_snapshots.append({
                 "iter": int(it),
                 "n_full": n_full.copy(),
-                "v_full": v_full.copy(),
+                "v_full": v_full_input.copy(),
             })
 
         # (18) Convergence metrics (dn_rel, dv_rel).
@@ -4417,10 +4312,9 @@ def _scf_fixed_mu(config: KSDTFConfig,
         n_ext_prev = n_ext.copy()
         zbar_prev = zbar
 
-    # Fixed-mu SCF historically returned the last accepted iterate directly.
-    # The neutral-inner path has a dedicated final-refresh helper, but that
-    # helper depends on the inner-mu closure and is not available here.  Keep
-    # the fixed-mu return path conservative and use the last iteration state.
+    # The last mixed potentials are proposals for the next iteration.
+    # Return the fields that generated the stored orbitals and densities.
+    v_full, v_ext = v_full_input, v_ext_input
     energy_cache_full_last = energy_cache_full
 
     n_scr = n_pa - n_ion
@@ -4439,13 +4333,13 @@ def _scf_fixed_mu(config: KSDTFConfig,
     # results retain only the per-level scalars needed to reject an unresolved
     # threshold branch in higher-level root solvers.
     bound_diagnostics = bound_state_reliability_diagnostics(
-        r_bound,
+        r_cont,
         vals,
         vecs,
         np.asarray(config.l_list),
         r_ws=r_ws,
         potential_r=r_cont,
-        potential=np.interp(r_cont, r_bound, v_full_bound),
+        potential=v_full,
         energy_cut=energy_cut,
     )
     bound_diagnostics = _annotate_zero_tail_bound_diagnostics(
@@ -4454,10 +4348,10 @@ def _scf_fixed_mu(config: KSDTFConfig,
     )
     if scf_converged:
         bound_diagnostics = _audit_bound_spectrum(
-            config, bound_diagnostics, r_bound, vals, vecs, r_cont,
-            np.interp(r_cont, r_bound, v_full_bound))
+            config, bound_diagnostics, r_cont, vals, vecs, v_full
+        )
     bound_q_ion_ws = _bound_ion_charge_table(
-        r_bound,
+        r_cont,
         vals,
         vecs,
         np.asarray(config.l_list),
@@ -4477,7 +4371,7 @@ def _scf_fixed_mu(config: KSDTFConfig,
         "xc_model": str(config.xc_model),
         "xc_provenance": xc_provenance(config.xc_model),
         "r": r_cont,
-        "r_bound": r_bound,
+        "r_bound": r_cont,
         "r_cont": r_cont,
         "g_ii": g_ii,
         "n0": float(n0),
@@ -4568,7 +4462,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
 
     Numbered workflow
     -----------------
-    1) Build/update bound-continuum partition (energy_cut) and map V_eff to bound grid.
+    1) Update the bound-continuum partition (energy_cut).
     2) Precompute continuum basis for current V_eff (when enabled).
     3) Solve bound eigenproblem once for this SCF step.
     4) Inner μ root solve with reused basis: assemble n_full(mu) and enforce neutrality.
@@ -4578,7 +4472,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
     8) Mix potentials (linear/Eyert), record diagnostics, test convergence.
     """
     stagnation_stop = False
-    r_cont, step_cont, kind_cont, r_bound, step_bound, kind_bound = _build_grid_pair(config)
+    r_cont, step_cont, kind_cont = _build_grid(config)
     r_ws = _resolve_r_ws(config.n_i, config.r_ws)
     if config.n_i is None:
         n_i_val = 3.0 / (4.0 * np.pi * r_ws ** 3)
@@ -4819,11 +4713,6 @@ def _scf_neutral_inner(config: KSDTFConfig,
             energy_cut = float(np.interp(r_frac * float(r_cont[-1]), r_cont, v_full_current))
         else:
             energy_cut = 0.0
-
-        if r_bound.shape == r_cont.shape and np.allclose(r_bound, r_cont):
-            v_full_bound = v_full_current
-        else:
-            v_full_bound = np.interp(r_bound, r_cont, v_full_current, right=0.0)
 
         cont_params_full, cont_params_ext = _split_continuum_params_for_full_ext(config.continuum_params)
         cont_params_full["nuclear_charge"] = float(config.Z)
@@ -5194,17 +5083,16 @@ def _scf_neutral_inner(config: KSDTFConfig,
             e_weights_ext = _trapz_weights(np.asarray(e_grid_ext, dtype=float))
 
         vals, vecs = _solve_configured_bound_states(
-            config, v_full_bound, r_bound, step_bound,
+            config, v_full_current, r_cont, step_cont,
         )
         vals, vecs, zero_tail_bound_meta = _refine_shallow_bound_states_zero_tail(
-            r_bound,
-            step_bound,
+            r_cont,
+            step_cont,
             vals,
             vecs,
             np.asarray(config.l_list),
-            v_full_bound,
-            potential_r=r_cont,
-            potential=v_full_current,
+            v_full_current,
+            nuclear_charge=config.Z,
             enabled=bool(config.bound_zero_tail_refine),
             min_binding=float(config.bound_zero_tail_min_binding),
             max_binding=float(config.bound_zero_tail_max_binding),
@@ -5323,8 +5211,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     )
             else:
                 ion_gamma_val = float(config.ion_bound_gamma)
-            n_bound_bound_raw = _bound_density(
-                r_bound,
+            n_bound_val = _bound_density(
+                r_cont,
                 vals,
                 vecs,
                 config.l_list,
@@ -5336,10 +5224,6 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 r_ws=r_ws,
                 ws_weight_min=0.0,
             )
-            if r_bound.shape == r_cont.shape and np.allclose(r_bound, r_cont):
-                n_bound_val = n_bound_bound_raw
-            else:
-                n_bound_val = interp_to_grid(r_bound, n_bound_bound_raw, r_cont)
 
             tail_target_eval = str(cont_params.get("tail_match_target", "cont")).lower()
             b3_charge_eval = bool(
@@ -5653,9 +5537,9 @@ def _scf_neutral_inner(config: KSDTFConfig,
         cut_width = float(config.ion_cut_width) * float(r_ws)
         ion_cut_mode = str(config.ion_cut_mode).lower().strip()
         ion_cut_c = float(config.ion_cut_c)
-        ion_cut = _ion_cutoff(r_bound, r_ws, cut_width, mode=ion_cut_mode, c=ion_cut_c)
-        n_ion_bound = _ion_density(
-            r_bound,
+        ion_cut = _ion_cutoff(r_cont, r_ws, cut_width, mode=ion_cut_mode, c=ion_cut_c)
+        n_ion_val = _ion_density(
+            r_cont,
             vals,
             vecs,
             config.l_list,
@@ -5667,12 +5551,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
             r_ws=r_ws,
             ws_weight_min=config.ion_ws_weight_min,
         )
-        if r_bound.shape == r_cont.shape and np.allclose(r_bound, r_cont):
-            n_ion_val = n_ion_bound
-        else:
-            n_ion_val = interp_to_grid(r_bound, n_ion_bound, r_cont)
         bound_q_ion_ws_val = _bound_ion_charge_table(
-            r_bound,
+            r_cont,
             vals,
             vecs,
             np.asarray(config.l_list),
@@ -6004,7 +5884,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
             perf_local["assembly_diag"] = time.perf_counter() - t_stage_local
 
         bound_diagnostics_local = bound_state_reliability_diagnostics(
-            r_bound,
+            r_cont,
             vals,
             vecs,
             np.asarray(config.l_list),
@@ -6816,13 +6696,14 @@ def _scf_neutral_inner(config: KSDTFConfig,
     bound_diagnostics = dict(final_state["bound_state_diagnostics"])
     if scf_converged:
         bound_diagnostics = _audit_bound_spectrum(
-            config, bound_diagnostics, r_bound, final_state["_bound_eigvals"],
-            final_state["_bound_eigvecs"], r_cont, v_full)
+            config, bound_diagnostics, r_cont, final_state["_bound_eigvals"],
+            final_state["_bound_eigvecs"], v_full
+        )
     result = {
         "continuum_energy_retries": energy_range_retries,
         "Z": float(config.Z),
         "r": r_cont,
-        "r_bound": r_bound,
+        "r_bound": r_cont,
         "r_cont": r_cont,
         "g_ii": g_ii,
         "n0": float(n0),

@@ -12,7 +12,8 @@ curve shows the electron chemical potential :math:`\mu` on the right axis.
 Bound levels
 ------------
 
-Solid lines show energies relative to the continuum edge. Dashed lines
+Solid lines with circles show energies relative to the continuum edge.
+Dashed lines with crosses
 show the shell contributions to the ionic electron count inside the
 Wigner–Seitz sphere, read on the right axes.
 
@@ -30,7 +31,8 @@ follow :cite:t:`StarrettSaumon2013`, Eqs. (79)–(81).
 
 The sum over all bound shells gives :math:`Q_{\rm ion}(R_{\rm WS})` in
 :math:`\bar Z`. Shallow energies are shown where the calculation resolved
-the bound level.
+the bound level. Only the 1s energy is shown at the marginal densities
+0.45, 2.6, 4.6, 4.7 and 4.8 g/cm³.
 
 .. image:: /_static/gallery_results/plot_carbon_ionization_levels/figure_002.svg
    :alt: The 1s core level above the outer orbital levels on a shared density axis, with shell contributions to the ionic electron count.
@@ -44,7 +46,7 @@ Continuum density of states
 The 84 spectra show continuum states per hartree within one Wigner–Seitz
 sphere before Fermi weighting. Both axes use logarithmic scales. The colour
 identifies density. Each curve ends at the highest energy sampled for that
-density.
+density. The interactive viewer uses the common energy range of the 84 spectra.
 
 .. raw:: html
 

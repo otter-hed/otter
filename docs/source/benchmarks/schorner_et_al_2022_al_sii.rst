@@ -2,8 +2,9 @@
 
 .. note::
 
-   HNC, VMHNC and MD share the recalculated IS-QOZ potentials.
-   See :doc:`validation_0_4_1`.
+   The gallery shows HNC and VMHNC results. The MD protocol below
+   describes the optional comparison. Earlier MD results are documented
+   in :doc:`validation_0_4_1`.
 
 Schörner et al. (2022) aluminium structure factors
 ===================================================
@@ -62,7 +63,7 @@ frequency units, the timestep is :math:`0.005\,\omega_p^{-1}`, equilibration
 lasts :math:`50\,\omega_p^{-1}`, and production lasts
 :math:`500\,\omega_p^{-1}`.
 
-Unlike an RDF truncated at half the simulation box, the displayed MD
+Unlike an RDF truncated at half the simulation box, the optional MD
 :math:`S_{ii}(k)` is calculated directly from the nonzero periodic density
 modes,
 

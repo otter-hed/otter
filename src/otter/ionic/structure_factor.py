@@ -40,8 +40,10 @@ def static_structure_factors(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Calculate total and Ashcroft–Langreth partial static structure factors.
 
-    At nonzero k, the cross spectrum of species a and b is normalized by
-    ``sqrt(N_a*N_b)`` (:cite:t:`AshcroftLangreth1967`, p. 687).
+    At nonzero k, divide the cross spectrum of species a and b by
+    ``sqrt(N_a*N_b)`` (:cite:t:`AshcroftLangreth1967`, Sec. II, p. 686).
+    This gives the same normalization as the pair-correlation transform
+    in :cite:t:`StarrettEtAl2014`, p. 033110-2, Eq. (10).
 
     Positions have axes (frame, atom, xyz) in Bohr in a fixed cubic box.
     Types are one-based consecutive integers. Average reciprocal half-space

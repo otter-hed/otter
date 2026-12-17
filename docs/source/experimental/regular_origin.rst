@@ -1,23 +1,25 @@
 Short regular-origin continuum start
 ====================================
 
-``FullExternalConfig(cont_origin_points=16)`` selects a short regular series
-for the continuum wave before ordinary Numerov propagation. Zero retains
-the two-point cusp initializer. The same setting applies to full and external
-states, with nuclear charges :math:`Z` and zero, respectively. Bound-state
-search and normalization are unchanged.
+The default continuum start uses the first-order Coulomb cusp.
+``FullExternalConfig(cont_origin_points=16)`` selects a longer regular
+series. The same setting applies to full and external states, with
+nuclear charges :math:`Z` and zero, respectively.
 
 
 .. warning::
 
-   This option is not qualified as a default SCF replacement. Analytic origin
-   controls pass, but a complete Fe state changes its endpoint and increases
-   its finite PA residual. Keep the two-point default for production inputs.
+   The short series is experimental. In the Fe test it increased the
+   finite-radius pseudoatom charge error. Check the converged density
+   and charge for the state of interest.
 
 Regular solution
 ----------------
 
-In atomic units the radial equation is (:cite:`StarrettSaumon2014`, Eq. A4)
+Here :math:`u_\ell(r)=rR_\ell(r)` denotes the reduced radial orbital
+called :math:`P` in the :doc:`Al guide </user_guide/al_full_workflow>`.
+The radial equation in atomic units is
+(:cite:t:`StarrettSaumon2014`, p. 40, Eq. A4)
 
 .. math::
 
@@ -36,16 +38,19 @@ Equating powers gives the Frobenius recurrence
    \qquad a_0=1.
 
 In particular :math:`a_1=-Z/(\ell+1)` preserves the nuclear cusp.
-This recurrence is derived directly from the cited radial equation; it is
-not an additional plasma model or a modification of the Numerov operator.
-The two-point cusp formula retains only this leading behavior. Extending the
-regular representation over a short interval avoids feeding its starting
-error into the subsequent outward recurrence.
+This recurrence follows by substituting the power series into Eq. A4.
+The default start holds the logarithmic slope of
+:math:`u_\ell/r^{\ell+1}` constant over samples 0 through 3. Thus
+:math:`u_\ell \propto r^{\ell+1}\exp[-Zr/(\ell+1)]` reproduces the linear
+term. Otter starts the first centered Numerov stencil at index 3, as in
+the bound solver. This avoids applying the stencil at the two interior
+points closest to the singularity in the transformed equation. The inner
+interval must still resolve the nuclear scale.
 
 Implementation
 --------------
 
-The known Coulomb singularity is removed before fitting a degree-six
+For the optional series, Otter removes the nuclear pole and fits a degree-six
 polynomial to the regular potential inside 0.03 Bohr. A forty-term series
 supplies the first sixteen grid samples. Expressing its arbitrary amplitude
 at the joining radius prevents high-angular-momentum starting values from
@@ -56,8 +61,10 @@ Only these first samples change. The radial grid, ordinary Numerov recurrence,
 angular selection, matching window, energy quadrature, B3 representation and
 SCF stopping criteria retain their configured values. An insufficient origin
 fit interval raises an error. Direct scattering calls require both
-``origin_points=16`` and the known ``nuclear_charge``. Energy caches and retained
-full-state inputs must use the same origin setting.
+``origin_points=16`` and the known ``nuclear_charge`` for the series.
+With the default start, a direct call that omits the charge estimates it
+by extrapolating :math:`-r V(r)` linearly to zero. An energy cache requires
+the same origin setting and nuclear charge throughout.
 
 Scope
 -----

@@ -8,6 +8,14 @@
   overflow-x: auto;
 }
 
+/* Wrap long API names within the documentation column. */
+.rst-content h1,
+.rst-content .breadcrumb-item,
+.rst-content .sig .pre {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 /* Give bibliography labels enough room for author--year citations. */
 div.citation > span.label {
   width: 8rem;

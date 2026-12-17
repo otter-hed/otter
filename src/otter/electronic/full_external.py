@@ -73,6 +73,9 @@ from otter.literature import CitationMixin, citation_keys_for_xc_model
 from otter.electronic.solvers.bound import solve_bound_states_sparse_numerov
 
 
+_BOUND_SOLVER = "numerov-bw-regular-v3"
+
+
 def _normalize_b3_model(model: str, field_name: str) -> str:
     choices = (
         "five_column",
@@ -778,26 +781,10 @@ class FullExternalConfig(CitationMixin):
     tf_polish_max_iter: int = 80
     tf_mu_tol: float = 1.0e-10
     tf_quadrature_order: int = 160
-    bound_rmax_mult: float | None = None
-    # Experimental bound-only box extension.  The Starrett--Saumon (2014)
-    # Appendix-A calculation uses one AA domain (typically 15 R_WS); it does
-    # not prescribe a separate 40 R_WS bound box.  When this option is set,
-    # Otter extends the converged SCF potential by an artificial zero tail, so
-    # the result is a numerical sensitivity diagnostic rather than additional
-    # physical plasma volume.  The production default therefore uses the same
-    # domain for bound, continuum, and SCF calculations.
+    # Optional exterior matching at the physical AA boundary
+    # (Starrett et al. 2019, p. 52, Eqs. 21–22). The post-SCF scout is diagnostic.
     bound_zero_tail_refine: bool = False
     bound_spectrum_check: bool = True
-    # Independently scout missing shallow poles once after full SCF; failed
-    # candidates enter bounded recovery, never post-hoc density insertion.
-    # Optional low-l threshold check.  With no bound_rmax_mult it replaces a
-    # shallow Dirichlet-box orbital by an analytic exterior-matched pole
-    # normalized over all space, but only when the common physical SCF
-    # boundary is already asymptotic on the binding-energy scale.  With an
-    # explicitly requested bound-only zero extension it is instead a numerical
-    # sensitivity diagnostic.  Neither path is a production default.
-    # Starrett et al. (CPC 235, 50--62, 2019), Eqs. (21)-(22), give the
-    # non-relativistic negative-energy exterior matching and normalization.
     bound_zero_tail_min_binding_ha: float = 1.0e-8
     bound_zero_tail_max_binding_ha: float = 1.0e-3
     bound_zero_tail_scan_points: int = 24
@@ -979,7 +966,7 @@ class FullExternalConfig(CitationMixin):
     # None enables completion for QM and leaves TF unchanged. Angular
     # selection, radii and B3 are independent of this setting.
     cont_free_completion: bool | None = field(default=None, kw_only=True)
-    # Zero retains the legacy origin initializer; sixteen selects a short series.
+    # Zero uses the first-order cusp and sixteen selects a short series.
     cont_origin_points: int = field(default=0, kw_only=True)
     # l-cap policy for continuum partial-wave summation. "match" is the
     # validated default: the actual per-energy l_cap(E) is set by the A3
@@ -1454,12 +1441,6 @@ class FullExternalConfig(CitationMixin):
             )
         if float(self.geometry_r_ws_floor_bohr) <= 0.0:
             raise ValueError("geometry_r_ws_floor_bohr must be positive.")
-        if self.bound_rmax_mult is not None:
-            bound_rmax_mult = float(self.bound_rmax_mult)
-            if not np.isfinite(bound_rmax_mult) or bound_rmax_mult < float(self.rmax_mult):
-                raise ValueError(
-                    "bound_rmax_mult must be finite and >= rmax_mult when set."
-                )
         if not (
             0.0 < float(self.bound_zero_tail_min_binding_ha)
             < float(self.bound_zero_tail_max_binding_ha)
@@ -1774,7 +1755,7 @@ def _check_full_state_inputs(cfg, state, v_corr_full):
     for key in (
         "bound_occ_mode", "bound_energy_cut_mode", "ion_cut_mode", "ion_cut_c",
         "ion_gamma_mode", "ion_gamma_scale", "ion_bound_gamma",
-        "gga_core_mode", "gga_core_zr",
+        "gga_core_mode", "gga_core_zr", "ion_ws_weight_min",
     ):
         if key in meta and meta[key] != getattr(cfg, key):
             raise ValueError(f"full_result_init: different {key}.")
@@ -1794,6 +1775,29 @@ def _check_full_state_inputs(cfg, state, v_corr_full):
             state.get("v_corr_full"), v_corr_full
         ):
             raise ValueError("full_result_init: different or missing v_corr_full.")
+
+    if meta.get("bound_solver") != _BOUND_SOLVER:
+        raise ValueError(
+            "full_result_init: different or missing bound_solver. Recompute full."
+        )
+    # Finite-box and matched states share the same saved (l, n) indices.
+    energy = np.asarray(state.get("bound_energy_ha"), dtype=float)
+    rb = np.asarray(state.get("r_bound"), dtype=float)
+    if (
+        energy.ndim != 2 or np.any(np.isnan(energy) | np.isneginf(energy))
+        or np.shape(state.get("bound_l_list")) != (energy.shape[0],)
+        or not np.array_equal(rb, state["r"])
+    ):
+        raise ValueError("full_result_init: invalid bound levels or radial grid.")
+    for key, shape in (
+        ("bound_fd", energy.shape),
+        ("bound_wavefunction_r", (*energy.shape, rb.size)),
+        ("bound_orbital_density_r", (*energy.shape, len(state["r"]))),
+        ("ion_orbital_density_r", (*energy.shape, len(state["r"]))),
+    ):
+        values = np.asarray(state.get(key), dtype=float)
+        if values.shape != shape or not np.all(np.isfinite(values)):
+            raise ValueError(f"full_result_init: missing or invalid {key}.")
 
 
 def _ws_charge(
@@ -3077,14 +3081,6 @@ def _build_ks_config(
         rmax=float(rmax),
         rmax_mult=None,
         n_points=int(cfg.n_points),
-        bound_rmax=(
-            None
-            if cfg.bound_rmax_mult is None
-            else max(
-                float(rmax),
-                float(cfg.bound_rmax_mult) * (float(rmax) / float(cfg.rmax_mult)),
-            )
-        ),
         bound_zero_tail_refine=bool(cfg.bound_zero_tail_refine),
         bound_zero_tail_min_binding=float(cfg.bound_zero_tail_min_binding_ha),
         bound_zero_tail_max_binding=float(cfg.bound_zero_tail_max_binding_ha),
@@ -3255,6 +3251,7 @@ def _build_bound_tables_and_dos(
     energy_cut: float,
     gamma: float,
     n_jobs: int,
+    nuclear_charge: float | None = None,
     zero_tail_bound_meta: dict[str, Any] | None = None,
     eigvals: np.ndarray | None = None,
     eigvecs: np.ndarray | None = None,
@@ -3296,6 +3293,7 @@ def _build_bound_tables_and_dos(
             n_states=n_states,
             boundary="dirichlet",
             n_jobs=max(int(n_jobs), 1),
+            nuclear_charge=nuclear_charge,
         )
     else:
         vals = np.asarray(eigvals, dtype=float)
@@ -5311,39 +5309,39 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
     )
     result["bound_energy_cut_ha"] = float(energy_cut)
     final_ion_gamma = _final_ion_gamma_for_reporting(result, cfg)
-    r_bound_diag = np.asarray(result.get("r_bound", r), dtype=float)
-    v_full_diag = np.asarray(result["v_full"], dtype=float)
-    if r_bound_diag.shape != r.shape or not np.allclose(r_bound_diag, r):
-        v_full_diag = np.interp(r_bound_diag, r, v_full_diag, right=0.0)
     bound_basis_l = np.asarray(
         result.get("bound_basis_l_list", cfg.resolved_l_list()), dtype=int
     )
     bound_basis_caps = np.asarray(
         result.get("bound_basis_n_states_by_l", cfg.resolved_n_states_by_l()), dtype=int
     )
-    bound_diag = _build_bound_tables_and_dos(
-        r=r_bound_diag,
-        v_full=v_full_diag,
-        l_list=bound_basis_l,
-        n_states=bound_basis_caps,
-        mu=float(result["mu"]),
-        temperature_ha=float(temperature_ha),
-        energy_cut=float(energy_cut),
-        gamma=float(final_ion_gamma),
-        n_jobs=int(max(cfg.bound_table_n_jobs, 1)),
-        zero_tail_bound_meta=result.get("zero_tail_bound_meta", None),
-        eigvals=result.get("_bound_eigvals"),
-        eigvecs=result.get("_bound_eigvecs"),
-        bound_occ_mode=str(cfg.bound_occ_mode),
-        ion_cutoff=result.get("_bound_ion_cutoff"),
-        r_target=r,
-        r_ws=float(result["r_ws"]),
-        ws_weight_min=float(cfg.ion_ws_weight_min),
-        continuum_energy_ha=result.get(
-            "dos_cont_ws_energy_ha", result.get("cont_phase_energy_ha"),
-        ),
-    )
-    result.update(bound_diag)
+    # The external solve leaves the full Hamiltonian and occupations unchanged.
+    # Keep its accepted tables together, including any matched shallow poles.
+    if reusable_full is None:
+        bound_diag = _build_bound_tables_and_dos(
+            r=r,
+            v_full=result["v_full"],
+            nuclear_charge=float(z_nuc),
+            l_list=bound_basis_l,
+            n_states=bound_basis_caps,
+            mu=float(result["mu"]),
+            temperature_ha=float(temperature_ha),
+            energy_cut=float(energy_cut),
+            gamma=float(final_ion_gamma),
+            n_jobs=int(max(cfg.bound_table_n_jobs, 1)),
+            zero_tail_bound_meta=result.get("zero_tail_bound_meta"),
+            eigvals=result.get("_bound_eigvals"),
+            eigvecs=result.get("_bound_eigvecs"),
+            bound_occ_mode=str(cfg.bound_occ_mode),
+            ion_cutoff=result.get("_bound_ion_cutoff"),
+            r_target=r,
+            r_ws=float(result["r_ws"]),
+            ws_weight_min=float(cfg.ion_ws_weight_min),
+            continuum_energy_ha=result.get(
+                "dos_cont_ws_energy_ha", result.get("cont_phase_energy_ha"),
+            ),
+        )
+        result.update(bound_diag)
     result.pop("_bound_eigvals", None)
     result.pop("_bound_eigvecs", None)
     result.pop("_bound_energy_cut", None)
@@ -5664,10 +5662,8 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         "r_geom_bohr": float(geometry["r_geom"]),
         "r_max_bohr": float(rmax),
         "r_max_eff_mult": float(geometry["rmax_eff_mult"]),
-        "bound_r_max_bohr": float(np.asarray(result.get("r_bound", result["r"]))[-1]),
-        "bound_rmax_mult": (
-            float(cfg.bound_rmax_mult) if cfg.bound_rmax_mult is not None else np.nan
-        ),
+        "bound_solver": _BOUND_SOLVER,
+        "bound_r_max_bohr": float(r[-1]),
         "bound_zero_tail_refine": bool(cfg.bound_zero_tail_refine),
         "bound_zero_tail_min_binding_ha": float(cfg.bound_zero_tail_min_binding_ha),
         "bound_zero_tail_max_binding_ha": float(cfg.bound_zero_tail_max_binding_ha),

@@ -181,6 +181,70 @@ independent of the SCF density and potential change tolerances and does not
 bound the total pseudoatom charge error or the EOS pressure error. Check
 energy-range and radial matching convergence separately.
 
+Bound levels on the radial grid
+-------------------------------
+
+For a central potential :math:`V_{\rm eff}`, the reduced orbital
+:math:`P=rR` obeys the radial Schrödinger equation
+(:cite:`StarrettSaumon2014`, p. 40, Eq. A4). On a uniform grid in
+:math:`x=\sqrt r` (Eq. B1), setting :math:`P=\sqrt{x}\,u` removes the
+first derivative. In atomic units,
+
+.. math::
+
+   -\tfrac12 u''(x) + W V u = E W u,\qquad
+   W=4x^2,\qquad V=V_{\rm eff}+\frac{3/32+\ell(\ell+1)/2}{x^4}.
+
+The uniform-grid stencil of :cite:t:`PillaiGoglioWalker2012` (p. 1017,
+Eqs. 2–4) averages the entire source :math:`2W(V-E)u` at three adjacent
+points. Let :math:`A` denote the second difference divided by the squared
+grid spacing and :math:`B` the average with weights :math:`(1,10,1)/12`.
+Applying this stencil to the transformed equation gives
+
+.. math::
+
+   (-A/2 + B W V)u = E B W u.
+
+The order matters because :math:`W` varies across the stencil. Otter uses
+:math:`z=Wu` to obtain a symmetric positive definite mass matrix.
+The resulting eigenproblem is
+
+.. math::
+
+   \left(-\tfrac12 A W^{-1} + B V\right)z = E B z,\qquad z=Wu.
+
+For :math:`V_{\rm eff}=-Z/r+O(1)`, regularity requires
+:math:`P\propto r^{\ell+1}[1-Zr/(\ell+1)+O(r^2)]`.
+Otter uses this logarithmic slope of :math:`P/r^{\ell+1}` to relate the
+first two retained samples before solving for the energy. The inner
+radius is positive and can be set independently of the grid spacing.
+The finite box imposes :math:`P(r_{\max})=0`. Check core levels by varying
+the radial spacing and shallow levels by varying the outer radius.
+
+Continuum waves and phases
+--------------------------
+
+At fixed positive energy the same equation gives :math:`u''=-g u`, with
+:math:`g_i=8r_i(E-V_{{\rm eff},i})-[4\ell(\ell+1)+3/4]/r_i`.
+Writing :math:`q_i=(\Delta x)^2g_i/12`, the Numerov average gives
+
+.. math::
+
+   (1+q_{i+1})u_{i+1}=2(1-5q_i)u_i-(1+q_{i-1})u_{i-1}.
+
+The default :doc:`regular start </experimental/regular_origin>` uses the
+same first centered row as the bound solver. In a free outer region,
+Otter fits :math:`P=\sqrt{x}\,u` to :math:`a\,krj_\ell(kr)+b\,kry_\ell(kr)`
+with :math:`k=\sqrt{2E}`. Since the irregular basis tends to minus the
+cosine, the phase is :math:`\operatorname{atan2}(-b,a)` modulo :math:`\pi`.
+The continuum density is integrated over energy
+(:cite:t:`StarrettSaumon2014`, p. 40, Eq. A3). In atomic units
+:math:`E=k^2/2`, hence :math:`dE=k\,dk`. Dividing a momentum-normalized
+wave by :math:`\sqrt{k}` gives the energy-normalized wave
+(:cite:t:`StarrettEtAl2019`, p. 52, Eq. 23, with Otter's phase convention).
+The target amplitude is :math:`\sqrt{a^2+b^2}=\sqrt{2/(\pi k)}`.
+The fit requires a valid free matching interval.
+
 Completing the bound basis
 --------------------------
 
@@ -207,8 +271,15 @@ Explicit manual bases (including explicit ``l_list`` or non-default
 ``n_states``) retain fixed capacities. ``bound_auto_expand=False`` reproduces
 the former fixed shell-based proposal for controlled comparisons. Direct
 ``KSDTFConfig`` calls also keep explicit capacities unless expansion is
-enabled. A cached ``full_result_init`` without an automatic capacity check
-must be recomputed before reuse in the automatic QM workflow.
+enabled.
+
+When adding the external solution, ``full_result_init`` reuses the full
+state's levels, orbitals, occupations and densities together. Supply the
+complete result of ``solve_full_only``. The QM workflow checks the recorded
+``meta["bound_solver"]`` and requires an automatic capacity check when
+automatic expansion is enabled. For an older or incomplete result, pass
+its potential and grid as ``v_full_init`` and ``v_full_init_r`` to run a
+fresh full SCF.
 
 This completes the negative spectrum found on the current finite radial
 grid. It does not establish convergence with box size or grid spacing, nor
@@ -222,7 +293,8 @@ QM full calculations default to ``bound_spectrum_check=True``. After SCF,
 an independent zero-tail pole scout checks every configured bound angular
 channel, including channels with no finite-box negative eigenvalue. It uses
 the same exterior-matching machinery as the bound refinement
-(:cite:`WilsonEtAl2006`, Appendix A.4; :cite:`StarrettEtAl2019`, Eqs. 21--22).
+(:cite:t:`WilsonEtAl2006`, Appendix A.4, pp. 677–678, and
+:cite:t:`StarrettEtAl2019`, p. 52, Eqs. 21–22).
 The search covers a finite binding window, at least :math:`\kappa R\leq5`.
 
 A missing candidate marks the threshold representation ``unresolved`` and

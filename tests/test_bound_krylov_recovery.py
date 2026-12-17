@@ -70,3 +70,48 @@ def test_recovered_numerov_levels_and_densities_match_original_arpack(charge, co
     weights = 2.*grid.r**1.5*grid.dxi
     np.testing.assert_allclose(actual_y**2*weights[:, None], expected_y**2*weights[:, None],
                                rtol=2e-5, atol=2e-8)
+
+
+def test_fallback_keeps_the_ground_state_between_coarse_samples(monkeypatch):
+    grid = create_sqrt_grid(16., 2048, rmin=1e-5)
+    x = np.linspace(grid.xi[0], grid.xi[-1], 200)
+    center = ((x[49] + x[50]) / 2)**2
+    potential = -300 * np.exp(-((grid.r - center) / 0.01)**2)
+    args = (potential, grid.r, grid.dxi, 0, 1)
+    expected, _ = bound._solve_single_l_sparse(*args)
+    assert expected[0] < -10
+    solve = bound._eigs_shift_invert
+    calls = []
+
+    def fail_first(*args, **kwargs):
+        calls.append(kwargs["sigma"])
+        if len(calls) == 1:
+            raise RuntimeError("Force shift recovery")
+        return solve(*args, **kwargs)
+
+    monkeypatch.setattr(bound, "_eigs_shift_invert", fail_first)
+    actual, _ = bound._solve_single_l_sparse(*args)
+    assert len(calls) == 2
+    np.testing.assert_allclose(actual, expected, atol=2e-8, rtol=0)
+
+
+@pytest.mark.parametrize("bad_index", [0, 2])
+def test_complex_retained_pair_is_rejected_but_guard_is_discarded(
+    monkeypatch, bad_index
+):
+    grid = create_sqrt_grid(16., 256, rmin=1e-5)
+    solve = bound._eigs_shift_invert
+
+    def inject(*args, **kwargs):
+        values, vectors = solve(*args, **kwargs)
+        values[np.argsort(values)[bad_index]] += 1e-5j
+        return values, vectors
+
+    monkeypatch.setattr(bound, "_eigs_shift_invert", inject)
+    args = (-1 / grid.r, grid.r, grid.dxi, 0, 1)
+    if bad_index == 0:
+        with pytest.raises(FloatingPointError, match="complex"):
+            bound._solve_single_l_sparse(*args, nuclear_charge=1.)
+    else:
+        values, _ = bound._solve_single_l_sparse(*args, nuclear_charge=1.)
+        assert values[0] == pytest.approx(-0.5, abs=2e-5)

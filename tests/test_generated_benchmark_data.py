@@ -284,7 +284,7 @@ def test_al_qm_tf_v2_physical_and_shape_invariants() -> None:
     package = PACKAGES["al_qm_tf"]
     manifest = _manifest(package)
     assert manifest["configuration"]["rho_g_cc"] == pytest.approx(8.1)
-    assert manifest["configuration"]["bound_rmax_mult"] is None
+    assert manifest["configuration"].get("bound_rmax_mult") is None
     assert manifest["configuration"]["bound_zero_tail_refine"] is False
     assert manifest["configuration"]["lfc_model"] == "chabrier1990"
     assert (
@@ -301,7 +301,7 @@ def test_al_qm_tf_v2_physical_and_shape_invariants() -> None:
             assert signature["electronic_models"] == ["qm", "tf"]
             assert signature["structure_model"] == "IS"
             assert signature["bound_occ_mode"] == "fd"
-            assert signature["bound_rmax_mult"] is None
+            assert signature.get("bound_rmax_mult") is None
             assert signature["bound_zero_tail_refine"] is False
 
             r = np.asarray(archive["r_ion_bohr"], dtype=float)

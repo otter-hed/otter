@@ -85,8 +85,8 @@
     "failed_state_pairs": 0,
     "sc_feedback_converged": true,
     "sc_outer_iterations": [
-      9,
-      7,
+      8,
+      8,
       8,
       8,
       10,
@@ -96,34 +96,28 @@
     ],
     "al_15ev_is_3s_status": "no_negative_energy_level",
     "al_15ev_sc_3s_status": "resolved",
-    "al_15ev_sc_3s_energy_ha": -0.008350204406156081,
-    "al_15ev_sc_3s_m": 0.09164632998547648,
-    "al_15ev_is_gamma_ha": 0.11060859154673908,
-    "al_15ev_sc_gamma_ha": 0.1708132209037222,
-    "al_15ev_is_zbar_partition": 3.239774805986956,
-    "al_15ev_sc_zbar_partition": 3.193734163159288,
+    "al_15ev_sc_3s_energy_ha": -0.008404421053569422,
+    "al_15ev_sc_3s_m": 0.09224919908278004,
+    "al_15ev_is_gamma_ha": 0.11068764724868942,
+    "al_15ev_sc_gamma_ha": 0.17079374285968993,
+    "al_15ev_is_zbar_partition": 3.239779146673202,
+    "al_15ev_sc_zbar_partition": 3.1936503009903436,
     "fe_10ev_is_zbar_partition": 8.807816686124877,
     "fe_10ev_sc_zbar_partition": 8.739492424486414
   },
   "producer": {
-    "git_commit": "cd0582639d6e5509cdd30475310e14d77db97e22",
-    "script_relative_path": "benchmarks/examples/plot_starrett_saumon_2013_electronic.py",
-    "script_sha256_current": "02c5fa82118a0d76e171bc34503c62e9e187cc6e6a4a1c482e59eb5be8fb999c",
-    "current_controller_sha256": "02c5fa82118a0d76e171bc34503c62e9e187cc6e6a4a1c482e59eb5be8fb999c",
-    "version": "0.2.4",
-    "packaging_version": "0.3.0",
-    "validation_inventory": "benchmarks/baselines/validation_20260909.json",
-    "validation_source_set": "sc_default_refresh",
-    "worktree_dirty": true,
-    "source_inventory": "benchmarks/baselines/validation_20260909.json",
-    "script_sha256_at_generation": "d21b3320176d2022cb61274656cc7d2938c26af2b862e6e45c103ad4c3a853cf"
+    "git_commit": "10e1856e25823b7266ba6355b9c14050455429eb",
+    "script_relative_path": "benchmarks/runners/starrett_saumon_2013_electronic_records.py",
+    "script_sha256_current": "72d5d72634ccf74b63f0c88e652f6324deae9ae811a93a052e4c47f7c49322c6",
+    "script_sha256_at_generation": "72d5d72634ccf74b63f0c88e652f6324deae9ae811a93a052e4c47f7c49322c6",
+    "gallery_source_sha256": "d8c77c47e3ea62c84e46c79d91764c7b7f5a0c75492161f0f86942d8849be043",
+    "worktree_dirty": false
   },
   "state": {
     "data_file": "electronic_states.npz",
-    "data_sha256": "21aac5d810364022669587f39df31761e991f9dee6fa73bd1f049a0287f7e994",
+    "data_sha256": "98bf4bf8804d09ecefcfac346d78f893db9775f0f53d65b474f362e0b0db2f1b",
     "count": 8,
     "schema_version": "otter_starrett_saumon_2013_electronic_v2"
   },
-  "validation_scope": "fresh_sc_precision_validation",
-  "validation_inventory": "../validation_20260908.json"
+  "validation_scope": "is_and_sc_electronic_levels_and_ionization"
 }

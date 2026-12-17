@@ -136,3 +136,13 @@ def test_real_fixed_mu_scf_expands_before_density_and_preserves_input_config():
     np.testing.assert_allclose(result['n_bound'], ks._bound_density(
         result['r_bound'], result['_bound_eigvals'], result['_bound_eigvecs'],
         actual_l, cfg.mu, cfg.temperature, energy_cut=result['_bound_energy_cut']))
+
+
+def test_growth_stops_at_the_actual_sparse_dimension():
+    # 12 samples leave eight unknowns and at most six ARPACK pairs.
+    grid = create_sqrt_grid(2., 12, rmin=1e-5)
+    with pytest.raises(RuntimeError, match="exhausted"):
+        complete_bound_basis(
+            solve_bound_states_sparse_numerov, np.full(12, -1e5),
+            grid.r, grid.dxi, [0], [5],
+        )

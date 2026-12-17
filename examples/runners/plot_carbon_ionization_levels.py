@@ -6,6 +6,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib.cm import ScalarMappable
+from matplotlib.lines import Line2D
 from matplotlib.colors import LinearSegmentedColormap, LogNorm
 from matplotlib.ticker import FuncFormatter
 import numpy as np
@@ -122,16 +123,19 @@ def plot_bound_levels(state, output):
                               ms=3.8, alpha=0.65, label=shell)
                 if np.any(np.isfinite(shell_charge[:, column])):
                     charge_axis.plot(rho, shell_charge[:, column], "x--", color=color,
-                                     ms=4.2, label=rf"$Q^{{\rm ion}}_{{{shell}}}$")
+                                     ms=4.2)
             axis.axhline(0, color="0.25", ls=":", lw=1)
             axis.set(xscale="log", ylabel="Energy [eV]",
                      title="Core level" if core else "Outer levels")
+            handles, _ = axis.get_legend_handles_labels()
             if charge_axis.lines:
                 charge_axis.set(ylabel=r"$Q^{\rm ion}_{nl}$ [e]", ylim=(0, None))
+                handles.append(Line2D([], [], color="0.25", ls="--", marker="x",
+                                      ms=4.2, label=r"$Q^{\rm ion}_{nl}$"))
             else:
                 charge_axis.set_visible(False)
-            if axis.get_legend_handles_labels()[0]:
-                axis.legend(ncol=2, fontsize=9)
+            if handles:
+                axis.legend(handles=handles, ncol=2, fontsize=9, loc="best")
         axes[-1].set_xlabel(r"$\rho$ [g cm$^{-3}$]")
         fig.suptitle(rf"{ELEMENT} orbital levels at $T_e={TE_EV:g}$ eV")
         save_figure(fig, output, tight=False)

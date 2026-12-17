@@ -102,7 +102,7 @@ def plot_comparison(data: dict[str, np.ndarray], references: list[dict]):
         indices = np.searchsorted(rho, data["rho_g_cc"][mask])
         resolved = data["threshold_state_status"][mask] == "resolved"
         for field, label, color in (
-            ("zbar", r"Otter $\overline{Z}_{\rm AA,WS}$", "#131313"),
+            ("zbar", r"Otter $\overline{Z}$", "#131313"),
             ("zstar", r"Otter $Z^*$", colors[1]),
         ):
             y = data[field][mask]
@@ -145,7 +145,7 @@ def show_results(data, *, xc_model, requested):
     if np.any(data["threshold_state_status"] != "resolved"):
         print("Crosses mark non-resolved threshold states.")
     print(
-        f"{'T [eV]':>8} {'rho [g/cc]':>12} {'Zbar AA,WS':>12} {'Zstar':>10} {'mu [Ha]':>12} {'threshold':>12} {'time [s]':>10}"
+        f"{'T [eV]':>8} {'rho [g/cc]':>12} {'Zbar':>12} {'Zstar':>10} {'mu [Ha]':>12} {'threshold':>12} {'time [s]':>10}"
     )
     for i in range(data["zbar"].size):
         print(f"{data['te_ev'][i]:8g} {data['rho_g_cc'][i]:12g} {data['zbar'][i]:12.6f} "

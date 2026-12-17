@@ -21,4 +21,8 @@
    :alt: Ion correlations and Rayleigh weight
 
 The three occupied bound levels are 1s, 2s and 2p. The chemical potential is
-1.044769 Ha and the Wigner–Seitz mean ionization is 3.025894.
+1.044791 Ha and the Wigner–Seitz mean ionization is 3.025897.
+
+The exported electron density extends to 20 Bohr. For neutrality checks
+use the full solver grid, which extends to 31.10 Bohr here. Truncating
+the oscillatory density tail changes the integrated pseudoatom charge.

@@ -360,7 +360,11 @@ def plot_bound_orbitals(state, *, title, r_max=5.0, k_max=10.0):
             l, n = int(l), int(n)
             label = (f"{n}{ORBITAL_LETTERS[l]}"
                      if l < len(ORBITAL_LETTERS) else f"n={n}, l={l}")
-            axes[0].plot(r_wave[wave_mask], (wave_shell * wave[i])[wave_mask], label=label)
+            # Fix only the displayed sign of the largest radial lobe.
+            profile = wave_shell * wave[i]
+            if profile[np.argmax(np.abs(profile))] < 0:
+                profile *= -1
+            axes[0].plot(r_wave[wave_mask], profile[wave_mask], label=label)
             axes[1].plot(r[r_mask], (density_shell * density[i])[r_mask], label=label)
             axes[2].plot(k[k_mask], factors[i, k_mask], label=label)
         axes[1].plot(r[r_mask], (density_shell * total_density)[r_mask], color="black", ls="--", label="Total")

@@ -16,104 +16,100 @@ CH₂: HNC and molecular dynamics
    .. image:: /_static/benchmarks/ch2_hnc_md/ch2_md.png
       :alt: Illustrative OVITO rendering of a 3072-ion CH₂ trajectory
 
-The animation illustrates the ion distribution and is not used in the
-quantitative comparisons.
+The material is polypropylene (PP), represented by a carbon–hydrogen
+mixture with a 1:2 atomic ratio at :math:`0.946\ \mathrm{g\,cm^{-3}}`.
+The animation shows a recorded molecular dynamics (MD) trajectory of
+3,072 ions. The benchmark compares pair distributions :math:`g_{ab}(r)`
+and partial structure factors :math:`S_{ab}(k)` for C–C, C–H and H–H.
 
-The material is polypropylene (PP), represented by its reduced C:H composition,
-CH₂, at :math:`\rho=0.946` g cm\ :sup:`-3`. This comparison uses
-:math:`T_e=9,29,99` eV and :math:`T_i/T_e=0.2,0.5,1.0`: six states with unequal electron and ion
-temperatures and three equilibrium states. At each electron temperature, one
-converged IS electronic state supplies the QOZ-derived pair potential for all three ion
-temperatures. AA uses its default radial resolution and convergence controls.
+For each electron temperature (9, 29 or 99 eV), Otter solves the
+carbon and hydrogen average atoms at a common chemical potential. At fixed
+:math:`T_e`, the same effective pair potentials are used for all three
+ratios :math:`T_i/T_e=0.2,0.5,1`.
 
-HNC sets the bridge function to zero, :math:`B_{ab}(r)=0`. LAMMPS MD
-:cite:p:`ThompsonEtAl2022` samples the classical many-ion distribution without
-that closure. Differences can include bridge correlations, finite cell size,
-potential tabulation, integration error and sampling uncertainty. For the two
-hottest MD states, the known Coulomb core is restored below 0.3 Bohr and
-blended back to the native QOZ potential by 0.5 Bohr. HNC retains the native
-QOZ potential; the comparison therefore also includes this numerical core
-treatment. Otter implements VMHNC only for single-species systems.
-
-At :math:`T_e=T_i=29` eV, H–H encounters can reach below 0.1 Bohr.
-The MD table extends to 0.01 Bohr for this pair. A quadratic continuation
-of the screened remainder matches its value and force at 0.1 Bohr;
-LAMMPS adds the Coulomb repulsion analytically.
-
-MD protocol
------------
-
-Each state contains 1024 C and 2048 H ions. The fixed timestep is 0.01 fs.
-NVT equilibration and NVE production last :math:`50\,\omega_p^{-1}` and
-:math:`500\,\omega_p^{-1}`, respectively; step counts follow from those
-physical durations. NVE energy drift is checked before accepting a trajectory.
-The labelled ion temperatures are NVT targets. Actual NVE mean temperatures
-are saved in the MD results and can differ after removal of the thermostat.
-The cubic cell has a side length of 29.322944 Å (55.4123 Bohr) and a potential
-cutoff of :math:`0.48L`, below the minimum-image limit :math:`L/2`.
-
-Each trajectory used eight MPI ranks on eight efficiency cores, with one
-thread per rank. Each state supplies 20 RDF blocks and 21 production frames.
-HNC times exclude electronic and QOZ preparation. MD times include LAMMPS,
-RDF analysis and direct structure-factor evaluation.
-
-How the MD structure factors are estimated
-------------------------------------------
-
-The MD :math:`S_{ab}(k)` is evaluated directly from the saved NVE trajectory,
-not by Fourier transforming the finite-range :math:`g_{ab}(r)`.  For every
-saved frame :math:`t` and nonzero periodic wavevector
-:math:`\mathbf{k}=2\pi\mathbf{n}/L`, the species density mode is
-
-.. math::
-
-   \rho_a(\mathbf{k},t)=\sum_{j\in a}
-   \exp\!\left[i\mathbf{k}\cdot\mathbf{r}_j(t)\right].
-
-The Ashcroft--Langreth partial structure factor is estimated as
-
-.. math::
-
-   S_{ab}(k)=\left\langle
-   \frac{\operatorname{Re}\!\left[
-   \rho_a(\mathbf{k},t)\rho_b^*(\mathbf{k},t)\right]}
-   {\sqrt{N_aN_b}}
-   \right\rangle_{t,\,|\mathbf{k}|\ \mathrm{bin}} .
-
-Thus all independent periodic vectors in the same radial :math:`k` bin are
-averaged in each frame, followed by an average over the 21 saved production
-frames.  The shaded band is :math:`\pm2\,\mathrm{SEM}_{\rm frame}`, where the
-reported frame SEM is the standard deviation of the per-frame shell averages
-divided by :math:`\sqrt{21}`.  It does not apply an autocorrelation-time
-correction, so it should be read as a sampling diagnostic rather than a
-rigorous confidence interval.  Only radial bins containing at least 12
-periodic wavevectors are plotted; the omitted smallest-:math:`k` bins are the
-most direction-starved in the finite simulation cell.
-
-As an independent estimator, every one of the 20 LAMMPS RDF blocks is also
-transformed using Otter's strict DST-I radial transform,
-
-.. math::
-
-   S_{ab}^{g}(k)=\delta_{ab}
-   +\sqrt{n_an_b}\,\mathcal{F}\!\left[g_{ab}(r)-1\right].
-
-Each RDF block averages 50 production samples, so this estimator uses 1000
-RDF samples rather than the 21 saved coordinate frames used by the direct
-density modes.  LAMMPS reports :math:`g_{ab}` at radial-bin centres; the
-corresponding :math:`h_{ab}=g_{ab}-1` is linearly interpolated to the strict
-:math:`r_i=i\,\Delta r` lattice and closed to zero at the first DST point
-beyond the final RDF centre.  Its shaded band is :math:`\pm2` SEM across the
-20 independently transformed RDF blocks.
-
-The recorded results compare RDF-transform and density-mode structure factors. Their
-sampling bands omit autocorrelation and finite-range systematic errors; a
-smaller band alone does not establish a more accurate estimator.
+Otter uses the quantum Ornstein–Zernike (QOZ) pair potentials of
+:cite:t:`StarrettEtAl2014` (p. 033110-3, Eq. 20). The hypernetted-chain
+(HNC) approximation sets the bridge function :math:`B_{ab}(r)=0` in
+Eq. (18) of that paper (see also p. 033110-5, Sec. VII). The paper
+assumes thermal equilibrium. For :math:`T_i\ne T_e`, Otter keeps the
+electronic screening at :math:`T_e` and evaluates the ionic correlations
+at :math:`T_i`.
 
 Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_ch2_hnc_md/results.rst
 
-The nine MD trajectories require LAMMPS and MPI. The runner’s ``MD_SETTINGS``
-block sets the timestep and MPI rank count.
+Recorded MD protocol
+--------------------
+
+LAMMPS :cite:p:`ThompsonEtAl2022` evolved 1,024 C and 2,048 H ions in a
+periodic cube of side length 29.322944 Å (55.4123 Bohr). The pair
+cutoff was 48% of the box length :math:`L`. Each run used eight MPI ranks with one thread
+per rank and a 0.01 fs timestep. Thermostatted equilibration (NVT) lasted
+13,330 steps (133.30 fs). Production at constant energy (NVE) lasted
+133,302 steps (1,333.02 fs). The target :math:`T_i` sets the thermostat
+temperature. The table gives the measured mean after thermostat removal.
+
+The MD tables use the QOZ-derived potentials. Three states require extra
+short-range treatment.
+
+* At :math:`T_e=99` eV and :math:`T_i=49.5` or 99 eV, the MD potential
+  uses the analytic Coulomb core below 0.3 Bohr and blends into the QOZ
+  potential by 0.5 Bohr.
+* At :math:`T_e=T_i=29` eV, the H–H table extends to 0.01 Bohr. A quadratic
+  continuation of the screened part matches its value and force at
+  0.1 Bohr. LAMMPS adds the Coulomb term analytically.
+
+HNC uses the original QOZ potentials. The differences also reflect finite
+cell size, sampling and time integration, so they cannot isolate the
+contribution of bridge correlations.
+
+Two estimates of the partial structure factors
+-----------------------------------------------
+
+The RDF-transform and density-mode estimates use the same trajectory.
+For each species :math:`a` with
+:math:`N_a` ions, Otter computes the density mode at each nonzero periodic
+wavevector :math:`\mathbf{k}=2\pi\mathbf{n}/L`. The density-mode estimate
+uses the normalization of :cite:t:`AshcroftLangreth1967` (Sec. II, p. 686).
+
+.. math::
+
+   \rho_a(\mathbf{k},t) = \sum_{j\in a} e^{i\mathbf{k}\cdot\mathbf{r}_j(t)},
+   \qquad
+   S_{ab}(k) =
+   \frac{\left\langle\operatorname{Re}[\rho_a(\mathbf{k},t)
+   \rho_b^*(\mathbf{k},t)]\right\rangle}{\sqrt{N_aN_b}}.
+
+Otter counts one vector from each :math:`\pm\mathbf{k}` pair, averages
+within each radial bin and then averages over 21 frames saved every
+6,665 steps, starting at step zero of production.
+
+Separating the self term :math:`\delta_{ab}` from distinct pairs gives
+the equivalent radial distribution function (RDF) expression in the
+homogeneous limit, with :math:`n_a=N_a/L^3`
+(:cite:t:`StarrettEtAl2014`, p. 033110-2, Eq. 10).
+
+.. math::
+
+   S_{ab}^{g}(k) = \delta_{ab} +
+   \sqrt{n_a n_b}\,\mathcal{F}[g_{ab}(r)-1](k).
+
+LAMMPS sampled the RDF every 133 steps in 20 blocks of 50 samples.
+For each block, Otter linearly interpolates :math:`g_{ab}-1` from bin
+centres to :math:`r_i=i\Delta r`, sets it to zero beyond the last centre
+and applies the strict DST-I radial transform.
+
+The shaded bands show twice the standard error of the mean on each side.
+Otter divides the sample standard deviation by :math:`\sqrt{21}` for
+density modes and by :math:`\sqrt{20}` for RDF blocks. These bands omit
+time correlations and systematic errors from the finite radial cutoff.
+
+Running the benchmark
+---------------------
+
+The runner performs all nine MD simulations by default and requires
+:doc:`LAMMPS and MPI </user_guide/lammps_md>`. Set ``OTTER_CH2_RUN_MD=0``
+to compute only the electronic states and HNC results. The ``MD_SETTINGS``
+block sets the timestep, run lengths and MPI rank count.

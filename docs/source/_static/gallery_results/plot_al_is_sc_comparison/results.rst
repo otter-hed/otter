@@ -14,21 +14,21 @@ Numerical results
 
 .. code-block:: text
 
-   Al: rho=8.1 g/cc, Te=Ti=15 eV
+   Al: rho=8.1 g/cc, Te=15 eV, Ti=15 eV
    SC status: experimental; Starrett--Saumon (2014), Sec. 2.4, Eqs. (19)--(20).
 
    model             path      mu [Ha]       Zbar       HNC residual   total wall time [s]
    ---------------------------------------------------------------------------------------
-   KS-DFT            IS      0.61838663   3.162604      2.560e-05           21.32
-   KS-DFT            SC      0.61838663   3.121100      1.296e-05          110.70
-   Thomas--Fermi     IS      0.69292041   4.975863      5.391e-06            1.10
-   Thomas--Fermi     SC      0.69292041   4.765113      8.344e-07            9.65
+   KS-DFT            IS      0.61840617   3.162632      2.563e-05           36.88
+   KS-DFT            SC      0.61840617   3.121114      1.298e-05          327.11
+   Thomas--Fermi     IS      0.69292041   4.975863      5.391e-06            2.64
+   Thomas--Fermi     SC      0.69292041   4.765113      8.344e-07           23.57
    SC total = initial IS calculation + SC feedback stage.
 
    KS-DFT finite bound levels
    level    E_IS [Ha]    E_SC [Ha]    FD_IS      FD_SC
    ---------------------------------------------------------
-   1s      -53.995320  -54.137834   1.000000   1.000000
-   2s       -2.812971   -3.003337   0.998024   0.998600
-   2p       -1.447095   -1.633291   0.976955   0.983451
+   1s      -54.010898  -54.153337   1.000000   1.000000
+   2s       -2.813950   -3.004361   0.998028   0.998603
+   2p       -1.446938   -1.633178   0.976949   0.983448
    Thomas--Fermi is a semiclassical density model and has no discrete KS-level table.

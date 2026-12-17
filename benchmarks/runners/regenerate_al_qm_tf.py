@@ -287,7 +287,6 @@ def _combined_payload(
         "aa_n_points": 4096,
         "continuum_workers_per_state": FullExternalConfig.cont_n_jobs,
         "bound_occ_mode": "fd",
-        "bound_rmax_mult": None,
         "bound_zero_tail_refine": False,
         "b3_tail_model": "full",
         "qoz_n_points_before_padding": int(
@@ -447,7 +446,6 @@ def regenerate(*, output_dir: Path = OUTPUT_DIR) -> list[Path]:
             "structure_model": "IS",
             "aa_n_points": 4096,
             "bound_occ_mode": "fd",
-            "bound_rmax_mult": None,
             "bound_zero_tail_refine": False,
             "b3_tail_model": "full",
             "qoz_n_points_before_padding": int(

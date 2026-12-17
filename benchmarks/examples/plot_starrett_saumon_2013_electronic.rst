@@ -13,7 +13,7 @@ two-component-plasma equations (QTCP or TFTCP). Appendix B describes the
 ion-sphere solution as the initial guess. For aluminium at 15 eV, Table I
 gives the 3s level energy as :math:`-0.0125` Ha (about :math:`-0.340` eV).
 
-For a bound level of energy :math:`E<0`, Otter uses Eq. (81),
+For a bound level of energy :math:`E<0`, Otter uses Eq. (81) on p. 013104-7,
 
 .. math::
 

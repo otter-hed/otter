@@ -44,6 +44,13 @@ to check hydrogen state reuse, DOS archiving and the iron resonance on two
 energy meshes. The independent carbon peak benchmark runs with
 `poetry run python benchmarks/runners/check_carbon_resonance.py`.
 
+With the Libxc extra, run
+`poetry run python benchmarks/runners/check_bound_numerov.py` to check
+the 10 eV Be and Al bound states. The runner compares full and reused
+AA tables and solves the radial equation on each final potential by
+independent collocation. The kinetic check includes the surface term at
+the positive inner radius. All reference energies are in Hartree.
+
 The CH₂ runner uses `otter.ionic.md` to sample the Otter pair potentials
 with LAMMPS and calculate partial radial distribution functions and static
 structure factors. Run `benchmarks/runners/gallery/plot_ch2_hnc_md.py` to

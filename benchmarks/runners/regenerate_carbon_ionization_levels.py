@@ -661,7 +661,6 @@ def _compute_scan() -> dict[str, np.ndarray]:
             [record["point_source"] for record in failures], dtype=str
         ),
         "bound_occ_mode": np.asarray("fd"),
-        "bound_rmax_mult": np.asarray("none"),
         "bound_zero_tail_refine": np.asarray(_configuration(1.0).bound_zero_tail_refine),
         "bound_energy_cut_mode": np.asarray(BOUND_ENERGY_CUT_MODE),
         "bound_energy_cut_value": np.asarray(BOUND_ENERGY_CUT_VALUE),
@@ -918,7 +917,6 @@ def _save_candidate(state: dict[str, np.ndarray]) -> Path:
                 REUSE_ACCEPTED_POINTS_WHEN_RECOMPUTING
             ),
             "bound_occ_mode": "fd",
-            "bound_rmax_mult": None,
             "bound_zero_tail_refine": _configuration(1.0).bound_zero_tail_refine,
             "bound_energy_cut_mode": BOUND_ENERGY_CUT_MODE,
             "bound_energy_cut_value": BOUND_ENERGY_CUT_VALUE,

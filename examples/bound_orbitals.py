@@ -58,9 +58,11 @@ def plot_orbitals(aa, ion, *, multiply_fd=False, r_max=5.0, k_max=10.0):
         for i, (ell, n) in enumerate(zip(angular, principal, strict=True)):
             label = (f"{n}{shell_letters[ell]}" if ell < len(shell_letters)
                      else f"n={n}, l={ell}")
-            axes[0].plot(
-                r_wave[wave_mask], (wave_shell * wave[i])[wave_mask], label=label
-            )
+            # Fix only the displayed sign of the largest radial lobe.
+            profile = wave_shell * wave[i]
+            if profile[np.argmax(np.abs(profile))] < 0:
+                profile *= -1
+            axes[0].plot(r_wave[wave_mask], profile[wave_mask], label=label)
             axes[1].plot(r[r_mask], (density_shell * density[i])[r_mask], label=label)
             axes[2].plot(k[k_mask], factors[i, k_mask], label=label)
         total_style = dict(color="black", ls="--", label="Total")

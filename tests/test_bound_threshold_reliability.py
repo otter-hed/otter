@@ -303,7 +303,7 @@ def test_final_scout_flags_missing_pole_without_changing_density_basis(outer_tai
     values = np.asarray([[np.inf]])
     vectors = np.zeros((1, len(r), 1))
     cfg = KSDTFConfig(Z=1, temperature=1., mu=-1., l_list=[0])
-    out = _audit_bound_spectrum(cfg, {}, r, values, vectors, r, potential)
+    out = _audit_bound_spectrum(cfg, {}, r, values, vectors, potential)
     assert out["threshold_status_override"] == "unresolved"
     assert out["spectrum_check"]["status"] == "candidate_missing"
     candidate = out["spectrum_check"]["candidates"][0]
@@ -319,7 +319,7 @@ def test_final_scout_no_pole_or_explicit_disable_is_not_a_completeness_claim():
     grid = create_sqrt_grid(rmax=12., N=800)
     cfg = KSDTFConfig(Z=1, temperature=1., mu=-1., l_list=[0])
     args = ({}, grid.r, np.array([[np.inf]]), np.zeros((1, 800, 1)),
-            grid.r, np.zeros(800))
+            np.zeros(800))
     out = _audit_bound_spectrum(cfg, *args)
     assert out["spectrum_check"]["status"] == "no_additional_pole_in_window"
     assert "threshold_status_override" not in out
@@ -333,9 +333,7 @@ def test_ks_zero_tail_refinement_adds_pole_missed_by_finite_box() -> None:
     expected = _shallow_square_well_energy(depth, radius)
     grid = create_sqrt_grid(rmax=20.0, N=2000)
     r_bound = np.asarray(grid.r, dtype=float)
-    potential_r = r_bound[r_bound <= 12.0]
-    potential = np.where(potential_r < radius, -depth, 0.0)
-    v_bound = np.interp(r_bound, potential_r, potential, right=0.0)
+    potential = np.where(r_bound < radius, -depth, 0.0)
     values = np.asarray([[np.inf]])
     vectors = np.zeros((1, r_bound.size, 1), dtype=float)
 
@@ -345,9 +343,7 @@ def test_ks_zero_tail_refinement_adds_pole_missed_by_finite_box() -> None:
         values,
         vectors,
         np.asarray([0]),
-        v_bound,
-        potential_r=potential_r,
-        potential=potential,
+        potential,
         enabled=True,
         min_binding=1.0e-4,
         max_binding=2.0e-2,
@@ -367,7 +363,7 @@ def test_ks_zero_tail_refinement_adds_pole_missed_by_finite_box() -> None:
         refined_vectors,
         np.asarray([0]),
         r_ws=2.0,
-        potential_r=potential_r,
+        potential_r=r_bound,
         potential=potential,
     )
     diagnostics = _annotate_zero_tail_bound_diagnostics(diagnostics, meta)
@@ -406,8 +402,6 @@ def test_ks_zero_tail_refinement_matches_at_physical_scf_boundary() -> None:
         np.zeros((1, r.size, 1), dtype=float),
         np.asarray([0]),
         potential,
-        potential_r=r,
-        potential=potential,
         enabled=True,
         min_binding=1.0e-4,
         max_binding=2.0e-2,
@@ -437,8 +431,6 @@ def test_ks_zero_tail_refinement_keeps_outer_repulsive_hump() -> None:
         np.zeros((1, r.size, 1), dtype=float),
         np.asarray([0]),
         potential,
-        potential_r=r,
-        potential=potential,
         enabled=True,
         min_binding=1.0e-4,
         max_binding=2.0e-2,
@@ -457,9 +449,7 @@ def test_ks_zero_tail_refinement_keeps_outer_repulsive_hump() -> None:
 def test_ks_zero_tail_refinement_rejects_large_scf_edge() -> None:
     grid = create_sqrt_grid(rmax=20.0, N=1200)
     r_bound = np.asarray(grid.r, dtype=float)
-    potential_r = r_bound[r_bound <= 12.0]
-    potential = np.where(potential_r < 2.0, -0.36, -0.02)
-    v_bound = np.interp(r_bound, potential_r, potential, right=0.0)
+    potential = np.where(r_bound < 2.0, -0.36, -0.02)
 
     values, vectors, meta = _refine_shallow_bound_states_zero_tail(
         r_bound,
@@ -467,9 +457,7 @@ def test_ks_zero_tail_refinement_rejects_large_scf_edge() -> None:
         np.asarray([[np.inf]]),
         np.zeros((1, r_bound.size, 1), dtype=float),
         np.asarray([0]),
-        v_bound,
-        potential_r=potential_r,
-        potential=potential,
+        potential,
         enabled=True,
         min_binding=1.0e-4,
         max_binding=5.0e-2,
@@ -480,7 +468,7 @@ def test_ks_zero_tail_refinement_rejects_large_scf_edge() -> None:
 
     assert meta["applied"] is False
     assert meta["reason"] in {
-        "scf_potential_has_attractive_outer_tail",
+        "scf_potential_not_asymptotic_at_physical_boundary",
         "no_shallow_pole",
     }
     assert not np.isfinite(values[0, 0])
@@ -491,7 +479,7 @@ def test_ks_zero_tail_refinement_rejects_large_scf_edge() -> None:
         vectors,
         np.asarray([0]),
         r_ws=2.0,
-        potential_r=potential_r,
+        potential_r=r_bound,
         potential=potential,
     )
     diagnostics = _annotate_zero_tail_bound_diagnostics(diagnostics, meta)
@@ -515,11 +503,12 @@ def test_provisional_pole_keeps_scf_map_but_not_physical_acceptance(
     y = np.exp(-np.sqrt(2*abs(energy))*r) / np.sqrt(r)
     monkeypatch.setattr("otter.electronic.ks_dft.find_shallowest_zero_tail_bound_state",
                         lambda *args, **kwargs: (energy, y, {}))
-    settings = dict(potential_r=r, potential=np.full_like(r, edge), enabled=True,
+    potential = np.full_like(r, edge)
+    settings = dict(enabled=True,
                     min_binding=1e-8, max_binding=.01, scan_points=24,
                     l_max=0, edge_rel_tol=.25)
     args = (r, grid.dxi, np.array([[np.inf]]), np.zeros((1, r.size, 1)),
-            np.array([0]), settings["potential"])
+            np.array([0]), potential)
     rejected, _, _ = _refine_shallow_bound_states_zero_tail(*args, **settings)
     assert not np.isfinite(rejected[0, 0])
     values, vectors, meta = _refine_shallow_bound_states_zero_tail(
@@ -529,7 +518,7 @@ def test_provisional_pole_keeps_scf_map_but_not_physical_acceptance(
     assert meta["states"][0]["boundary_guard_passed"] is False
     diagnostics = bound_state_reliability_diagnostics(
         r, values, vectors, np.array([0]), r_ws=2.,
-        potential_r=r, potential=settings["potential"])
+        potential_r=r, potential=potential)
     flattened = _bound_diagnostic_result_fields(
         _annotate_zero_tail_bound_diagnostics(diagnostics, meta))
     assert flattened["threshold_state_status"] == "unresolved"
@@ -676,9 +665,7 @@ def test_direct_boundary_annotation_uses_physical_matching_gauge() -> None:
 def test_unmatched_shallow_finite_box_state_is_fail_safe_unresolved() -> None:
     grid = create_sqrt_grid(rmax=20.0, N=600)
     r_bound = np.asarray(grid.r, dtype=float)
-    potential_r = r_bound[r_bound <= 12.0]
-    potential = np.zeros_like(potential_r)
-    v_bound = np.zeros_like(r_bound)
+    potential = np.zeros_like(r_bound)
     # Deliberately inconsistent synthetic input: a free Hamiltonian has no
     # negative pole, but the finite-box payload claims one.  The refinement
     # must retain it for diagnosis while preventing root/cache/QOZ reuse.
@@ -692,9 +679,7 @@ def test_unmatched_shallow_finite_box_state_is_fail_safe_unresolved() -> None:
         values_in,
         vectors_in,
         np.asarray([0]),
-        v_bound,
-        potential_r=potential_r,
-        potential=potential,
+        potential,
         enabled=True,
         min_binding=1.0e-8,
         max_binding=1.0e-3,
@@ -712,7 +697,7 @@ def test_unmatched_shallow_finite_box_state_is_fail_safe_unresolved() -> None:
         vectors,
         np.asarray([0]),
         r_ws=2.0,
-        potential_r=potential_r,
+        potential_r=r_bound,
         potential=potential,
     )
     diagnostics = _annotate_zero_tail_bound_diagnostics(diagnostics, meta)
@@ -721,3 +706,29 @@ def test_unmatched_shallow_finite_box_state_is_fail_safe_unresolved() -> None:
     assert flattened["threshold_state_representation"] == (
         "finite_box_shallow_pole_not_matched"
     )
+
+
+def test_scout_and_matched_orbital_resolve_a_shallow_coulomb_core():
+    # Substitution in the radial equation (Starrett & Saumon 2014, A4)
+    # gives P = exp(-k r) (1 - exp(-d r)), E = -k^2/2 for d = 2(Z-k).
+    z, k = 13, 0.004
+    grid = create_sqrt_grid(30., 4096, rmin=1e-5)
+    r, d = grid.r, 2 * (z - k)
+    potential = z * d * np.exp(-d*r) / np.expm1(-d*r)
+    cfg = KSDTFConfig(Z=z, temperature=.4, mu=.1, l_list=[0])
+    energies = np.array([[np.inf]])
+    waves = np.zeros((1, len(r), 1))
+    audit = _audit_bound_spectrum(cfg, {}, r, energies, waves, potential)
+    candidate, = audit["spectrum_check"]["candidates"]
+    assert candidate["energy_ha"] == pytest.approx(-k*k/2, rel=1e-3)
+
+    energy, y, info = solve_zero_tail_bound_state(
+        potential, r, grid.dxi, 0, (-1e-5, -1e-6), nuclear_charge=z
+    )
+    norm = 1 / (2*k) - 2 / (2*k + d) + 1 / (2*k + 2*d)
+    p = -np.expm1(-d*r) * np.exp(-k*r) / np.sqrt(norm)
+    assert abs(energy + k*k/2) < 8e-9
+    np.testing.assert_allclose(np.sqrt(r) * abs(y), p, rtol=1e-3, atol=1e-9)
+    # The screened exponential at the edge is negligible at this tolerance.
+    outside = np.exp(-2*k*r[-1]) / (2*k*norm)
+    assert info["exterior_probability"] == pytest.approx(outside, rel=1e-3)

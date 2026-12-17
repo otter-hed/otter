@@ -1,32 +1,24 @@
-"""Sparse Numerov bound-state solver using a generalized eigenproblem.
+"""Bound states on a uniform grid in x = sqrt(r), in atomic units.
 
-Methods
--------
-- Matrix Numerov discretization on sqrt grids.
-- Sparse generalized eigenvalue solve with shift-invert (ARPACK).
-- Coarse-grid estimate for sigma (target eigenvalue).
-  For sqrt grids, the generalized eigenproblem is non-symmetric.
+The reduced radial function P = r R satisfies the radial equation in
+:cite:t:`StarrettSaumon2014`, p. 40, Eq. (A4). Equation (B1) uses a uniform
+x grid. Otter allows a separate positive inner radius. Substituting
+P = sqrt(x) u removes the first derivative and gives
 
-Equations
----------
-Matrix Numerov form (atomic units), sqrt grid (x = sqrt(r)):
-  H c = E S c
-  H = T + B V,    S = B
-  T = -0.5 p A,   p = 0.25 x^-2
-  V = V_eff + 3/(32 x^4) + l(l+1)/(2 x^4)
-  y(r) = sqrt(r) R(r) = u(x) / sqrt(x)
-A and B are the tridiagonal matrices of :cite:t:`PillaiGoglioWalker2012`,
-Eqs. (4)--(5), derived there for a constant kinetic coefficient. With
-P=rR and u=P/sqrt(x), the radial equation gives u''=8 x^2 (V-E)u.
-Otter applies p(x) on the left of A and the potential on the right of B
-in the discrete eigenproblem above.
+    -u'' / 2 + W V u = E W u,
+    W = 4 x^2,  V = V_eff + [3/32 + l(l+1)/2] / x^4.
 
-References
-----------
-- :cite:`PillaiGoglioWalker2012`.
-- :cite:`StarrettSaumon2014`, Appendix A/B.
+Applying the uniform-grid stencil of :cite:t:`PillaiGoglioWalker2012`,
+p. 1017, Eqs. (2)-(4), to the transformed equation gives
 
-Shift-invert tolerances and origin regularization are Otter numerical choices.
+    (-A / 2 + B W V) u = E B W u.
+
+A is the second-difference matrix. B averages the entire source
+2 W (V - E) u. W varies across the stencil. Otter solves for z = W u to give
+ARPACK a symmetric positive definite mass matrix. The radial function
+returned to the density solver is y = sqrt(r) R = u / sqrt(x).
+
+The inner boundary approximation and shift selection are Otter choices.
 """
 from typing import Tuple, Optional
 import warnings
@@ -36,6 +28,7 @@ from numba import njit
 try:
     from scipy import sparse as sp
     from scipy.integrate import quad
+    from scipy.linalg import eigvalsh_tridiagonal
     from scipy.optimize import brentq
     from scipy.special import kve
     from scipy.sparse.linalg import ArpackNoConvergence, eigs
@@ -105,7 +98,7 @@ def _propagate_zero_tail_pair(
     x: np.ndarray,
     numerov_f: np.ndarray,
     denom: np.ndarray,
-    power: float,
+    ratios: np.ndarray,
     tail_ratio: float,
     match_index: int,
 ) -> tuple[np.ndarray, np.ndarray, float, float]:
@@ -117,9 +110,10 @@ def _propagate_zero_tail_pair(
     matching equations.
     """
     u_out = np.zeros_like(x)
-    u_out[0] = (x[0] / x[1]) ** power
-    u_out[1] = 1.0
-    for idx in range(1, match_index + 1):
+    first = len(ratios)
+    u_out[:first] = ratios
+    u_out[first] = 1.0
+    for idx in range(first, match_index + 1):
         u_out[idx + 1] = (
             2.0 * (1.0 + 5.0 * numerov_f[idx] / 12.0) * u_out[idx]
             - denom[idx - 1] * u_out[idx - 1]
@@ -156,9 +150,12 @@ def zero_tail_bound_matching_residual(
     l: int,
     energy: float,
     *,
+    nuclear_charge: float | None = None,
     match_index: int | None = None,
 ) -> float:
     """Wronskian residual for an infinite-domain negative-energy state.
+
+    Pass ``nuclear_charge=Z`` for a -Z/r core. Omit it for a finite potential.
 
     A regular solution is propagated outwards on the uniform ``sqrt(r)``
     Numerov coordinate.  Independently, the analytic exponentially decaying
@@ -181,11 +178,15 @@ def zero_tail_bound_matching_residual(
     The caller must ensure that ``V_eff`` is negligible near the outer grid;
     :func:`find_zero_tail_bound_energy` supplies an explicit tail check.
     """
-    prepared = _prepare_zero_tail_matching(v_eff, grid_r, grid_dx, l, match_index)
+    prepared = _prepare_zero_tail_matching(
+        v_eff, grid_r, grid_dx, l, match_index, nuclear_charge
+    )
     return _zero_tail_prepared_residual(float(energy), prepared)
 
 
-def _prepare_zero_tail_matching(v_eff, grid_r, grid_dx, l, match_index):
+def _prepare_zero_tail_matching(
+    v_eff, grid_r, grid_dx, l, match_index, nuclear_charge=None,
+):
     """Validate and prepare ONE frozen potential/channel, never across SCF.
 
     A root search evaluates many energies on identical geometry and potential.
@@ -226,11 +227,15 @@ def _prepare_zero_tail_matching(v_eff, grid_r, grid_dx, l, match_index):
         + 3.0 / (32.0 * x**4)
         + float(l) * (float(l) + 1.0) / (2.0 * x**4)
     )
-    return x, r, dx, l, match_index, v_corr
+    # Keep the original power-law start for a regular potential. A nuclear
+    # pole requires the same cusp and starting row as the finite-box solve.
+    first = 1 if nuclear_charge is None else min(_first_bound_row(r.size), match_index)
+    ratios = _inner_ratios(x, first, l, nuclear_charge)
+    return x, r, dx, l, match_index, v_corr, ratios
 
 
 def _zero_tail_prepared_residual(energy, prepared):
-    x, r, dx, l, match_index, v_corr = prepared
+    x, r, dx, l, match_index, v_corr, ratios = prepared
     if not np.isfinite(energy) or energy >= 0.0:
         raise ValueError("energy must be finite and negative.")
     numerov_f = dx * dx * 8.0 * x * x * (v_corr - energy)
@@ -250,7 +255,7 @@ def _zero_tail_prepared_residual(energy, prepared):
         x,
         numerov_f,
         denom,
-        2.0 * float(l) + 1.5,
+        ratios,
         float(tail_ratio),
         int(match_index),
     )
@@ -273,12 +278,15 @@ def find_zero_tail_bound_energy(
     l: int,
     energy_bracket: tuple[float, float],
     *,
+    nuclear_charge: float | None = None,
     match_index: int | None = None,
     tail_fraction: float = 0.1,
     tail_v_rel_tol: float | None = 0.1,
     xtol: float = 1.0e-12,
 ) -> float:
     """Locate one frozen-potential bound level with an analytic zero tail.
+
+    Pass ``nuclear_charge=Z`` for a -Z/r core. Omit it for a finite potential.
 
     This is deliberately a bracketed diagnostic/refinement API rather than a
     replacement for the production sparse eigensolver.  A supplied bracket
@@ -315,7 +323,9 @@ def find_zero_tail_bound_energy(
                 f"energy in the outer tail (ratio={tail_ratio:.3e}, tol={tol:.3e})."
             )
 
-    prepared = _prepare_zero_tail_matching(v, r, grid_dx, l, match_index)
+    prepared = _prepare_zero_tail_matching(
+        v, r, grid_dx, l, match_index, nuclear_charge
+    )
 
     def residual(energy: float) -> float:
         return _zero_tail_prepared_residual(energy, prepared)
@@ -341,12 +351,15 @@ def solve_zero_tail_bound_state(
     l: int,
     energy_bracket: tuple[float, float],
     *,
+    nuclear_charge: float | None = None,
     match_index: int | None = None,
     tail_fraction: float = 0.1,
     tail_v_rel_tol: float | None = 0.1,
     xtol: float = 1.0e-12,
 ) -> tuple[float, np.ndarray, dict[str, float]]:
     """Return a zero-tail matched orbital normalized over all space.
+
+    Pass ``nuclear_charge=Z`` for a -Z/r core. Omit it for a finite potential.
 
     This complements :func:`find_zero_tail_bound_energy`: after locating the
     pole, the regular solution propagated from the origin is joined to the
@@ -380,20 +393,14 @@ def solve_zero_tail_bound_state(
         dx,
         l,
         energy_bracket,
+        nuclear_charge=nuclear_charge,
         match_index=match_index,
         tail_fraction=tail_fraction,
         tail_v_rel_tol=tail_v_rel_tol,
         xtol=xtol,
     )
-    x = np.sqrt(r)
-    if match_index is None:
-        match_index = int(r.size // 2)
-    match_index = int(match_index)
-
-    v_corr = (
-        v
-        + 3.0 / (32.0 * x**4)
-        + float(l) * (float(l) + 1.0) / (2.0 * x**4)
+    x, r, dx, l, match_index, v_corr, ratios = _prepare_zero_tail_matching(
+        v, r, dx, l, match_index, nuclear_charge
     )
     numerov_f = dx * dx * 8.0 * x * x * (v_corr - energy)
     denom = 1.0 - numerov_f / 12.0
@@ -410,7 +417,7 @@ def solve_zero_tail_bound_state(
         x,
         numerov_f,
         denom,
-        2.0 * float(l) + 1.5,
+        ratios,
         float(tail_ratio),
         int(match_index),
     )
@@ -525,6 +532,7 @@ def find_shallowest_zero_tail_bound_state(
     grid_dx: float,
     l: int,
     *,
+    nuclear_charge: float | None = None,
     min_binding: float = 1.0e-10,
     max_binding: float = 1.0e-2,
     n_scan: int = 72,
@@ -534,6 +542,8 @@ def find_shallowest_zero_tail_bound_state(
     xtol: float = 1.0e-12,
 ) -> tuple[float, np.ndarray, dict[str, float]] | None:
     """Scout the shallowest negative-energy zero-tail pole in one channel.
+
+    Pass ``nuclear_charge=Z`` for a -Z/r core. Omit it for a finite potential.
 
     The logarithmic scan is intentionally confined to a caller-supplied
     near-threshold binding window.  Returning ``None`` means that no *resolved
@@ -548,7 +558,9 @@ def find_shallowest_zero_tail_bound_state(
     if n_scan < 3:
         raise ValueError("n_scan must be at least three.")
     bindings = np.geomspace(min_binding, max_binding, n_scan)
-    prepared = _prepare_zero_tail_matching(v_eff, grid_r, grid_dx, l, match_index)
+    prepared = _prepare_zero_tail_matching(
+        v_eff, grid_r, grid_dx, l, match_index, nuclear_charge
+    )
     residual_prev: float | None = None
     energy_prev: float | None = None
     for binding in bindings:
@@ -559,34 +571,9 @@ def find_shallowest_zero_tail_bound_state(
             residual_prev = None
             energy_prev = None
             continue
-        if residual == 0.0 and energy_prev is not None:
-            return solve_zero_tail_bound_state(
-                v_eff,
-                grid_r,
-                grid_dx,
-                int(l),
-                (float(energy), float(energy_prev)),
-                match_index=match_index,
-                tail_fraction=tail_fraction,
-                tail_v_rel_tol=tail_v_rel_tol,
-                xtol=xtol,
-            )
-        if residual_prev == 0.0 and energy_prev is not None:
-            return solve_zero_tail_bound_state(
-                v_eff,
-                grid_r,
-                grid_dx,
-                int(l),
-                (float(energy), float(energy_prev)),
-                match_index=match_index,
-                tail_fraction=tail_fraction,
-                tail_v_rel_tol=tail_v_rel_tol,
-                xtol=xtol,
-            )
-        if (
-            residual_prev is not None
-            and energy_prev is not None
-            and np.signbit(residual_prev) != np.signbit(residual)
+        if residual_prev is not None and (
+            residual == 0.0 or residual_prev == 0.0
+            or np.signbit(residual_prev) != np.signbit(residual)
         ):
             bracket = (float(energy), float(energy_prev))
             return solve_zero_tail_bound_state(
@@ -595,6 +582,7 @@ def find_shallowest_zero_tail_bound_state(
                 grid_dx,
                 int(l),
                 bracket,
+                nuclear_charge=nuclear_charge,
                 match_index=match_index,
                 tail_fraction=tail_fraction,
                 tail_v_rel_tol=tail_v_rel_tol,
@@ -605,63 +593,81 @@ def find_shallowest_zero_tail_bound_state(
     return None
 
 
-def _solve_single_l_coarse_sqrt(v_eff: np.ndarray,
-                                grid_x: np.ndarray,
-                                grid_dx: float,
-                                l: float,
-                                boundary: str = "dirichlet") -> float:
+def _first_bound_row(size):
+    # Exclude two near-origin steps from the stencil, retaining at least
+    # three unknowns for ARPACK on the smallest supported grids.
+    if size < 5:
+        raise ValueError("Grid too small for sparse Numerov.")
+    return min(3, size - 4)
+
+
+def _inner_ratios(x, first, l, nuclear_charge):
+    """Return u[i]/u[first] from the regular solution of Eq. (A4).
+
+    For V_eff = -Z/r + O(1), inserting P = r^(l+1) (a + b r + ...)
+    gives (l+1) b = -Z a. A constant logarithmic slope of P/r^(l+1)
+    reproduces this linear term. Omit Z for a finite potential.
     """
-    Coarse sqrt-grid eigenvalue estimate using matrix Numerov.
+    charge = 0.0 if nuclear_charge is None else float(nuclear_charge)
+    if nuclear_charge is not None and (not np.isfinite(charge) or charge <= 0):
+        raise ValueError("nuclear_charge must be finite and positive.")
+    return (x[:first] / x[first]) ** (2.0 * l + 1.5) * np.exp(
+        charge * (x[first]**2 - x[:first]**2) / (l + 1.0)
+    )
+
+
+def _numerov_matrices(
+    v_eff: np.ndarray,
+    x: np.ndarray,
+    dx: float,
+    l: float,
+    nuclear_charge: float | None,
+):
+    """Assemble the radial stencil for z = W u with a zero outer value."""
+    first = _first_bound_row(len(x))
+    if x[0] <= 0 or not np.isfinite(x[0]) or dx <= 0 or not np.isfinite(dx):
+        raise ValueError("Numerov requires a positive inner radius and spacing.")
+
+    ratios = _inner_ratios(x, first, l, nuclear_charge)
+    r = x**2
+    weight = 4.0 * r
+    potential = v_eff + (3.0 / 32.0 + l * (l + 1.0) / 2.0) / r**2
+
+    # Column j contributes -A_ij / (2 W_j) + B_ij V_j to row i.
+    interior = slice(first, -1)
+    kinetic = 1.0 / (dx**2 * weight[interior])
+    diagonal = kinetic + (10.0 / 12.0) * potential[interior]
+    side = -0.5 * kinetic + potential[interior] / 12.0
+    mass = np.full(diagonal.size, 10.0 / 12.0)
+    off = np.full(diagonal.size - 1, 1.0 / 12.0)
+
+    # Eliminate u[first-1] = q u[first] in both sides of the first row.
+    q = ratios[-1]
+    correction = q * weight[first - 1] / (12.0 * weight[first])
+    diagonal[0] += correction * potential[first - 1] - 0.5 * q * kinetic[0]
+    mass[0] += correction
+    h = sp.diags((side[:-1], diagonal, side[1:]), (-1, 0, 1), format="csr")
+    overlap = sp.diags((off, mass, off), (-1, 0, 1), format="csr")
+    return h, overlap, ratios
+
+
+def _coarse_sigma_guess(v_eff, grid_r, grid_dx, l, nuclear_charge=None):
+    """Estimate the ground energy with a lower-order stencil on the full grid.
+
+    Subsampling can miss a narrow attractive well and shift the search above
+    the ground state. Set B = I in the transformed equation and scale both
+    sides by W^(-1/2). Only the shift uses this symmetric tridiagonal matrix.
     """
-    if boundary != "dirichlet":
-        raise ValueError("Coarse estimate supports only dirichlet boundary.")
-
-    N = v_eff.shape[0]
-    dx = grid_dx
-
-    B_main = (10.0 / 12.0) * np.ones(N)
-    B_off = (1.0 / 12.0) * np.ones(N - 1)
-    A_main = -2.0 * np.ones(N) / (dx ** 2)
-    A_off = 1.0 * np.ones(N - 1) / (dx ** 2)
-
-    B = np.diag(B_main) + np.diag(B_off, 1) + np.diag(B_off, -1)
-    A = np.diag(A_main) + np.diag(A_off, 1) + np.diag(A_off, -1)
-
-    x = grid_x
-    p = 0.25 * x ** -2
-    T = -0.5 * np.diag(p) @ A
-    v_corr = 3.0 / (32.0 * x ** 4) + l * (l + 1.0) / (2.0 * x ** 4)
-    V = np.diag(v_eff + v_corr)
-
-    H = T + B @ V
-
-    if N < 2:
-        return -0.5
-
-    eigs = np.linalg.eigvals(np.linalg.solve(B, H))
-    eigs = np.sort(eigs.real)
-    return float(eigs[0])
-
-
-def _coarse_sigma_guess(v_eff: np.ndarray,
-                        grid_r: np.ndarray,
-                        grid_dx: float,
-                        l: float,
-                        n_coarse: int = 200) -> float:
-    """
-    Estimate sigma from a coarse grid to accelerate shift-invert.
-    """
-    N = v_eff.shape[0]
-    n_coarse = min(n_coarse, N)
-    if N <= n_coarse or n_coarse < 10:
-        x_full = np.sqrt(grid_r)
-        return _solve_single_l_coarse_sqrt(v_eff, x_full, grid_dx, l)
-
-    x_full = np.sqrt(grid_r)
-    x_coarse = np.linspace(x_full[0], x_full[-1], n_coarse)
-    v_coarse = np.interp(x_coarse, x_full, v_eff)
-    dx_coarse = (x_coarse[-1] - x_coarse[0]) / (n_coarse - 1)
-    return _solve_single_l_coarse_sqrt(v_coarse, x_coarse, dx_coarse, l)
+    first = _first_bound_row(len(grid_r))
+    q = _inner_ratios(np.sqrt(grid_r), first, l, nuclear_charge)[-1]
+    r = grid_r[first:-1]
+    kinetic = 1 / (4 * grid_dx**2 * r)
+    diagonal = kinetic + v_eff[first:-1] + (3 / 32 + l * (l + 1) / 2) / r**2
+    diagonal[0] -= 0.5 * q * kinetic[0]
+    side = -0.5 * np.sqrt(kinetic[1:] * kinetic[:-1])
+    return float(eigvalsh_tridiagonal(
+        diagonal, side, select="i", select_range=(0, 0), tol=1e-11
+    )[0])
 
 
 def _heuristic_sigma_guess(v_eff: np.ndarray,
@@ -675,11 +681,9 @@ def _heuristic_sigma_guess(v_eff: np.ndarray,
     This estimates the lowest bound-state scale with the diagonal part of the
     sqrt-grid Hamiltonian,
 
-    ``V_eff + 3/(32 x^4) + l(l+1)/(2 x^4)``,
+    ``V_eff + 3/(32 x^4) + l(l+1)/(2 x^4)``.
 
-    and avoids the dense coarse-grid generalized eigenproblem that was
-    previously evaluated for every l-channel. The sparse solve still falls back
-    to the coarse estimator if ARPACK rejects this heuristic shift.
+    Only a failed solve triggers the tridiagonal shift estimate.
     """
     x = np.sqrt(np.asarray(grid_r, dtype=float))
     inv_x2 = x ** -2
@@ -741,11 +745,9 @@ def _regularize_origin_series(y: np.ndarray,
     powers just outside the repaired core, then joins the series to the raw
     Numerov vector with a C2 smoothstep.
 
-    The sparse sqrt-grid generalized eigenproblem does not impose an explicit
-    origin row, so the first one or two samples can show a small stencil-driven
-    foldback even when the bound-state energy is converged. This helper fits the
-    leading regular series on the next few interior points and overwrites only
-    the first ``n_fix`` samples. The caller renormalizes afterwards.
+    This reconstruction smooths the sampled wavefunction for the density.
+    The boundary condition in the eigenproblem already selects the regular
+    solution. The caller renormalizes after reconstruction.
     """
     y = np.asarray(y, dtype=float)
     r = np.asarray(grid_r, dtype=float)
@@ -854,33 +856,20 @@ def _solve_single_l_sparse(v_eff: np.ndarray,
         raise ValueError("Sparse Numerov currently supports only dirichlet boundary.")
 
     N = v_eff.shape[0]
-    if N < 5:
-        raise ValueError("Grid too small for sparse Numerov.")
-
-    diag_main_A = -2.0 * np.ones(N) / (grid_dx ** 2)
-    diag_off_A = 1.0 * np.ones(N - 1) / (grid_dx ** 2)
-    diag_main_B = (10.0 / 12.0) * np.ones(N)
-    diag_off_B = (1.0 / 12.0) * np.ones(N - 1)
-
-    A_sparse = sp.diags([diag_off_A, diag_main_A, diag_off_A], offsets=[-1, 0, 1], format="csr")
-    B_sparse = sp.diags([diag_off_B, diag_main_B, diag_off_B], offsets=[-1, 0, 1], format="csr")
-
     x = np.sqrt(grid_r)
-    p = 0.25 * x ** -2
-    T_sparse = -0.5 * sp.diags([p], offsets=[0], format="csr") @ A_sparse
-    v_corr = 3.0 / (32.0 * x ** 4) + l * (l + 1.0) / (2.0 * x ** 4)
-    V_mat = sp.diags([v_eff + v_corr], offsets=[0], format="csr")
-    H_sparse = T_sparse + B_sparse @ V_mat
-    S_sparse = B_sparse
-
-    sigma_used = float(sigma_guess) if sigma_guess is not None else _heuristic_sigma_guess(v_eff, grid_r, l)
+    H_use, S_use, ratios = _numerov_matrices(
+        v_eff, x, grid_dx, l, nuclear_charge
+    )
+    sigma_used = (
+        float(sigma_guess) if sigma_guess is not None
+        else _heuristic_sigma_guess(v_eff, grid_r, l)
+    )
     if not np.isfinite(sigma_used):
         sigma_used = -0.5
 
-    k_solve = min(max(n_states + 2, 2), N - 2)
-
-    H_use = H_sparse[:-1, :-1]
-    S_use = S_sparse[:-1, :-1]
+    k_solve = min(max(n_states + 2, 2), H_use.shape[0] - 2)
+    if n_states > k_solve:
+        raise ValueError("Too few independent grid points for the requested states.")
 
     # ARPACK otherwise creates a random start vector.  That makes a
     # near-threshold eigenvalue classification depend on unrelated eigensolves
@@ -896,7 +885,9 @@ def _solve_single_l_sparse(v_eff: np.ndarray,
         )
     except Exception as exc:
         if sigma_guess is None:
-            sigma_fallback = _coarse_sigma_guess(v_eff, grid_r, grid_dx, l)
+            sigma_fallback = _coarse_sigma_guess(
+                v_eff, grid_r, grid_dx, l, nuclear_charge=nuclear_charge
+            )
             if not np.isfinite(sigma_fallback):
                 sigma_fallback = -0.5
             try:
@@ -906,34 +897,28 @@ def _solve_single_l_sparse(v_eff: np.ndarray,
             except Exception as exc_retry:
                 warnings.warn(
                     f"Sparse Numerov failed with heuristic sigma={sigma_used:.6e} "
-                    f"and coarse sigma={sigma_fallback:.6e}: {exc_retry}"
+                    f"and fallback sigma={sigma_fallback:.6e}: {exc_retry}"
                 )
                 raise
         else:
             warnings.warn(f"Sparse Numerov failed: {exc}")
             raise
 
-    idx = np.argsort(vals)
-    vals = np.array(vals[idx], dtype=np.complex128)
-    vecs = np.array(vecs[:, idx], dtype=np.complex128)
+    keep = np.argsort(vals)[:n_states]
+    vals, vecs = vals[keep], vecs[:, keep]
+    if not np.all(np.isfinite(vals)) or not np.all(np.isfinite(vecs)):
+        raise FloatingPointError("Non-finite Numerov eigenpair.")
     if np.max(np.abs(vals.imag)) > 1e-8:
-        warnings.warn("Eigenvalues have non-negligible imaginary parts in sqrt-grid solve.")
-    vals = vals.real.astype(np.float64)
-    vecs = vecs.real.astype(np.float64)
+        raise FloatingPointError("Retained Numerov eigenvalue is complex.")
+    vals, vecs = vals.real, vecs.real
 
-    vals = vals[:n_states]
-    vecs = vecs[:, :n_states]
-
-    vecs_pad = np.zeros((N, n_states), dtype=np.float64)
-    vecs_pad[:-1, :] = vecs
-    vecs = vecs_pad
-
-    x = np.sqrt(grid_r)
-    y = vecs / np.sqrt(x[:, None])
+    first = len(ratios)
+    u = np.zeros((N, n_states), dtype=np.float64)
+    u[first:-1] = vecs / (4.0 * grid_r[first:-1, None])
+    u[:first] = ratios[:, None] * u[first]
+    y = u / np.sqrt(x[:, None])
     weight = 2.0 * x ** 3
     for i in range(n_states):
-        # (1) Remove the small-r stencil foldback by enforcing the regular
-        # origin series on only the first few grid samples.
         y[:, i] = _regularize_origin_series(
             y[:, i],
             grid_r,
@@ -941,7 +926,7 @@ def _solve_single_l_sparse(v_eff: np.ndarray,
             nuclear_charge=nuclear_charge,
             core_zr=origin_core_zr,
         )
-        # (2) Renormalize in the physical r-space measure.
+        # Normalize with integral r |y|^2 dr = 1.
         norm = np.sum(y[:, i] ** 2 * weight) * grid_dx
         y[:, i] /= np.sqrt(max(norm, 1e-30))
     vecs = y
@@ -1010,14 +995,20 @@ def solve_bound_states_sparse_numerov(v_eff: np.ndarray,
     n_jobs : int or None
         Ignored compatibility argument. The bound solver runs serially.
     nuclear_charge : float or None
-        Nuclear charge used by the Coulomb-cusp origin reconstruction. The
-        legacy unconstrained repair is retained when omitted.
+        Charge Z for a potential with a -Z/r pole. If omitted, the inner
+        boundary assumes a finite potential and the origin fit is unconstrained.
     origin_core_zr : float
         Dimensionless outer radius ``Z*r`` of the origin reconstruction.
 
     Returns
     -------
     eigenvalues, eigenvectors
+
+    Raises
+    ------
+    FloatingPointError
+        A retained eigenpair is non-finite or the magnitude of the imaginary
+        part of its energy exceeds 1e-8 Ha.
 
     Notes
     -----
@@ -1099,7 +1090,8 @@ def complete_bound_basis(
         raise ValueError(
             "Automatic bound limits must be positive states and nonnegative l."
         )
-    radial_limit = min(int(max_states), len(grid_r)-3)
+    # One outer Dirichlet sample is removed, and eigs requires k < dim - 1.
+    radial_limit = min(int(max_states), len(grid_r) - _first_bound_row(len(grid_r)) - 3)
     if np.any(caps > radial_limit) or angular[-1] > max_l:
         raise ValueError("Initial bound basis exceeds automatic search limits.")
     records = []

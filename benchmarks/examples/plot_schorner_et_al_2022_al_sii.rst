@@ -5,8 +5,8 @@ The static ion structure factor :math:`S_{ii}(k)` is compared with DFT-MD
 data from Fig. 2 of :cite:t:`SchornerEtAl2022` for aluminium at two
 equilibrium states: 1 eV at 4.712 g/cm³ and 5 eV at 8.1 g/cm³.
 At each state, Otter calculates a pair potential using LDA-PW92 and a second
-using PBE. For each potential, HNC, Rosenfeld–Ashcroft VMHNC and classical
-MD provide three estimates of :math:`S_{ii}(k)`.
+using PBE. For each potential, HNC and Rosenfeld–Ashcroft VMHNC
+provide two estimates of :math:`S_{ii}(k)`.
 
 The published curves have a vertical offset. Both were digitized using the
 5 eV ordinate scale. Adding 1.5 to the digitized 1 eV values restores the
@@ -18,4 +18,5 @@ Recorded results
 
 .. include:: /_static/gallery_results/plot_schorner_et_al_2022_al_sii/results.rst
 
-The electronic calculations require Libxc. The MD calculations require LAMMPS and MPI.
+The recorded results use ``OTTER_RUN_SCHORNER_SAME_POTENTIAL_MD=0``.
+The electronic calculations require Libxc. Optional MD requires LAMMPS and MPI.

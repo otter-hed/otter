@@ -71,7 +71,7 @@ class _CompletedEnergyResult(tuple):
 def _validate_completion_cache(
     cache, free_completion, origin_points=0, nuclear_charge=None
 ):
-    """Prevent reuse of densities computed with the other completion setting."""
+    """Reject cached densities with incompatible completion or origin settings."""
     if cache is not None and any(
         getattr(value, "free_completion", False) != free_completion
         for value in cache.values()
@@ -81,13 +81,8 @@ def _validate_completion_cache(
         )
 
     if cache is not None and any(
-        (
-            getattr(value, "origin_points", 0) != origin_points
-            or (
-                origin_points
-                and getattr(value, "nuclear_charge", None) != nuclear_charge
-            )
-        )
+        getattr(value, "origin_points", 0) != origin_points
+        or getattr(value, "nuclear_charge", None) != nuclear_charge
         for value in cache.values()
     ):
         raise ValueError("energy_cache has different origin controls; use a new cache.")
@@ -97,7 +92,7 @@ def _energy_result(
     density, phases, free_completion, origin_points=0, nuclear_charge=None
 ):
     pair = (density, phases)
-    if not free_completion and not origin_points:
+    if not free_completion and not origin_points and nuclear_charge is None:
         return pair
     value = _CompletedEnergyResult(pair)
     value.free_completion = free_completion
@@ -367,12 +362,11 @@ def free_electron_y(r: np.ndarray, k: float, l: int) -> np.ndarray:
 
     Notes
     -----
-    A3 integrates over energy dE, so the continuum states are δ(E)-normalized.
-    This yields ``y ~ sqrt(2k/π) r j_l(kr)``.  The extra factor of ``k``
-    relative to k-normalized ``r*j_l`` is required when converting from
-    Dirac-delta normalization in ``k`` to Dirac-delta normalization in
-    ``E=k^2/2``.  If integrating over ``k`` instead, the normalization changes
-    by the corresponding inverse-square-root factor in ``k``.
+    The continuum density uses an energy integral
+    (:cite:t:`StarrettSaumon2014`, p. 40, Eq. A3). In atomic units,
+    ``dE = k dk``, so the momentum-normalized reduced free wave
+    ``sqrt(2/pi) k r j_l(kr)`` is divided by ``sqrt(k)`` for energy
+    normalization. See :cite:t:`StarrettEtAl2019`, p. 52, Eq. 23.
     """
     if k <= 0.0:
         return np.zeros_like(r)
@@ -464,6 +458,12 @@ def continuum_density_scattering_basis(v_eff: np.ndarray,
         Add the analytic omitted free angular density after native angular
         acceptance. Defaults to False. This leaves propagation and matching
         unchanged and does not supply omitted interacting channels.
+    origin_points : {0, 16}, optional
+        Use the default first-order regular start or the 16-point series.
+    nuclear_charge : float or None, optional
+        Nonnegative Z in a -Z/r core. Use zero for a finite potential.
+        The default start estimates Z from the first two samples if omitted.
+        The 16-point series requires an explicit value.
 
     Returns
     -------
@@ -472,9 +472,9 @@ def continuum_density_scattering_basis(v_eff: np.ndarray,
 
     Notes
     -----
-    A caller energy cache belongs to one potential, grid and completion
-    setting. Reusing completed entries with completion disabled, or ordinary
-    entries with completion enabled, raises ValueError.
+    A caller energy cache belongs to one potential, grid, completion setting
+    and origin specification. Changing completion or origin settings while
+    reusing entries raises ValueError.
     """
     free_completion = _validate_free_completion(free_completion)
     origin_points = validate_origin_points(origin_points)
@@ -610,6 +610,32 @@ def continuum_density_scattering_basis(v_eff: np.ndarray,
     meta.update(_scatter_perf_meta(perf_accum, wall_s))
     return n_e_r, meta
 
+
+@njit(cache=True)
+def _infer_origin_charge(r, v):
+    """Extrapolate -r V to zero, cancelling the constant part of V."""
+    q0, q1 = -r[0]*v[0], -r[1]*v[1]
+    # Avoid extrapolating roundoff for a pure Coulomb field.
+    if abs(q0 - q1) <= np.finfo(np.float64).eps * max(abs(q0), abs(q1)):
+        return max(0., .5*(q0 + q1))
+    return max(0., q0 + (q0 - q1)*r[0]/(r[1] - r[0]))
+
+
+@njit(cache=True)
+def _seed_regular_wave(psi, r, ell, charge):
+    """Start at the same regular row as the bound Numerov stencil.
+
+    Expanding the regular solution of Starrett and Saumon (2014), p. 40,
+    Eq. (A4), gives d log(P/r^(ell+1))/dr = -Z/(ell+1) at zero. Use this slope
+    through row three, avoiding two poorly resolved steps near x = 0.
+    The exponential reproduces the linear term in r. Here psi = P/r^0.25.
+    """
+    start = min(3, r.size - 1)
+    for i in range(start + 1):
+        psi[i] = max(1e-300, r[i]**(ell + .75) * math.exp(-charge*r[i]/(ell + 1)))
+    return start
+
+
 @njit(cache=True, fastmath=True)
 def _numerov_propagate_sqrt_numba(r: np.ndarray,
                                   v_eff: np.ndarray,
@@ -617,41 +643,10 @@ def _numerov_propagate_sqrt_numba(r: np.ndarray,
                                   l: int,
                                   dxi: float,
                                   rescale_limit: float = 1e6) -> np.ndarray:
-    N = r.size
-    Psi = np.zeros(N, dtype=np.float64)
-    power = float(l) + 0.75
-    origin_charge = max(
-        0.0,
-        -0.5 * (r[0] * v_eff[0] + r[1] * v_eff[1]),
+    return _numerov_propagate_sqrt_wbase_numba(
+        r, np.sqrt(np.sqrt(r)), 1.0/r, 8.0*r*(energy - v_eff),
+        l, dxi, rescale_limit, _infer_origin_charge(r, v_eff),
     )
-    cusp_denom = float(l) + 1.0
-    Psi[0] = r[0] ** power * (1.0 - origin_charge * r[0] / cusp_denom)
-    if Psi[0] < 1e-300:
-        Psi[0] = 1e-300
-    Psi[1] = r[1] ** power * (1.0 - origin_charge * r[1] / cusp_denom)
-    if Psi[1] < 1e-300:
-        Psi[1] = 1e-300
-
-    l_term = 4.0 * float(l) * (float(l) + 1.0) + 0.75
-    h = (dxi ** 2) / 12.0
-    w_prev = 8.0 * r[0] * (energy - v_eff[0]) - l_term / r[0]
-    w_curr = 8.0 * r[1] * (energy - v_eff[1]) - l_term / r[1]
-    for i in range(1, N - 1):
-        w_next = 8.0 * r[i + 1] * (energy - v_eff[i + 1]) - l_term / r[i + 1]
-        Psi[i + 1] = (
-            2.0 * (1.0 - 5.0 * h * w_curr) * Psi[i]
-            - (1.0 + h * w_prev) * Psi[i - 1]
-        ) / (1.0 + h * w_next)
-        if rescale_limit > 0.0 and abs(Psi[i + 1]) > rescale_limit:
-            for j in range(i + 2):
-                Psi[j] /= rescale_limit
-        w_prev = w_curr
-        w_curr = w_next
-
-    u = np.empty(N, dtype=np.float64)
-    for i in range(N):
-        u[i] = np.sqrt(np.sqrt(r[i])) * Psi[i]
-    return u
 
 
 def _numerov_propagate_sqrt(r: np.ndarray,
@@ -729,22 +724,20 @@ def _numerov_propagate_sqrt_compensated(
     """
     n = r.size
     psi = np.empty(n, dtype=np.float64)
-    charge = max(0.0, -0.5*(r[0]*v_eff[0]+r[1]*v_eff[1]))
-    for i in range(2):
-        psi[i] = max(1e-300, r[i]**(l+0.75)*(1-charge*r[i]/(l+1)))
+    start = _seed_regular_wave(psi, r, l, _infer_origin_charge(r, v_eff))
     centrifugal = 4.0*l*(l+1.0)+0.75
     square, square_low = _numerov_two_product(dxi, dxi)
     h = square/12.0
     product, product_low = _numerov_two_product(h, 12.0)
     h_low = ((square-product)+(square_low-product_low))/12.0
     qp, qpl = _numerov_sqrt_coefficient(
-        r[0], v_eff[0], energy, centrifugal, h, h_low)
+        r[start-1], v_eff[start-1], energy, centrifugal, h, h_low)
     qc, qcl = _numerov_sqrt_coefficient(
-        r[1], v_eff[1], energy, centrifugal, h, h_low)
-    z = (1+qc)*psi[1]+qcl*psi[1]
-    delta = z-((1+qp)*psi[0]+qpl*psi[0])
+        r[start], v_eff[start], energy, centrifugal, h, h_low)
+    z = (1+qc)*psi[start]+qcl*psi[start]
+    delta = z-((1+qp)*psi[start-1]+qpl*psi[start-1])
     carry_delta, carry_z = 0.0, 0.0
-    for i in range(1, n-1):
+    for i in range(start, n-1):
         qn, qnl = _numerov_sqrt_coefficient(
             r[i+1], v_eff[i+1], energy, centrifugal, h, h_low)
         for force in (-12*qc*psi[i], -12*qcl*psi[i]):
@@ -807,12 +800,12 @@ def _prepare_numerov_geometry(r: np.ndarray,
         r_safe = r_safe.copy()
         r_safe[0] = 1e-14
     v_eff = np.asarray(v_eff, dtype=float)
-    origin_count = min(4, int(r_safe.size))
-    origin_charge = float(
-        max(0.0, np.median(-r_safe[:origin_count] * v_eff[:origin_count]))
-    )
-    if origin_charge < 1.0e-6:
-        origin_charge = 0.0
+    if nuclear_charge is None:
+        origin_charge = _infer_origin_charge(r_safe, v_eff)
+    elif not np.isfinite(nuclear_charge) or nuclear_charge < 0:
+        raise ValueError("nuclear_charge must be finite and nonnegative.")
+    else:
+        origin_charge = float(nuclear_charge)
     return {
         "r": r_safe,
         "v_eff": v_eff,
@@ -848,19 +841,11 @@ def _numerov_propagate_sqrt_wbase_inplace_numba(r: np.ndarray,
     """
     N = r.size
     do_rescale = rescale_limit > 0.0
-    power = float(l) + 0.75
-    cusp_denom = float(l) + 1.0
-    out[0] = r[0] ** power * (1.0 - origin_charge * r[0] / cusp_denom)
-    if out[0] < 1e-300:
-        out[0] = 1e-300
-    out[1] = r[1] ** power * (1.0 - origin_charge * r[1] / cusp_denom)
-    if out[1] < 1e-300:
-        out[1] = 1e-300
-
     l_term = 4.0 * float(l) * (float(l) + 1.0) + 0.75
     h = (dxi ** 2) / 12.0
-    start = 1
-    if origin_values is not None:
+    if origin_values is None:
+        start = _seed_regular_wave(out, r, l, origin_charge)
+    else:
         start = len(origin_values)-1
         for i in range(start+1):
             out[i] = origin_values[i]/r_quarter[i]
@@ -961,35 +946,20 @@ def _numerov_propagate_sqrt_wbase_batch_numba(r: np.ndarray,
     do_rescale = rescale_limit > 0.0
     h = (dxi ** 2) / 12.0
 
-    # (1) Seed each partial wave with the regular-origin power law.
-    for j in range(n_l):
-        l_float = float(l_vals[j])
-        power = l_float + 0.75
-        cusp_denom = l_float + 1.0
-        psi[0, j] = r[0] ** power * (
-            1.0 - origin_charge * r[0] / cusp_denom
-        )
-        if psi[0, j] < 1e-300:
-            psi[0, j] = 1e-300
-        psi[1, j] = r[1] ** power * (
-            1.0 - origin_charge * r[1] / cusp_denom
-        )
-        if psi[1, j] < 1e-300:
-            psi[1, j] = 1e-300
-        l_terms[j] = 4.0 * l_float * (l_float + 1.0) + 0.75
-        w_prev[j] = w_base[0] - l_terms[j] * inv_r[0]
-        w_curr[j] = w_base[1] - l_terms[j] * inv_r[1]
-
     start = 1
-    if origin_values is not None:
-        start = origin_values.shape[1]-1
-        for j in range(n_l):
+    for j in range(n_l):
+        ell = l_vals[j]
+        if origin_values is None:
+            start = _seed_regular_wave(psi[:, j], r, ell, origin_charge)
+        else:
+            start = origin_values.shape[1]-1
             for i in range(start+1):
                 psi[i, j] = origin_values[j, i]/r_quarter[i]
-            w_prev[j] = w_base[start-1]-l_terms[j]*inv_r[start-1]
-            w_curr[j] = w_base[start]-l_terms[j]*inv_r[start]
+        l_terms[j] = 4.0 * ell * (ell + 1.0) + 0.75
+        w_prev[j] = w_base[start-1] - l_terms[j]*inv_r[start-1]
+        w_curr[j] = w_base[start] - l_terms[j]*inv_r[start]
 
-    # (2) March once over radius and update every l-channel in place.
+    # March once over radius and update every l-channel in place.
     rescale_channels = np.empty(n_l, dtype=np.int64)
     for i in range(start, N - 1):
         n_rescale = 0
@@ -1821,8 +1791,8 @@ def _match_scattering_u(u: np.ndarray,
 
     Notes
     -----
-    The normalization targets δ(E) because A3 integrates over energy.
-    The asymptotic amplitude is scaled to sqrt(2/pi)/sqrt(k_use).
+    For a free exterior, the amplitude sqrt(2/(pi*k)) gives energy
+    normalization (Starrett et al. 2019, p. 52, Eq. 23).
     """
     if energy <= 0.0:
         return u, 0.0, np.nan, {"status": "energy<=0"}

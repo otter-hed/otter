@@ -2,8 +2,9 @@
 
 .. note::
 
-   HNC, VMHNC and MD share the recalculated IS-QOZ potentials.
-   See :doc:`validation_0_4_1`.
+   The gallery shows HNC and VMHNC results. The MD protocol below
+   describes the optional comparison. Earlier MD results are documented
+   in :doc:`validation_0_4_1`.
 
 Johnson et al. 2025 two-temperature aluminium
 ===============================================

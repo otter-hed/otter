@@ -23,7 +23,7 @@ def test_same_geometry_restart_preserves_potential(monkeypatch, r_ws, n_points):
     rmax = fe._resolve_outer_geometry(cfg, r_ws=r_ws)["rmax"]
     grid_cfg = ks.KSDTFConfig(Z=13, temperature=1.0, mu=0.5,
                              r_ws=r_ws, rmax=rmax, n_points=n_points)
-    source_r = ks._build_grid_pair(grid_cfg)[0]
+    source_r = ks._build_grid(grid_cfg)[0]
     potential = -13.0 * np.exp(-source_r) / source_r
     cfg.v_full_init_r = source_r.copy()
     cfg.v_full_init = potential.copy()
@@ -32,7 +32,7 @@ def test_same_geometry_restart_preserves_potential(monkeypatch, r_ws, n_points):
         pass
 
     def check_handoff(local):
-        actual_r = ks._build_grid_pair(local)[0]
+        actual_r = ks._build_grid(local)[0]
         np.testing.assert_array_equal(actual_r, source_r)
         np.testing.assert_array_equal(local.v_full_init, potential)
         raise HandoffChecked

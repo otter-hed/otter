@@ -206,7 +206,6 @@ def _payload(by_model: dict[str, dict[str, Any]]) -> dict[str, np.ndarray]:
         "aa": {
             "n_points": 4096,
             "bound_occ_mode": "fd",
-            "bound_rmax_mult": None,
             "bound_zero_tail_refine": False,
             "b3_tail_model": "full",
             "b3_tail_target": FullExternalConfig.b3_tail_target,

@@ -2,8 +2,9 @@
 
 .. note::
 
-   Electronic and ionic states use default AA controls. Be HNC, VMHNC and
-   MD share one IS-QOZ potential. See :doc:`validation_0_4_1`.
+   The gallery shows HNC and VMHNC results. The MD protocol below
+   describes the optional comparison. Earlier MD results are documented
+   in :doc:`validation_0_4_1`.
 
 Ion-structure literature library
 ================================
@@ -89,7 +90,7 @@ Run the downloadable source from :doc:`gen_benchmarks/plot_ion_structure_library
 The script saves calculated ion correlations and figures under
 ``benchmarks/outputs/ion_structure_library/``.
 
-The MD curves are also recalculated and require LAMMPS and MPI. Particle
+The optional MD curves are calculated separately and require LAMMPS and MPI. Particle
 counts, timesteps, sampling intervals and CPU counts are in the input block.
 
 Reference-data notice

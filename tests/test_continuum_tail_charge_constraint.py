@@ -1441,6 +1441,17 @@ def test_full_external_can_reuse_a_converged_full_result(
         state = _synthetic_full_result(cfg)
         # This stub represents a full solve accepted under the new policy.
         state["bound_auto_search"] = {"enabled": True, "capacity_checked": True}
+        r = state["r_bound"]
+        shape = (len(cfg.l_list), max(cfg.n_states_by_l))
+        energies = np.full(shape, np.inf)
+        vectors = np.zeros((shape[0], r.size, shape[1]))
+        energies[0, 0] = -0.5
+        vectors[0, :, 0] = 2 * np.sqrt(r) * np.exp(-r)
+        state.update(
+            _bound_eigvals=energies,
+            _bound_eigvecs=vectors,
+            _bound_ion_cutoff=np.ones_like(r),
+        )
         state["cont_e_max_final"] += 1.25
         resolved_cutoffs.append(state["cont_e_max_final"])
         return state
@@ -1466,9 +1477,6 @@ def test_full_external_can_reuse_a_converged_full_result(
     monkeypatch.setattr(full_external, "solve_ks_dft_is", fake_full)
     monkeypatch.setattr(full_external, "_external_fixed_mu_scf", fake_external)
     monkeypatch.setattr(
-        full_external, "_build_bound_tables_and_dos", lambda **kwargs: {}
-    )
-    monkeypatch.setattr(
         full_external, "_build_scattering_continuum_dos", lambda **kwargs: {}
     )
 
@@ -1485,6 +1493,18 @@ def test_full_external_can_reuse_a_converged_full_result(
     )
     calls_after_root = full_calls
     assert full["scf_convergence_steps"] == 3
+    expected = {key: full[key].copy() for key in (
+        "bound_energy_ha", "bound_wavefunction_r", "bound_fd", "bound_occ_deg_fd",
+        "bound_orbital_density_r", "ion_orbital_density_r", "dos_bound_ws",
+        "dos_energy_ha", "dos_bound_fd",
+    )}
+
+    def forbid_resolve(*args, **kwargs):
+        pytest.fail("External-only reuse must preserve the full SCF eigenpairs")
+
+    monkeypatch.setattr(
+        full_external, "solve_bound_states_sparse_numerov", forbid_resolve
+    )
     result = solve_full_then_external(
         FullExternalConfig(
             **common,
@@ -1497,10 +1517,35 @@ def test_full_external_can_reuse_a_converged_full_result(
 
     assert full_calls == calls_after_root
     assert result["full_result_reused"] is True
+    for key, original in expected.items():
+        np.testing.assert_array_equal(result[key], original)
+        np.testing.assert_array_equal(full[key], original)
     assert result["stage2_converged"] is True
     assert result["ext_status"]["converged"] is True
 
     assert external_starts[-1] is None
+    for version in (None, "obsolete"):
+        meta = full["meta"].copy()
+        if version is None:
+            meta.pop("bound_solver")
+        else:
+            meta["bound_solver"] = version
+        with pytest.raises(ValueError, match="bound_solver"):
+            solve_full_then_external(FullExternalConfig(
+                **common, full_result_init={**full, "meta": meta},
+            ))
+    with pytest.raises(ValueError, match="radial grid"):
+        solve_full_then_external(FullExternalConfig(
+            **common, full_result_init={**full, "r_bound": 2 * full["r"]},
+        ))
+    for key in ("bound_energy_ha", "bound_wavefunction_r", "bound_fd"):
+        partial = full.copy()
+        partial.pop(key)
+        with pytest.raises(ValueError, match="full_result_init"):
+            solve_full_then_external(FullExternalConfig(
+                **common, full_result_init=partial,
+            ))
+    assert len(external_starts) == 1
     radii = np.array([0., full["r"][-1]])
     screened = np.array([.125, 0.])
     with monkeypatch.context() as mp:

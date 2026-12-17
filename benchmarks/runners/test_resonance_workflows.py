@@ -71,9 +71,12 @@ def test_iron_d_peak_matching_and_sparse_grid():
     state = result["state"]
     peak, = result["resonances"]
     assert peak["l"] == 2
-    assert peak["peak_ha"] == pytest.approx(.36019819, abs=1e-6)
-    assert peak["fwhm_ha"] == pytest.approx(.05953759, abs=1e-6)
-    assert peak["electrons"] == pytest.approx(6.73681574, abs=1e-6)
+    # The corrected bound orbitals shift the self-consistent Fe potential.
+    # Direct radial integration on the same 609 energies confirms this
+    # sampled DOS maximum, half-height width and occupied d-electron count.
+    assert peak["peak_ha"] == pytest.approx(.36022180, abs=1e-6)
+    assert peak["fwhm_ha"] == pytest.approx(.05954974, abs=1e-6)
+    assert peak["electrons"] == pytest.approx(6.73675392, abs=1e-6)
     r, v, ws = state["r"], state["v_full"], state["r_ws"]
     truncated = r <= 2 * ws
     with pytest.raises(ValueError, match="free-reference matching window"):

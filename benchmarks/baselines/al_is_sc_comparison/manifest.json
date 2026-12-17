@@ -67,7 +67,7 @@
     "worktree_clean_at_generation": false,
     "git_status_porcelain_sha256": "32df82e2f463708354b2b053e208d9043b8ecb73cb7d88994348da3a63f5023b",
     "script_relative_path": "benchmarks/runners/regenerate_al_is_sc_comparison.py",
-    "script_sha256_current": "15bb1efdd2776aedc7c2d58409660c609c213159dd63bf2b5fcc60db6c502938",
+    "script_sha256_current": "3b9ca41ca183808b83a40fabe025497d86b38fe6d5f7e91df7ada2d71b05cfa0",
     "version": "0.2.4",
     "packaging_version": "0.3.0",
     "validation_inventory": "benchmarks/baselines/validation_20260909.json",

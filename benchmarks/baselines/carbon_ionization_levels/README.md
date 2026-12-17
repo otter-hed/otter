@@ -1,7 +1,7 @@
 # Carbon ionization/level gallery state
 
 This directory contains project-generated Otter output for
-`benchmarks/runners/gallery/plot_bethkenhagen_et_al_2020_carbon_ionization.py`.  The archive contains the Otter density scan used in the published comparison.
+`benchmarks/runners/gallery/plot_bethkenhagen_et_al_2020_carbon_ionization.py`.  The archives below document earlier carbon scans.
 
 The v3 archive stores one 4096-point full-AA density scan for carbon at
 \(T_e=100\) eV: \(\bar Z=Z-Q_{\rm ion}(R_{\rm WS})\),
@@ -29,9 +29,12 @@ on each state's native energy grid, the WS radius, and resolved bound
 energies for the 84 densities. The method and checksum are recorded under
 `density_dos` in the manifest.
 
-The Example Gallery and the Bethkenhagen benchmark use the same 84-state
-ionization scan (`example_scan` in the manifest). The gallery also shows
-the chemical potentials, orbital levels and continuum DOS of those states.
+In Otter 0.4.5, the Example Gallery and the Bethkenhagen benchmark shared
+the 84-state ionization scan recorded under `example_scan`. The updated
+Numerov results come from fresh runs of both scripts. Their ionization
+values agree at all 84 densities. Five states have marginal shallow levels.
+See the [gallery manifest](../../../docs/source/_static/gallery_results/manifest.json)
+for the calculation and rendering records.
 
 ## Reproducing the scan
 

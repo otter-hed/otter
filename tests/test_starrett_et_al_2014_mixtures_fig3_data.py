@@ -251,7 +251,7 @@ def test_otter_recompute_configuration_is_strict_and_candidate_only() -> None:
     assert cfg.qoz_response_chi0_model == "lindhard_fd"
     assert cfg.qoz_response_lfc_model == "chabrier1990"
     assert cfg.aa_overrides.get("bound_occ_mode", "fd") == "fd"
-    assert cfg.aa_overrides.get("bound_rmax_mult") is None
+    assert "bound_rmax_mult" not in cfg.aa_overrides
     assert cfg.aa_overrides.get("bound_zero_tail_refine", False) is False
     assert cfg.aa_overrides == {}
     assert cfg.aa_overrides.get("b3_tail_model", "full") == "full"

@@ -64,6 +64,7 @@ def test_be_plot_uses_distinct_bethkenhagen_palette_and_preserves_data():
         palette = module.PALETTES["bing"]
         expected_colors = ["#131313", palette[1], palette[2], palette[3], palette[4]]
         for ax in figure.axes:
+            assert ax.lines[0].get_label() == r"Otter $\overline{Z}$"
             assert [line.get_color() for line in ax.lines] == expected_colors
             assert len(set(expected_colors)) == 5
             assert [line.get_linestyle() for line in ax.lines] == ["-", "-", ":", "-.", "--"]

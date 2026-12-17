@@ -176,6 +176,13 @@ def test_al_gallery_uses_portable_orbitals_without_transform(
         from otter.plotting import grid_figsize
         np.testing.assert_array_equal(fig.get_size_inches(), grid_figsize(1, 3))
         assert fig._suptitle.get_text() == title
+        flipped = dict(state, species_0_bound_wavefunction_r=-arrays["bound_wavefunction_r"])
+        other = module.plot_bound_orbitals(flipped, title=title)
+        try:
+            for line, reverse in zip(fig.axes[0].lines, other.axes[0].lines, strict=True):
+                np.testing.assert_array_equal(line.get_ydata(), reverse.get_ydata())
+        finally:
+            plt.close(other)
         k_mask = transform.k <= 10.0
         np.testing.assert_array_equal(fig.axes[2].lines[0].get_ydata(),
                                       arrays["ion_orbital_density_k"][0, k_mask])

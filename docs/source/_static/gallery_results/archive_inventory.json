@@ -1,5 +1,5 @@
 {
-  "benchmarks/baselines/al_full_workflow_1ev/Al_rho8p1gcc_Te1eV_Ti1eV.npz": "4a23ae272ea890ca3471f2baa0cf512fc07965c196f528765c53853f88625a62",
+  "benchmarks/baselines/al_full_workflow_1ev/Al_rho8p1gcc_Te1eV_Ti1eV.npz": "fd80c9b943dad162906e8717a56b54befb49470a79ee4f941728db2a87feb339",
   "benchmarks/baselines/al_is_sc_comparison/Al_rho8p1gcc_Te15eV_Ti15eV_qm_tf_is_sc.npz": "c11583194e8cc43f3397c02a8bfc91488ab4fa5459d6089a10afc5658a4f3ef7",
   "benchmarks/baselines/al_qm_tf/Al_rho8p1gcc_T100eV_qm_tf.npz": "8edef9ceb21d1c26d88452e938275a4cb2902349663e97a8bc7ea5a96da49c64",
   "benchmarks/baselines/al_qm_tf/Al_rho8p1gcc_T15eV_qm_tf.npz": "9540719bc3af9d3ee2ca9d8d47305802b4fe43dcd331de8ca322189a873eedab",
@@ -41,7 +41,7 @@
   "benchmarks/baselines/starrett_et_al_2014_mixtures_fig3/CH1p36_rho5p00gcc_T100kK_baseline.npz": "80d244c2689a4d331b1db89279905edba00ff56ec6124e9bdf00f8514a3e5ba4",
   "benchmarks/baselines/starrett_et_al_2014_mixtures_fig3/CH1p36_rho5p00gcc_T20kK_baseline.npz": "7dc6b497bf9f43a75bbf3d8c99470d53dc93eeb788885a9d0e2c53d72fdd16f8",
   "benchmarks/baselines/starrett_et_al_2014_mixtures_fig3/CH1p36_rho5p00gcc_T50kK_baseline.npz": "8a41a9354ab4343b3742619a69cfb33bcbfe5a36ca3e319dedae7cf1e5917105",
-  "benchmarks/baselines/starrett_saumon_2013_electronic/electronic_states.npz": "21aac5d810364022669587f39df31761e991f9dee6fa73bd1f049a0287f7e994",
+  "benchmarks/baselines/starrett_saumon_2013_electronic/electronic_states.npz": "98bf4bf8804d09ecefcfac346d78f893db9775f0f53d65b474f362e0b0db2f1b",
   "benchmarks/baselines/starrett_single_species_2013_2014/c_64p64_qm.npz": "0ebff94afadbaddeb6820387545d666881b0616eee2c794bf1452f4d7065fa46",
   "benchmarks/baselines/starrett_single_species_2013_2014/c_64p64_tf.npz": "e0d2e96a697a142b30b608bd656b5c9a5eecb9691845f1f36b01eb13b2935fde",
   "benchmarks/baselines/starrett_single_species_2013_2014/fe_10_qm.npz": "a821fbdbfaee548bf627185e952fa0ffef2c096620cac11e6f5e62bdb3f61e37",

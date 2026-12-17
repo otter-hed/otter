@@ -74,4 +74,3 @@ def regularized_secant_weights(df_history, residual, r, regularization, conditio
         ridge=float(ridge), condition=float((largest_sq+ridge)/(smallest_sq+ridge)),
         largest_singular=float(singular[0]), smallest_singular=float(singular[-1]),
         coefficient_l1=float(np.sum(np.abs(coefficients))))
-

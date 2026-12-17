@@ -5,6 +5,23 @@ have not yet been released are collected under “Unreleased”.
 
 ## Unreleased
 
+- Correct the radial weighting and inner boundary in the average-atom
+  Numerov solver. Bound energies, continuum amplitudes, scattering phases
+  and self-consistent densities can change. Recompute cached continuum
+  states when changing the nuclear charge or inner boundary settings.
+- Keep the full-atom orbitals, occupations and potential consistent when
+  solving the external atom or restarting at fixed chemical potential.
+  Quantum restarts with `full_result_init` require compatible orbitals
+  and a matching `meta["bound_solver"]`. To reuse an older potential,
+  pass it through `v_full_init` and solve the full atom again.
+- Remove the experimental `bound_rmax` and `bound_rmax_mult` options.
+  Omit these keywords. Bound and continuum states now share the physical
+  radial grid.
+- Refresh the electronic benchmarks and examples. The Al orbital plots
+  use a consistent sign convention without changing the stored wavefunctions.
+  The CH₂ benchmark reports updated HNC residuals separately from the
+  archived HNC and molecular dynamics comparison.
+
 ### 0.4.5
 
 - Use partial-wave scattering phase shifts to locate narrow resonances in

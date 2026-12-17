@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from otter.electronic.continuum import scattering as qmod
+from otter.electronic.solvers import free
 from otter.numerics.grids import create_sqrt_grid
 
 
@@ -327,3 +328,81 @@ def test_failed_production_match_never_uses_raw_origin_normalization() -> None:
     assert delta == 0.0
     assert scale == 1.0
     assert np.allclose(override, expected)
+
+
+@pytest.mark.parametrize("binding", [-.004, 0., .004])
+def test_screened_s_wave_across_zero_energy(binding):
+    from scipy.integrate import solve_ivp
+    from otter.electronic.solvers.bound import find_shallowest_zero_tail_bound_state
+
+    # In Starrett & Saumon (2014), p. 40, Eq. (A4), substitution gives
+    # P = exp(-b r) (1 - exp(-d r)), E = -b²/2. At b=0 this solution is
+    # bounded but not normalizable. Negative b weakens the attraction.
+    grid = create_sqrt_grid(44.85, 4096, rmin=1e-5)
+    z, r = 13., grid.r
+    d = 2 * (z - binding)
+
+    def potential(x):
+        return z*d*np.exp(-d*x) / np.expm1(-d*x)
+
+    v = potential(r)
+    pole = find_shallowest_zero_tail_bound_state(
+        v, r, grid.dxi, 0, nuclear_charge=z, min_binding=1e-9, max_binding=1e-3
+    )
+    if binding > 0:
+        assert pole[0] == pytest.approx(-binding**2 / 2, abs=8e-9)
+    else:
+        assert pole is None
+
+    # Integrate P in r. Match its value and derivative at R independently
+    # of the three-point recurrence and the tail least-squares fit.
+    energy, a = 1e-6, 1e-8
+    k = np.sqrt(2 * energy)
+    sol = solve_ivp(
+        lambda x, y: (y[1], 2*(potential(x) - energy)*y[0]),
+        (a, r[-1]), (a - z*a*a, 1 - 2*z*a), t_eval=r,
+        method="DOP853", rtol=2e-12, atol=2e-15,
+    )
+    assert sol.success
+    p, dp = sol.y[:, -1]
+    reference = np.arctan2(k*p, dp) - k*r[-1]
+    wave = np.sqrt(2*k/np.pi) * sol.y[0] / np.hypot(k*p, dp)
+
+    cache = {}
+    energies = np.array([energy, 2e-6, 8e-6])
+    density = qmod.continuum_density_scattering_basis(
+        v, r, energies, 0, nuclear_charge=z, energy_cache=cache
+    )[0]
+    phase = cache[energy][1][0]
+    assert _phase_error_mod_pi(phase, reference) < 1e-3
+    # Eq. (A3) with spin degeneracy and no Fermi occupation.
+    assert np.sqrt(2*np.pi*density[0]) == pytest.approx(wave[0]/r[0], rel=1e-3)
+    # Continue K = k cot(delta) linearly in k². The pole of the outgoing
+    # s wave at k=i*alpha satisfies K(i*alpha) + alpha = 0.
+    low, high = [np.sqrt(2*e)/np.tan(cache[e][1][0]) for e in energies[1:]]
+    intercept = (4*low - high)/3
+    if binding == 0:
+        assert abs(intercept) < 2e-6
+    else:
+        assert binding * intercept < 0
+    if pole is not None:
+        alpha = np.sqrt(-2*pole[0])
+        slope = (high - low) / (2*(energies[2] - energies[1]))
+        assert abs(intercept - slope*alpha**2 + alpha) < 1e-8
+
+
+@pytest.mark.parametrize("propagate", [
+    qmod._numerov_propagate_sqrt, qmod._numerov_propagate_sqrt_compensated,
+    free._numerov_propagate_sqrt,
+])
+def test_normalized_free_wave_at_small_inner_radius(propagate):
+    grid = create_sqrt_grid(30., 4096, rmin=1e-7)
+    r = grid.r
+    potential = np.zeros_like(r)
+    raw = propagate(r, potential, .5, 0, grid.dxi)
+    wave, phase, _, meta = qmod._match_scattering_u(raw, r, potential, .5, 0)
+    assert meta["status"] == "ok"
+    assert _phase_error_mod_pi(phase, 0.) < 2e-6
+    expected = np.sqrt(2/np.pi) * np.sin(r)
+    assert np.max(abs(wave - expected)) < 2e-6
+    assert wave[0] == pytest.approx(expected[0], rel=1e-3, abs=1e-14)

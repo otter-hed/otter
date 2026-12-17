@@ -30,10 +30,11 @@ calculation fingerprint identify its producing code. Digitized literature
 data remain separately attributed under
 `src/otter/data/reference_data/doppner_2023_Be_ionization_fig3a`.
 
-The published figure and table use the 48-state Otter 0.4.5 scan listed
-under `display_scan` in the manifest. Its ionization and chemical potential
-values retain the precision of the runner's output. The September archive
-above supplies the historical SCF diagnostics.
+The `display_scan` record identifies the 48-state scan used in Otter 0.4.5.
+Its values retain the precision of the runner's output. The updated Numerov
+figure and table come from a fresh run at the same 48 states. See the
+[gallery manifest](../../../docs/source/_static/gallery_results/manifest.json)
+for the calculation and rendering records.
 
 ## Reproduce from source
 

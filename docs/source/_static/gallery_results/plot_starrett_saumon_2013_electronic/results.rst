@@ -34,15 +34,15 @@
    <td>1.00</td><td>1.00</td><td>1.00</td></tr>
    <tr><td>2p</td><td>-2.23</td><td>-2.14</td><td>-2.21</td>
    <td>1.00</td><td>1.00</td><td>1.00</td></tr>
-   <tr><td>3s</td><td>-0.0125</td><td>unbound</td><td>-0.00835</td>
-   <td>0.134</td><td>&mdash;</td><td>0.0916</td></tr>
+   <tr><td>3s</td><td>-0.0125</td><td>unbound</td><td>-0.00840</td>
+   <td>0.134</td><td>&mdash;</td><td>0.0922</td></tr>
    </tbody></table>
 
    <table class="docutils align-default">
    <caption>Scattering width \(\gamma\) [Ha]</caption>
    <thead><tr><th>\(T\) [eV]</th><th>Paper SC</th>
    <th>Otter-IS</th><th>Otter-SC</th></tr></thead><tbody>
-   <tr><td>2</td><td>0.0698</td><td>0.0378</td><td>0.0630</td></tr>
+   <tr><td>2</td><td>0.0698</td><td>0.0378</td><td>0.0629</td></tr>
    <tr><td>15</td><td>0.174</td><td>0.111</td><td>0.171</td></tr>
    </tbody></table>
 
@@ -112,3 +112,8 @@ parameters from the paper.
    <td>25.1</td><td>25.1</td><td>25.1</td>
    <td>25.5</td><td>25.6</td><td>25.6</td><td>2.18</td><td>1.35</td></tr>
    </tbody></table>
+
+At 5,000 eV the Fe Thomas–Fermi calculation gives an integrated
+pseudoatom charge of 25.78 electrons in both IS and SC. The shortfall of
+0.22 electrons persists after SC convergence. The ionization values in
+Table III do not measure this charge error.

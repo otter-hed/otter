@@ -9,8 +9,11 @@ Numerical results
 .. code-block:: text
 
      T [eV]           curve         RMSE          MAE   max|delta|   HNC residual
-       20.0   current Otter   3.1917e-02   1.8810e-02   1.4566e-01     1.9123e-06
-       30.0   current Otter   2.3228e-02   1.6865e-02   6.7512e-02     1.0549e-05
-       40.0   current Otter   1.6283e-02   1.1263e-02   6.0607e-02     3.3617e-06
-       50.0   current Otter   2.5546e-02   1.5872e-02   1.0632e-01     6.1170e-06
-      100.0   current Otter   3.4663e-02   2.5785e-02   9.2833e-02     1.5315e-06
+       20.0   current Otter   3.1913e-02   1.8809e-02   1.4563e-01     1.9257e-06
+       30.0   current Otter   2.3224e-02   1.6864e-02   6.7461e-02     1.0453e-05
+       40.0   current Otter   1.6283e-02   1.1262e-02   6.0628e-02     3.3425e-06
+       50.0   current Otter   2.5538e-02   1.5870e-02   1.0625e-01     6.1836e-06
+      100.0   current Otter   3.4659e-02   2.5783e-02   9.2808e-02     1.5580e-06
+
+At 30 and 40 eV the HNC solutions converge, but the radial solver
+classifies the shallowest bound level as marginal.

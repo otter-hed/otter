@@ -23,9 +23,9 @@ with a full width at half maximum of :math:`5.95 \times 10^{-2}` Ha.
    :align: center
    :alt: Continuum DOS to 7 Ha, with the total and l = 2 spectra enlarged around the peak.
 
-   Integrating the occupied :math:`l=2` spectrum from 0.12267 to 0.71882 Ha
+   Integrating the occupied :math:`l=2` spectrum from 0.12265 to 0.71891 Ha
    gives 6.737 electrons per atom. A single three-point Simpson estimate gives
-   4.913, missing 1.824 electrons over the same interval.
+   4.912, missing 1.825 electrons over the same interval.
 
 Scattering phase
 ----------------

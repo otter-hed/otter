@@ -51,7 +51,7 @@ Electronic structure and ionization
 
 .. raw:: html
 
-      <div class="sphx-glr-thumbnail-title">Carbon p resonance at 1 eV</div>
+      <div class="sphx-glr-thumbnail-title">Carbon p resonance: quadrature at 1 eV</div>
     </div>
 
 .. raw:: html
@@ -221,18 +221,18 @@ potential fixed.
 
 .. raw:: html
 
-    <div class="sphx-glr-thumbcontainer" tooltip="Nine PP (CH2) equilibrium and two-temperature states comparing multicomponent HNC with same-potential LAMMPS MD.">
+    <div class="sphx-glr-thumbcontainer" tooltip="Pair distributions and partial structure factors for nine CH₂ states at 0.946 g/cm³.">
 
 .. only:: html
 
    .. image:: /benchmarks/gen_benchmarks/images/thumb/sphx_glr_plot_ch2_hnc_md_thumb.png
-      :alt: PP CH2 HNC and same-potential MD benchmark
+      :alt: HNC and molecular dynamics for CH₂
 
    :doc:`gen_benchmarks/plot_ch2_hnc_md`
 
 .. raw:: html
 
-      <div class="sphx-glr-thumbnail-title">PP (CH2): HNC versus same-potential MD</div>
+      <div class="sphx-glr-thumbnail-title">CH₂: HNC and molecular dynamics</div>
     </div>
 
 .. thumbnail-parent-div-close

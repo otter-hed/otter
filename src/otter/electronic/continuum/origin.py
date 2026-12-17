@@ -11,7 +11,7 @@ from numpy.polynomial import Polynomial
 
 
 def validate_origin_points(value):
-    """Zero retains the two-point initializer; sixteen selects the short series."""
+    """Zero selects the first-order cusp and sixteen the short series."""
     if (not isinstance(value, (int, np.integer))
             or isinstance(value, (bool, np.bool_)) or value not in (0, 16)):
         raise ValueError("origin_points must be 0 or 16.")
