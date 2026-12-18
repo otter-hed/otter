@@ -38,6 +38,11 @@ from typing import Any, Mapping
 import numpy as np
 
 from otter._workflow_results import aa_ion_density as _entry_n_i
+from otter._workflow_results import (
+    hnc_at_full_strength,
+    validate_electronic_state_identity,
+)
+from otter.data.elements import element as element_info
 from otter.electronic.orbitals import ion_orbital_form_factors
 from otter.io.results import SCF_DOS_FIELDS, _electronic_convergence
 from otter.io._npz import save_npz_atomic
@@ -220,26 +225,12 @@ def _as_pair_axes(values: Any, *, n_species: int, name: str) -> np.ndarray:
 def _species_entries(workflow: Mapping[str, Any]) -> list[dict[str, Any]]:
     electronic = dict(workflow["electronic"])
     electronic_result = dict(electronic["result"])
-    if str(electronic["kind"]) == "single_species":
-        symbol = str(
-            electronic_result.get(
-                "element",
-                list(workflow.get("species_symbols", ["?"]))[0],
-            )
-        )
-        return [{
-            "element": symbol,
-            "Z": dict(electronic_result.get("meta", {})).get("Z", np.nan),
-            "result": electronic_result,
-        }]
-    return [
-        {
-            **dict(entry),
-            "Z": entry.get("Z", dict(entry["result"].get("meta", {})).get("Z", np.nan)),
-            "result": dict(entry["result"]),
-        }
-        for entry in electronic_result["species"]
-    ]
+    if electronic["kind"] == "single_species":
+        symbol = workflow["species_symbols"][0]
+        return [{"element": symbol, "result": electronic_result}]
+    if electronic["kind"] != "mixture":
+        raise ValueError(f"Unknown electronic kind {electronic['kind']!r}.")
+    return electronic_result["species"]
 
 
 def _interpolate_ion_density(
@@ -406,7 +397,7 @@ def _add_species_electronic_arrays(
         n_i = _entry_n_i(entry)
         n0 = float(result.get("n0", np.nan))
         scalar_values = {
-            "nuclear_charge": result.get("Z", entry.get("Z", np.nan)),
+            "nuclear_charge": arrays["species_nuclear_charge"][species_index],
             "r_ws_bohr": result.get("r_ws", entry.get("r_ws_bohr", np.nan)),
             "mu_ha": result.get("mu", entry.get("mu_ha", np.nan)),
             "n_i_bohr3": n_i,
@@ -720,7 +711,13 @@ def build_state_arrays(
     if (
         opts.requires_ion_stage
         and bool(opts.require_converged_hnc)
-        and ion.get("hnc_converged") is not True
+        and (
+            ion.get("hnc_converged") is not True
+            or (
+                workflow["electronic"]["kind"] == "mixture"
+                and not hnc_at_full_strength(ion)
+            )
+        )
     ):
         raise ValueError(
             "Refusing to export a missing or unconverged HNC status. Set "
@@ -746,22 +743,27 @@ def build_state_arrays(
     counts = np.asarray(workflow["species_counts"], dtype=float)
     if len(symbols) == 0 or counts.shape != (len(symbols),):
         raise ValueError("Workflow species symbols/counts are inconsistent.")
-    fractions = counts / float(np.sum(counts))
     n_species = len(symbols)
+    expected_kind = "single_species" if n_species == 1 else "mixture"
+    if workflow["electronic"]["kind"] != expected_kind:
+        raise ValueError(f"Electronic kind must be {expected_kind} for {symbols}.")
     entries = _species_entries(workflow)
     if len(entries) != n_species:
         raise ValueError("Electronic and ionic species counts differ.")
+    validate_electronic_state_identity(
+        symbols, counts, entries, workflow["electronic"]["result"],
+        temperature_ev=workflow["temperature_ev"], rho_g_cc=workflow["rho_g_cc"],
+    )
+    fractions = counts / float(np.sum(counts))
+    if list(ion.get("species", symbols)) != symbols:
+        raise ValueError("Ionic species order does not match the electronic state.")
     arrays: dict[str, np.ndarray] = {
         "schema_version": np.asarray(STATE_SCHEMA_VERSION),
         "species_symbols": np.asarray(symbols, dtype="<U8"),
         "species_counts": counts,
         "species_number_fraction": fractions,
         "species_nuclear_charge": np.asarray(
-            [
-                dict(entry["result"]).get("Z", entry.get("Z", np.nan))
-                for entry in entries
-            ],
-            dtype=float,
+            [element_info(symbol).z for symbol in symbols], dtype=float
         ),
         "zbar": _species_vector(
             ion, "zbar", entries=entries, fallback_keys=("zbar_partition", "zbar")
@@ -1154,6 +1156,32 @@ def validate_state_arrays(arrays: Mapping[str, Any]) -> None:
         or not np.isclose(float(np.sum(fractions)), 1.0, atol=2.0e-14)
     ):
         raise ValueError("Species counts/fractions must be finite and positive.")
+
+    if not np.allclose(fractions, counts / np.sum(counts), rtol=1e-12, atol=0.0):
+        raise ValueError("Species number fractions do not match counts.")
+    symbols = converted["species_symbols"]
+    if symbols.shape != (n_species,) or len(set(symbols)) != n_species:
+        raise ValueError("Invalid species axis.")
+    if "species_nuclear_charge" in converted:
+        charges = converted["species_nuclear_charge"]
+        if not np.array_equal(charges, [element_info(str(s)).z for s in symbols]):
+            raise ValueError("Species nuclear charges do not match the symbols.")
+
+    for index, symbol in enumerate(symbols):
+        key = f"species_{index}_nuclear_charge"
+        if key in converted and not np.array_equal(
+            converted[key], element_info(str(symbol)).z
+        ):
+            raise ValueError(f"{key} does not match {symbol}.")
+
+    state = metadata.get("state", {})
+    recorded_order = metadata.get("array_layout", {}).get("species_order", symbols)
+    if not (
+        np.array_equal(recorded_order, symbols)
+        and np.array_equal(state.get("species_symbols", symbols), symbols)
+        and np.array_equal(state.get("species_counts", counts), counts)
+    ):
+        raise ValueError("Archive metadata does not match the species axis.")
 
     r_grid = converted.get("r_bohr", np.empty(0))
     k_grid = converted.get("k_bohr_inv", np.empty(0))

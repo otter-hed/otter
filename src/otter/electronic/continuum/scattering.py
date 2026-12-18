@@ -1893,6 +1893,36 @@ def _match_scattering_u(u: np.ndarray,
     }
 
 
+def _matching_energy_breaks(r, v_eff, l_max, match_slice, match_fraction,
+                            match_r_cut, match_width, match_fraction_mode,
+                            match_kr_min, match_v_tol, match_min_points):
+    """Energies where the first sample of a partial-wave fit can change.
+
+    Invert the discrete kr test in _prepare_match_plan_for_energy. The last
+    admissible start also marks the switch back to the full potential-valid
+    run when too few samples satisfy kr. These are numerical integration
+    boundaries, not additional physical resonances.
+    """
+    if match_kr_min is None:
+        return np.empty(0)
+    start, stop = _resolve_match_base_slice(
+        r, match_slice, match_fraction, match_r_cut, match_width, match_fraction_mode
+    )
+    minimum = max(int(match_min_points), 2)
+    if match_v_tol is not None:
+        valid = _contiguous_tail_slice(
+            np.abs(v_eff[start:stop]) <= match_v_tol, minimum
+        )
+        if valid is None:
+            return np.empty(0)
+        start, stop = start + valid[0], start + valid[1]
+    if stop - start <= minimum:
+        return np.empty(0)
+    radii = r[start:stop - minimum + 1]
+    thresholds = np.unique(np.maximum(match_kr_min, np.arange(1, l_max + 2)))
+    return (0.5 * (thresholds[:, None] / radii)**2).ravel()
+
+
 def _prepare_match_plan_for_energy(r: np.ndarray,
                                    v_eff: np.ndarray | None,
                                    energy: float,
@@ -4276,15 +4306,32 @@ def continuum_density_scattering_adaptive(v_eff: np.ndarray,
         error = np.linalg.norm((rules[1] - rules[0])[:density_end]) / (
             np.linalg.norm(rules[1][:density_end]) + 1e-12
         )
-        if (
-            error > min(e_tol, 2e-6)
-            and depth < resonance_depth_limit
-            and eb - ea > max(resonance_min_width, 16 * abs(np.spacing(mid)))
-        ):
+        tolerance = min(e_tol, 2e-6)
+        min_width = max(resonance_min_width, 16 * abs(np.spacing(mid)))
+        if error > tolerance and depth < resonance_depth_limit and eb - ea > min_width:
             return integrate_resonance_panel(
                 ea, mid, depth + 1
             ) + integrate_resonance_panel(mid, eb, depth + 1)
-        if not np.isfinite(error) or error > min(e_tol, 2e-6):
+        if not np.isfinite(error) or error > tolerance:
+            # Preserve the original midpoint mesh whenever it converges.
+            # At the depth limit a discrete kr cutoff can still straddle a
+            # panel. Try one interior cut and require both sides to pass
+            # the same Gauss 4/8 test, without restarting the depth budget.
+            if (
+                depth == resonance_depth_limit and np.isfinite(error)
+                and eb - ea > 2 * min_width
+            ):
+                breaks = _matching_energy_breaks(
+                    numerov_geom["r"], numerov_geom["v_eff"], l_max, match_slice,
+                    match_fraction, match_r_cut, match_width, match_fraction_mode,
+                    match_kr_min, match_v_tol, match_min_points,
+                )
+                inside = breaks[(breaks > ea + min_width) & (breaks < eb - min_width)]
+                if inside.size:
+                    cut = float(inside[np.argmin(np.abs(inside - mid))])
+                    return integrate_resonance_panel(
+                        ea, cut, depth + 1
+                    ) + integrate_resonance_panel(cut, eb, depth + 1)
             raise ResonanceQuadratureError(
                 "Resonance quadrature did not converge on "
                 f"[{ea:.17g}, {eb:.17g}] Ha: Gauss4/8 error={error:.3e}."

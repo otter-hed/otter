@@ -1,7 +1,8 @@
-"""Species-axis conventions and recorded electronic-result diagnostics.
+"""Shared helpers for plasma workflow results.
 
-These helpers change representation only; native AA and ionic solver outputs
-retain their numerical values. Profile reshaping uses NumPy views.
+Validate electronic state identity and HNC continuation endpoints, collect
+AA diagnostics and expose species-resolved arrays without changing the
+native solver values.
 """
 
 from __future__ import annotations
@@ -10,6 +11,96 @@ from copy import deepcopy
 from typing import Any, Mapping
 
 import numpy as np
+
+from otter.data.elements import element as element_info
+from otter.data.helpers import ion_density_bohr3
+
+
+def hnc_at_full_strength(ion: Mapping) -> bool:
+    """Check the endpoint when a continuation history was recorded."""
+    if "stage_meta" not in ion:
+        return True
+    stages = ion["stage_meta"]
+    return bool(stages) and stages[-1].get("potential_scale") == 1.0
+
+
+def validate_electronic_state_identity(
+    symbols: list[str], counts, entries: list[dict[str, Any]],
+    electronic: Mapping,
+    *, temperature_ev: float, rho_g_cc: float,
+) -> None:
+    """Check all recorded composition and state labels, including legacy metadata."""
+    meta = electronic.get("meta", {})
+    counts = np.asarray(counts, dtype=float)
+    if np.any(counts <= 0.0) or not np.isfinite(counts.sum()):
+        raise ValueError("Species counts must be finite and positive.")
+    fractions = counts / counts.sum()
+    if len(entries) != len(symbols) or list(meta.get("species", symbols)) != symbols:
+        raise ValueError("Electronic species order does not match the composition.")
+
+    def check(field, recorded, expected):
+        array = np.asarray(recorded)
+        if array.shape != np.shape(expected) or not np.allclose(
+            array, expected, rtol=1e-12, atol=0.0
+        ):
+            raise ValueError(f"Electronic {field} does not match the requested state.")
+
+    def check_counts(recorded):
+        values = np.asarray(recorded, dtype=float)
+        if np.any(values <= 0.0) or not np.isfinite(values.sum()):
+            raise ValueError("Electronic counts must be finite and positive.")
+        check("counts", values / values.sum(), fractions)
+
+    if "counts" in meta:
+        check_counts(meta["counts"])
+    if "fractions" in meta:
+        check("fractions", meta["fractions"], fractions)
+    if all("count" in entry for entry in entries):
+        check_counts([entry["count"] for entry in entries])
+    for key, expected in (("temperature_ev", temperature_ev), ("rho_g_cc", rho_g_cc)):
+        if key in meta:
+            check(key, meta[key], expected)
+    for symbol, fraction, entry in zip(symbols, fractions, entries, strict=True):
+        aa = entry["result"]
+        if "r_ws" in aa and "r_ws_bohr" in entry:
+            check("ion-sphere radius", aa["r_ws"], entry["r_ws_bohr"])
+        if len(entries) > 1 and "volume_bohr3" in entry:
+            volume = float(entry["volume_bohr3"])
+            if not 0.0 < volume < np.inf:
+                raise ValueError("Electronic AA volume must be finite and positive.")
+            radius = np.cbrt(3.0 * volume / (4.0 * np.pi))
+            for record in (entry, aa, aa.get("meta", {})):
+                for field in ("r_ws_bohr", "r_ws"):
+                    if field in record:
+                        check("radius inferred from volume", record[field], radius)
+                for field in ("n_i", "n_i_bohr3"):
+                    if field in record:
+                        check("AA ion density", record[field], 1.0 / volume)
+        if "x" in entry:
+            check("number fraction", entry["x"], fraction)
+        for record in (entry, aa, aa.get("meta", {})):
+            if record.get("element", symbol) != symbol:
+                raise ValueError(f"Electronic species order does not match {symbol}.")
+            if "Z" in record:
+                check("nuclear charge", record["Z"], element_info(symbol).z)
+            for key, expected in (
+                ("temperature_ev", temperature_ev), ("rho_g_cc", rho_g_cc),
+            ):
+                if key in record:
+                    check(key, record[key], expected)
+
+    if len(entries) > 1 and all("volume_bohr3" in sp for sp in entries):
+        partial = fractions * np.asarray([sp["volume_bohr3"] for sp in entries])
+        mean_volume = float(np.sum(partial))
+        for record in (meta, electronic):
+            if "vbar_bohr3" in record:
+                check("mean volume", record["vbar_bohr3"], mean_volume)
+            if "volume_weights" in record:
+                check("volume weights", record["volume_weights"], partial / mean_volume)
+        if "rho_g_cc" in meta:
+            masses = [element_info(symbol).atomic_mass for symbol in symbols]
+            density = ion_density_bohr3(rho_g_cc, float(fractions @ masses))
+            check("mass density from AA volumes", 1.0 / mean_volume, density)
 
 
 def electronic_result_diagnostics(result: Mapping[str, Any]) -> dict[str, Any]:

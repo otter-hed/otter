@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from otter._workflow_results import hnc_at_full_strength
+
 # This is the existing library archive-test limit, not a new solver tolerance.
 MAX_RAW_SCREENING_CHARGE_ERROR = 7.0e-3
 
@@ -37,9 +39,10 @@ def validated_single_species(workflow: dict) -> tuple[dict, dict]:
     if ion.get("hnc_converged") is not True:
         raise RuntimeError("HNC did not reach a physical fixed point.")
     resolved = dict(workflow["configuration"])
-    if float(ion["hnc_output_residual"]) > float(resolved["hnc_tol"]):
+    if not 0.0 <= float(ion["hnc_output_residual"]) <= float(resolved["hnc_tol"]):
         raise RuntimeError("HNC residual exceeds the configured tolerance.")
-    if float(ion["closure_transform_max_abs"]) > float(ion["closure_transform_tol"]):
+    closure_tol = float(ion["closure_transform_tol"])
+    if not 0.0 <= float(ion["closure_transform_max_abs"]) <= closure_tol:
         raise RuntimeError("The g/S transform-closure audit failed.")
     return electronic, ion
 
@@ -54,11 +57,11 @@ def validated_mixture(
     meta = dict(electronic.get("meta", {}))
     if not bool(meta.get("root_success", False)):
         raise RuntimeError("The common-mu root did not converge.")
-    if float(meta.get("mu_residual_max_ha", np.inf)) > mu_e_tol_ha:
+    if not 0.0 <= float(meta.get("mu_residual_max_ha", np.inf)) <= mu_e_tol_ha:
         raise RuntimeError("The common-mu residual exceeds tolerance.")
     if not bool(meta.get("final_mu_root_success", False)):
         raise RuntimeError("The full+external rerun lost common-mu closure.")
-    if float(meta.get("final_mu_residual_max_ha", np.inf)) > mu_e_tol_ha:
+    if not 0.0 <= float(meta.get("final_mu_residual_max_ha", np.inf)) <= mu_e_tol_ha:
         raise RuntimeError("The final common-mu residual exceeds tolerance.")
 
     species = [dict(entry) for entry in electronic["species"]]
@@ -75,10 +78,10 @@ def validated_mixture(
             raise RuntimeError(f"{symbol}: external AA did not converge.")
 
     ion = dict(workflow["ion"])
-    if ion.get("hnc_converged") is not True:
+    if ion.get("hnc_converged") is not True or not hnc_at_full_strength(ion):
         raise RuntimeError("The mixture HNC did not reach a physical root.")
-    if float(ion["hnc_output_residual"]) > hnc_tol:
+    if not 0.0 <= float(ion["hnc_output_residual"]) <= hnc_tol:
         raise RuntimeError("The mixture HNC residual exceeds tolerance.")
-    if float(ion["closure_transform_max_abs"]) > hnc_closure_tol:
+    if not 0.0 <= float(ion["closure_transform_max_abs"]) <= hnc_closure_tol:
         raise RuntimeError("The mixture g/S transform-closure audit failed.")
     return electronic, ion

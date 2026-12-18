@@ -37,11 +37,16 @@ from otter.numerics.transforms import (
 
 from otter.electronic.full_external import (
     FullExternalConfig,
+    _normalize_electronic_model,
     solve_full_then_external,
     with_continuation_initial_guess,
 )
 from otter.workflows import (
     PlasmaWorkflowConfig,
+    _common_aa_overrides,
+    _species_entries_from_electronic,
+    _validate_common_mu,
+    resolve_plasma_composition,
     continue_plasma_workflow_from_electronic_result,
 )
 
@@ -386,7 +391,20 @@ def solve_sc_feedback_workflow(
         raise ValueError("SC feedback requires ion_temperature_ev.")
 
     previous = is_workflow
-    entries = _electronic_species_entries(previous)
+    symbols, counts = resolve_plasma_composition(
+        formula=workflow_cfg.formula, elements=workflow_cfg.elements,
+        counts=workflow_cfg.counts, number_fraction=workflow_cfg.number_fraction,
+    )
+    entries = _species_entries_from_electronic(
+        workflow_cfg, symbols=symbols, counts=counts,
+        electronic_kind=previous["electronic"]["kind"],
+        electronic_result=previous["electronic"]["result"],
+    )
+    if list(previous["species_symbols"]) != symbols:
+        raise ValueError("IS species order does not match the SC composition.")
+    if previous["electronic"]["kind"] == "mixture":
+        _validate_common_mu(workflow_cfg, previous["electronic"]["result"], entries)
+    common_options = _common_aa_overrides(workflow_cfg)
     weights = _volume_weights(previous, entries)
     fixed_mu = _fixed_is_mu(previous)
     n0_common = float(
@@ -442,9 +460,12 @@ def solve_sc_feedback_workflow(
         inner_tolerances: list[dict[str, float]] = []
         for idx, sp in enumerate(current_entries):
             symbol = str(sp["element"])
-            overrides = dict(workflow_cfg.aa_overrides)
-            overrides.update(dict(workflow_cfg.species_overrides.get(symbol, {})))
-            electronic_model = str(workflow_cfg.electronic_model).strip().lower()
+            overrides = {
+                **common_options, **workflow_cfg.species_overrides.get(symbol, {})
+            }
+            electronic_model = _normalize_electronic_model(
+                overrides["electronic_model"]
+            )
             if electronic_model != "tf":
                 # Feedback can move an orbital through E=0 between updates.
                 # Match its exterior before a finite-wall normalization jump

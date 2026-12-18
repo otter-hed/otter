@@ -16,15 +16,17 @@ Reference
 ---------
 C. E. Starrett, D. Saumon, J. Daligault, and S. Hamel, Physical Review E
 90, 033110 (2014), DOI 10.1103/PhysRevE.90.033110.  The shared chemical
-potential and mixture-volume closure are the physical constraints of that
-work.  Softmax coordinates, interpolation-based warm starts, threshold-state
-retries and bracketed/surrogate root searches are Otter numerical methods.
+potential and mixture-volume closure are given in Sec. V, Eqs. (26)
+and (25), respectively. Softmax coordinates, interpolation-based warm starts,
+threshold-state retries and bracketed/surrogate root searches are Otter methods.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import numpy as np
@@ -34,9 +36,11 @@ from otter.numerics.grids import create_sqrt_grid
 from otter._workflow_results import electronic_result_diagnostics
 from otter.data.elements import element as element_info
 from otter.data.helpers import ion_density_bohr3
+from otter.electronic.continuum.scattering import ResonanceQuadratureError
 from otter.io import save_mixture_data
 from otter.electronic.full_external import (
     FullExternalConfig,
+    _print_full_spectrum,
     _resolve_outer_geometry,
     _threshold_refine_cont_rmax_mult,
     _threshold_energy_refinement,
@@ -62,6 +66,8 @@ _FORBIDDEN_SPECIES_KEYS = {
 def _validate_species_overrides(overrides: dict[str, Any], *, label: str) -> None:
     """Reject per-species overrides that would break the outer mixture closure."""
     invalid = sorted(_FORBIDDEN_SPECIES_KEYS.intersection(overrides))
+    if overrides.get("full_fixed_mu_ha") is not None:
+        invalid.append("full_fixed_mu_ha")
     if invalid:
         raise ValueError(f"{label} overrides cannot set reserved keys: {', '.join(invalid)}")
 
@@ -71,7 +77,7 @@ def _mix_fractions(counts: list[float]) -> np.ndarray:
     counts_arr = np.asarray(counts, dtype=float)
     if counts_arr.ndim != 1 or counts_arr.size < 2:
         raise ValueError("A mixture requires at least two species counts.")
-    if np.any(counts_arr <= 0.0):
+    if not np.isfinite(np.sum(counts_arr)) or np.any(counts_arr <= 0.0):
         raise ValueError("Stoichiometric counts must be positive.")
     return counts_arr / float(np.sum(counts_arr))
 
@@ -133,6 +139,21 @@ def _theta_to_weights(theta: np.ndarray) -> np.ndarray:
 def _symbol_key(spec: int | str) -> str:
     """Resolve one user species identifier to the canonical element symbol."""
     return str(element_info(spec).symbol)
+
+
+def _canonical_species_overrides(
+    overrides: dict[int | str, dict[str, Any]], symbols: list[str]
+) -> dict[str, dict[str, Any]]:
+    """Match species-specific controls to the canonical composition axis."""
+    canonical = {}
+    for key, options in overrides.items():
+        symbol = _symbol_key(key)
+        if symbol not in symbols:
+            raise ValueError(f"species_overrides contains unknown species {key!r}.")
+        if symbol in canonical:
+            raise ValueError(f"Duplicate species_overrides for {symbol}.")
+        canonical[symbol] = dict(options)
+    return canonical
 
 
 def _normalize_positive_weights(weights: np.ndarray) -> np.ndarray:
@@ -631,65 +652,18 @@ def _project_monotone_decreasing(values: np.ndarray) -> np.ndarray:
     return out
 
 
-def _interp_volume_from_mu(samples: list[tuple[float, float] | tuple[float, float, float]], mu_target: float) -> float:
-    """
-    Interpolate one monotone `V(mu)` map from tabulated `mu(V)` samples.
-
-    Parameters
-    ----------
-    samples
-        List of `(volume_bohr3, mu_ha)` samples for one species.
-    mu_target
-        Common chemical-potential target in Hartree.
-
-    Returns
-    -------
-    float
-        Interpolated per-ion volume in Bohr^3.
-
-    Notes
-    -----
-    For the AA cases studied so far `mu(V)` is monotone decreasing. We invert
-    that relation with a piecewise-linear interpolation in `mu`, after sorting
-    and removing near-duplicate `mu` samples.
-    """
-    if len(samples) < 2:
-        raise ValueError("Need at least two samples to interpolate V(mu).")
-
+def _volume_table_from_mu(
+    samples: list[tuple[float, float] | tuple[float, float, float]],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return increasing chemical potentials and their fitted ion volumes."""
     arr = np.asarray(samples, dtype=float)
-    order_vol = np.argsort(arr[:, 0])
-    vol_by_volume = arr[order_vol, 0]
-    mu_by_volume = arr[order_vol, 1]
-
-    vol_unique: list[float] = []
-    mu_unique_by_volume: list[float] = []
-    for vol_val, mu_val in zip(vol_by_volume, mu_by_volume):
-        if not vol_unique or abs(float(vol_val) - float(vol_unique[-1])) > 1.0e-10:
-            vol_unique.append(float(vol_val))
-            mu_unique_by_volume.append(float(mu_val))
-        else:
-            mu_unique_by_volume[-1] = 0.5 * (float(mu_unique_by_volume[-1]) + float(mu_val))
-
-    # Enforce the physically expected monotone decrease of mu(V) with growing
-    # ion volume. This filters small branch-switch / SCF noise before the
-    # surrogate inversion uses the samples.
-    mu_fit = _project_monotone_decreasing(np.asarray(mu_unique_by_volume, dtype=float))
-    order_mu = np.argsort(mu_fit)
-    mu_sorted = mu_fit[order_mu]
-    vol_sorted = np.asarray(vol_unique, dtype=float)[order_mu]
-
-    mu_unique: list[float] = []
-    vol_inv_unique: list[float] = []
-    for mu_val, vol_val in zip(mu_sorted, vol_sorted):
-        if not mu_unique or abs(float(mu_val) - float(mu_unique[-1])) > 1.0e-10:
-            mu_unique.append(float(mu_val))
-            vol_inv_unique.append(float(vol_val))
-        else:
-            vol_inv_unique[-1] = 0.5 * (float(vol_inv_unique[-1]) + float(vol_val))
-
-    if len(mu_unique) < 2:
-        raise ValueError("Degenerate mu samples do not define a usable V(mu) map.")
-    return float(np.interp(float(mu_target), np.asarray(mu_unique), np.asarray(vol_inv_unique)))
+    volume, volume_group = np.unique(arr[:, 0], return_inverse=True)
+    mu = np.bincount(volume_group, weights=arr[:, 1]) / np.bincount(volume_group)
+    mu_fit = _project_monotone_decreasing(mu)
+    mu_unique, group = np.unique(mu_fit, return_inverse=True)
+    if mu_unique.size < 2 or np.ptp(mu_unique) <= 1.0e-10:
+        raise RuntimeError("Degenerate mu samples do not define a usable V(mu) map.")
+    return mu_unique, np.bincount(group, weights=volume) / np.bincount(group)
 
 
 def _surrogate_common_mu(
@@ -729,33 +703,29 @@ def _surrogate_common_mu(
 
       sum_i x_i V_i(mu) = Vbar
     """
-    mu_lows = []
-    mu_highs = []
-    for samples in species_samples:
-        if len(samples) < 2:
-            raise RuntimeError("Insufficient tabulated points for the common-mu surrogate.")
-        mu_vals = np.asarray([row[1] for row in samples], dtype=float)
-        mu_lows.append(float(np.min(mu_vals)))
-        mu_highs.append(float(np.max(mu_vals)))
-
-    mu_lo = max(mu_lows)
-    mu_hi = min(mu_highs)
-    if not np.isfinite(mu_lo) or not np.isfinite(mu_hi) or mu_lo >= mu_hi:
+    if any(len(samples) < 2 for samples in species_samples):
+        raise RuntimeError("Insufficient tabulated points for the common-mu surrogate.")
+    tables = [_volume_table_from_mu(samples) for samples in species_samples]
+    mu_lo = max(float(mu[0]) for mu, _ in tables)
+    mu_hi = min(float(mu[-1]) for mu, _ in tables)
+    if mu_lo > mu_hi:
         raise RuntimeError("Per-species mu(V) tables do not yet overlap in mu.")
 
-    def _volume_closure(mu_target: float) -> float:
-        volumes_here = np.asarray(
-            [_interp_volume_from_mu(samples, float(mu_target)) for samples in species_samples],
-            dtype=float,
+    def _volumes(mu_target: float) -> np.ndarray:
+        return np.asarray(
+            [np.interp(mu_target, mu, volume) for mu, volume in tables]
         )
-        return float(np.sum(fractions * volumes_here) - float(vbar_bohr3))
 
+    def _volume_closure(mu_target: float) -> float:
+        return float(fractions @ _volumes(mu_target) - vbar_bohr3)
+
+    volume_roundoff = 16.0 * np.finfo(float).eps * abs(vbar_bohr3)
     f_lo = _volume_closure(mu_lo)
-    if abs(f_lo) <= max(float(xtol), 1.0e-12):
+    if abs(f_lo) <= volume_roundoff:
         mu_star = float(mu_lo)
     else:
         f_hi = _volume_closure(mu_hi)
-        if abs(f_hi) <= max(float(xtol), 1.0e-12):
+        if abs(f_hi) <= volume_roundoff:
             mu_star = float(mu_hi)
         else:
             if np.sign(f_lo) == np.sign(f_hi):
@@ -772,11 +742,7 @@ def _surrogate_common_mu(
                     maxiter=64,
                 )
             )
-    volumes_star = np.asarray(
-        [_interp_volume_from_mu(samples, float(mu_star)) for samples in species_samples],
-        dtype=float,
-    )
-    return float(mu_star), volumes_star
+    return mu_star, _volumes(mu_star)
 
 
 def _local_theta_refine(
@@ -787,6 +753,8 @@ def _local_theta_refine(
     max_nfev: int,
     half_width: float = 0.20,
     residual_tol: float | None = None,
+    evaluate_residual: Callable[[np.ndarray], np.ndarray] | None = None,
+    jacobian: Callable[[np.ndarray], np.ndarray | None] | None = None,
 ) -> np.ndarray | None:
     """
     Apply one small local direct refinement around an existing mixture point.
@@ -800,13 +768,18 @@ def _local_theta_refine(
     root_tol
         Local least-squares termination tolerance.
     max_nfev
-        Maximum additional evaluator calls.
+        Maximum residual evaluations, including difference probes.
     half_width
         Symmetric trust-region half-width in each theta coordinate.
     residual_tol
         Optional physical common-chemical-potential target.  Stop as soon as
         the true AA residual reaches this value instead of continuing to the
         tighter numerical coordinate tolerance.
+    evaluate_residual
+        Optional residual that also registers trial points in the outer solve.
+    jacobian
+        Optional derivative from the per-species tables. If unavailable, use
+        one-sided differences and try the other side of a rejected AA probe.
 
     Returns
     -------
@@ -823,40 +796,76 @@ def _local_theta_refine(
     lower = theta0 - float(half_width)
     upper = theta0 + float(half_width)
     tol = max(float(root_tol), 1.0e-8)
+    evaluate = evaluator.residual if evaluate_residual is None else evaluate_residual
+    evaluated: dict[tuple[float, ...], np.ndarray] = {}
+    best_theta = None
+    best_residual = np.inf
 
-    class _ResidualToleranceReached(Exception):
-        def __init__(self, theta: np.ndarray) -> None:
-            super().__init__()
-            self.theta = np.asarray(theta, dtype=float).copy()
+    class _StopRefinement(Exception):
+        pass
 
     def _residual(theta: np.ndarray) -> np.ndarray:
-        values = np.asarray(evaluator.residual(theta), dtype=float)
-        if (
-            residual_tol is not None
-            and np.all(np.isfinite(values))
-            and float(np.max(np.abs(values))) <= float(residual_tol)
-        ):
-            raise _ResidualToleranceReached(theta)
+        nonlocal best_theta, best_residual
+        key = tuple(theta)
+        if key in evaluated:
+            return evaluated[key]
+        if len(evaluated) >= max_nfev:
+            raise _StopRefinement
+        values = np.asarray(evaluate(theta), dtype=float)
+        evaluated[key] = values
+        if np.all(np.isfinite(values)):
+            error = float(np.max(np.abs(values)))
+            if error < best_residual:
+                best_theta = theta.copy()
+                best_residual = error
+            if residual_tol is not None and error <= residual_tol:
+                raise _StopRefinement
         return values
 
+    def _jacobian(theta: np.ndarray) -> np.ndarray:
+        if jacobian is not None:
+            estimated = jacobian(theta)
+            if estimated is not None:
+                return estimated
+
+        base = _residual(theta)
+        derivative = np.empty((base.size, theta.size), dtype=float)
+        for column in range(theta.size):
+            # Use finite relative volume steps to reduce sensitivity to SCF
+            # noise while keeping each difference probe local.
+            for step in (1.0e-3, -1.0e-3, 2.5e-4, -2.5e-4):
+                probe = theta.copy()
+                probe[column] = np.clip(
+                    theta[column] + step, lower[column], upper[column]
+                )
+                delta = probe[column] - theta[column]
+                if abs(delta) < 0.5 * abs(step):
+                    continue
+                values = _residual(probe)
+                if np.all(np.isfinite(values)):
+                    derivative[:, column] = (values - base) / delta
+                    break
+            else:
+                raise _StopRefinement
+        return derivative
+
     try:
-        opt = least_squares(
+        if not np.all(np.isfinite(_residual(theta0))):
+            return None
+        least_squares(
             _residual,
             theta0,
+            jac=_jacobian,
             bounds=(lower, upper),
             method="trf",
             xtol=tol,
             ftol=tol,
             gtol=tol,
-            max_nfev=max(int(max_nfev), 4),
+            max_nfev=max_nfev,
         )
-    except _ResidualToleranceReached as reached:
-        return reached.theta
-    except Exception:
-        return None
-    if not np.all(np.isfinite(opt.x)):
-        return None
-    return np.asarray(opt.x, dtype=float)
+    except (_StopRefinement, np.linalg.LinAlgError):
+        pass
+    return best_theta
 
 
 def _adaptive_local_root_tolerances(
@@ -900,9 +909,16 @@ def _solve_species_from_config(cfg_species: FullExternalConfig) -> dict[str, Any
     `ProcessPoolExecutor` during multicomponent mixture evaluations.
     """
     run_mode = str(cfg_species.run_mode).strip().lower()
-    if run_mode == "full" or not bool(cfg_species.ext_scf_enabled):
-        return solve_full_only(cfg_species)
-    return solve_full_then_external(cfg_species)
+    try:
+        if run_mode == "full" or not bool(cfg_species.ext_scf_enabled):
+            return solve_full_only(cfg_species)
+        return solve_full_then_external(cfg_species)
+    except ResonanceQuadratureError as exc:
+        exc.add_note(
+            f"Mixture AA: {_symbol_key(cfg_species.element)}, "
+            f"R_WS={cfg_species.r_ws_override_bohr:.12g} Bohr, mode={run_mode}"
+        )
+        raise
 
 
 def _initial_weight_guesses(
@@ -1006,22 +1022,51 @@ def _record_species_samples(
         quality = _species_result_quality(dict(results[idx]))
         volume_here = float(volumes[idx])
         mu_here = float(mu_vals[idx])
-        duplicate = False
-        replace_at: int | None = None
-        for jdx, (vol_old, mu_old, qual_old) in enumerate(species_samples[idx]):
-            vol_scale = max(abs(float(vol_old)), abs(volume_here), 1.0)
-            if abs(volume_here - float(vol_old)) / vol_scale <= 3.0e-3:
-                duplicate = True
-                if quality < float(qual_old):
-                    replace_at = jdx
+        samples = species_samples[idx]
+        for jdx, (volume_old, _, quality_old) in enumerate(samples):
+            # Only merge floating-point duplicates. A real radius change can
+            # be small on a relative volume scale but resolve the target dmu.
+            if abs(volume_here - volume_old) <= 1.0e-10 * max(volume_here, 1.0):
+                if quality < quality_old:
+                    samples[jdx] = (volume_here, mu_here, quality)
                 break
-            if abs(volume_here - float(vol_old)) <= 1.0e-10 and abs(mu_here - float(mu_old)) <= 1.0e-10:
-                duplicate = True
-                break
-        if replace_at is not None:
-            species_samples[idx][replace_at] = (volume_here, mu_here, quality)
-        elif not duplicate:
-            species_samples[idx].append((volume_here, mu_here, quality))
+        else:
+            samples.append((volume_here, mu_here, quality))
+
+
+def _tabulated_theta_jacobian(
+    samples: list[list[tuple[float, float, float]]],
+    weights: np.ndarray,
+    volumes: np.ndarray,
+) -> np.ndarray | None:
+    """Estimate d(mu_i - mu_ref)/dtheta from nearby eligible AA states."""
+    slopes = []
+    for species_samples, volume in zip(samples, volumes, strict=True):
+        # Skip very short intervals when estimating derivatives through SCF
+        # noise. The endpoints of those intervals still inform interpolation.
+        nearby = sorted(species_samples)
+        if len(nearby) < 2:
+            return None
+        log_volume = np.log([row[0] for row in nearby])
+        mu = np.asarray([row[1] for row in nearby])
+        center = int(np.argmin(np.abs(log_volume - np.log(volume))))
+        distance = np.abs(log_volume - log_volume[center])
+        candidates = np.flatnonzero(distance >= 1.0e-3)
+        if candidates.size == 0:
+            return None
+        neighbor = candidates[np.argmin(distance[candidates])]
+        slope = (mu[neighbor] - mu[center]) / (
+            log_volume[neighbor] - log_volume[center]
+        )
+        if not np.isfinite(slope) or slope >= 0.0:
+            return None
+        slopes.append(float(slope))
+
+    # d(log V_i)/dtheta_j = delta_ij - w_j for the softmax volume weights.
+    slopes_arr = np.asarray(slopes)
+    return np.diag(slopes_arr[:-1]) + np.outer(
+        slopes_arr[-1] - slopes_arr[:-1], weights[:-1]
+    )
 
 
 @dataclass
@@ -1045,6 +1090,9 @@ class MixtureConfig(CitationMixin):
     species_overrides
         Optional mapping from element symbol to extra AA overrides for that
         component only.
+    show_mu_progress
+        Report each common-mu trial. AA convergence counts the final full SCF
+        states, including cached states. AA calls count new solves only.
     allow_unconverged_root
         Diagnostic escape hatch. The production default raises when the
         common-chemical-potential residual remains above `mu_e_tol`.
@@ -1078,10 +1126,8 @@ class MixtureConfig(CitationMixin):
     # stalls above mu_e_tol, local refinement tightens this by decades to
     # 1e-6 and stops immediately once the physical dmu target is met.
     root_tol: float = 1e-4
-    # Primary seed/surrogate budget.  For a binary this bounds accepted AA
-    # samples before the separate Brent allowance below.  For N>2 it bounds
-    # surrogate iterations, not the total number of per-species AA solves;
-    # later guarded local/global refinements have their own bounded calls.
+    # New mixture evaluations for primary seeding and interpolation. Brent
+    # and guarded local refinement have separate evaluation budgets.
     root_maxfev: int = 20
     root_brent_maxiter: int = 16
     # Once a true binary sign-change bracket has been observed, allow this
@@ -1128,13 +1174,13 @@ class MixtureConfig(CitationMixin):
             raise ValueError("A mixture requires at least two species.")
         if self.species_parallel_jobs is None:
             self.species_parallel_jobs = len(species_list)
-        if float(self.rho_g_cc) <= 0.0:
+        if not 0.0 < float(self.rho_g_cc) < np.inf:
             raise ValueError("rho_g_cc must be positive.")
-        if float(self.temperature_ev) < 0.0:
+        if not 0.0 <= float(self.temperature_ev) < np.inf:
             raise ValueError("temperature_ev must be non-negative.")
-        if float(self.mu_e_tol) <= 0.0:
+        if not 0.0 < float(self.mu_e_tol) < np.inf:
             raise ValueError("mu_e_tol must be positive.")
-        if float(self.root_tol) <= 0.0:
+        if not 0.0 < float(self.root_tol) < np.inf:
             raise ValueError("root_tol must be positive.")
         if int(self.root_maxfev) < 4:
             raise ValueError("root_maxfev must be at least 4.")
@@ -1168,19 +1214,17 @@ class MixtureConfig(CitationMixin):
                 "AA controls such as n_points and cont_e_max directly in "
                 "aa_overrides."
             )
+        self.species_overrides = _canonical_species_overrides(
+            self.species_overrides, resolved_symbols
+        )
         for symbol, overrides in self.species_overrides.items():
-            if _symbol_key(symbol) not in resolved_symbols:
-                raise ValueError(
-                    f"species_overrides contains unknown species {symbol!r}; "
-                    f"expected one of {resolved_symbols}."
-                )
-            _validate_species_overrides(dict(overrides), label=f"Species {symbol}")
+            _validate_species_overrides(overrides, label=f"Species {symbol}")
 
         if self.volume_weights_init is not None:
             init = np.asarray(self.volume_weights_init, dtype=float)
             if init.shape != (len(species_list),):
                 raise ValueError("volume_weights_init must have one entry per species.")
-            if np.any(init <= 0.0):
+            if not np.isfinite(np.sum(init)) or np.any(init <= 0.0):
                 raise ValueError("volume_weights_init must be strictly positive.")
 
     @property
@@ -1416,6 +1460,8 @@ class _MixtureEvaluator:
         if cached is not None:
             return cached
 
+        started = perf_counter()
+        solves_before = self._species_result_cache_misses
         weights = _theta_to_weights(theta_arr)
         volumes = weights * self.vbar_bohr3 / self.x
         n_i_species = 1.0 / volumes
@@ -1768,6 +1814,8 @@ class _MixtureEvaluator:
         self._eval_counter += 1
         hist_row: dict[str, Any] = {
             "iter": int(self._eval_counter),
+            "elapsed_s": perf_counter() - started,
+            "species_solves": self._species_result_cache_misses - solves_before,
             "threshold_refine_generation": self._threshold_refine_generation,
             "theta_norm": float(np.linalg.norm(theta_arr)),
             "mu_span_ha": float(np.max(mu_values) - np.min(mu_values)),
@@ -1825,11 +1873,37 @@ class _MixtureEvaluator:
             or self.cfg.debug
             or self.cfg.verbose
         ):
+            # A converged SCF may still be excluded from the common-mu solve.
+            scf_flags = [
+                aa.get("stage2_converged", aa.get("converged"))
+                for aa in full_results
+            ]
+            n_converged = sum(bool(flag) for flag in scf_flags)
+            aa_status = f"{n_converged}/{len(scf_flags)}"
+            if any(flag is None for flag in scf_flags):
+                aa_status = "unknown"
             if not (self.cfg.debug or self.cfg.verbose):
+                if self._eval_counter == 1:
+                    print(
+                        f"  {'Trial':>5}  {'max|dmu| [Ha]':>13}  "
+                        f"{'AA converged':>12}  {'AA calls':>8}  {'Wall [s]':>8}"
+                    )
+                notes = []
+                for symbol, flag, (eligible, reasons) in zip(
+                    self.symbols, scf_flags, species_eligibility, strict=True
+                ):
+                    if flag is None:
+                        notes.append(f"SCF unknown={symbol}")
+                    if not eligible:
+                        reason = ", ".join(reasons).replace("_", " ")
+                        notes.append(f"excluded={symbol} ({reason})")
                 print(
-                    "[mixture] "
-                    f"iter={int(self._eval_counter):3d}  "
-                    f"max|dmu|={float(np.max(np.abs(residual))):.3e} Ha"
+                    f"  {self._eval_counter:5d}  "
+                    f"{float(np.max(np.abs(residual))):13.3e}  "
+                    f"{aa_status:>12}  {hist_row['species_solves']:8d}  "
+                    f"{hist_row['elapsed_s']:8.2f}"
+                    + "".join(f"  {note}" for note in notes),
+                    flush=True,
                 )
                 return record
             theta_txt = "[" + ", ".join(f"{float(val):.6f}" for val in theta_arr) + "]"
@@ -1846,6 +1920,7 @@ class _MixtureEvaluator:
             print(
                 "[mixture] "
                 f"iter={int(self._eval_counter)}  "
+                f"AA converged={aa_status}  "
                 f"theta={theta_txt}  "
                 f"theta_norm={float(np.linalg.norm(theta_arr)):.6f}  "
                 f"mu_span={float(np.max(mu_values) - np.min(mu_values)):.3e} Ha  "
@@ -1920,7 +1995,7 @@ class _MixtureEvaluator:
                     f"  {symbol}: "
                     f"stage1={bool(result_species.get('stage1_converged', False))} "
                     f"(iters={int(result_species.get('stage1_iters', 0))}, err={stage1_err:.3e})  "
-                    f"stage2={bool(result_species.get('stage2_converged', False))} "
+                    f"stage2={scf_flags[idx]} "
                     f"(iters={int(result_species.get('stage2_iters', 0))}, err={stage2_err:.3e})  "
                     f"Zbar={float(result_species.get('zbar', np.nan)):.6f}"
                     f"{cold_retry_txt}"
@@ -2022,6 +2097,12 @@ def solve_mixture_full_only(
     """
     evaluator = _MixtureEvaluator(cfg, species_init_cache=species_init_cache)
     try:
+        if cfg.show_progress or cfg.show_mu_progress or cfg.debug or cfg.verbose:
+            print(
+                "[mixture] Common chemical potential | "
+                f"reference={evaluator.symbols[-1]} | tolerance={cfg.mu_e_tol:.3e} Ha",
+                flush=True,
+            )
         explicit_init = None
         if cfg.volume_weights_init is not None:
             explicit_init = _normalize_positive_weights(np.asarray(cfg.volume_weights_init, dtype=float))
@@ -2038,22 +2119,28 @@ def solve_mixture_full_only(
         )
         seed_keys_seen = {tuple(np.round(np.asarray(seed, dtype=float), 10)) for seed in seed_weights}
         n_species = len(evaluator.elements)
-        if prefer_local_seeds:
+        is_binary = n_species == 2
+        if not is_binary:
+            # Two points per species suffice for an initial local slope. Try
+            # it before compressing or dilating a light species at wide seeds.
+            n_seed_target = min(len(seed_weights), 2)
+        elif prefer_local_seeds:
             n_seed_target = len(seed_weights)
         else:
-            n_seed_target = min(len(seed_weights), max(n_species + 1, 4))
+            n_seed_target = min(len(seed_weights), 4)
         species_samples: list[list[tuple[float, float, float]]] = [[] for _ in range(n_species)]
         best_residual_max = np.inf
         best_final = None
         tol = float(cfg.mu_e_tol)
         surrogate_iters = 0
+        table_newton_steps = 0
+        surrogate_points: set[tuple[int, tuple[float, ...]]] = set()
         seed_eval_count = 0
         root_method = "tabulated_mu_brentq"
         root_message = "Converged via tabulated mu(V) common-mu closure."
         bracket_found = False
         bracket_interval: tuple[float, float] | None = None
         reported_bracket_interval: tuple[float, float] | None = None
-        is_binary = len(evaluator.elements) == 2
         primary_root_maxfev = int(cfg.root_maxfev)
         observed_binary_points: list[tuple[float, float]] = []
         invalid_binary_points: list[tuple[float, float]] = []
@@ -2070,10 +2157,11 @@ def solve_mixture_full_only(
             def __init__(self, interval: tuple[float, float]) -> None:
                 self.interval = interval
 
+        class _LocalRepresentationChanged(Exception):
+            """Restart local refinement after a change of AA spectrum."""
+
         def _primary_method_budget_exhausted() -> bool:
-            if is_binary:
-                return int(len(evaluator.history)) >= int(primary_root_maxfev)
-            return int(surrogate_iters) >= int(primary_root_maxfev)
+            return len(evaluator.history) >= primary_root_maxfev
 
         def _update_observed_binary_bracket() -> None:
             nonlocal bracket_found, bracket_interval, reported_bracket_interval
@@ -2366,6 +2454,10 @@ def solve_mixture_full_only(
                 sample_generation = generation
             residual_try = np.asarray(record["mu_residual_ha"], dtype=float)
             residual_max = float(np.max(np.abs(residual_try)))
+            if not is_binary:
+                # The AA volumes are coupled, but each mu_i(V_i) sample is
+                # independent. Keep eligible siblings of a rejected AA solve.
+                _record_species_samples(species_samples, record)
             if not _record_species_results_are_converged(record):
                 # Failed inner-AA states are neither root candidates nor valid
                 # samples of mu_i(V_i).  Feeding one into the surrogate can
@@ -2384,7 +2476,8 @@ def solve_mixture_full_only(
                     if np.isfinite(theta_scalar) and np.isfinite(dmu_scalar):
                         invalid_binary_points.append((theta_scalar, dmu_scalar))
                 return np.inf
-            _record_species_samples(species_samples, record)
+            if is_binary:
+                _record_species_samples(species_samples, record)
             if is_binary and residual_try.size == 1:
                 theta_scalar = float(np.asarray(record["theta"], dtype=float).reshape(-1)[0])
                 dmu_scalar = float(residual_try[0])
@@ -2555,35 +2648,86 @@ def solve_mixture_full_only(
                     return True
             return attempted
 
-        def _run_surrogate_refine(max_iters: int) -> bool:
-            nonlocal surrogate_iters, best_residual_max
-            local_iters = 0
-            ran_refine = False
-            while best_residual_max > tol and local_iters < int(max_iters) and not _primary_method_budget_exhausted():
-                try:
-                    _, volumes_try = _surrogate_common_mu(
-                        species_samples,
-                        fractions=evaluator.x,
-                        vbar_bohr3=float(evaluator.vbar_bohr3),
-                        xtol=max(float(cfg.root_tol), 1.0e-8),
-                        rtol=max(float(cfg.root_tol), 1.0e-8),
-                    )
-                except RuntimeError:
-                    break
+        def _theta_from_local_tables() -> np.ndarray | None:
+            if is_binary or best_final is None:
+                return None
+            jacobian = _tabulated_theta_jacobian(
+                species_samples, best_final["weights"], best_final["volumes_bohr3"]
+            )
+            if jacobian is None:
+                return None
+            try:
+                step = np.linalg.solve(jacobian, -best_final["mu_residual_ha"])
+            except np.linalg.LinAlgError:
+                return None
+            scale = min(1.0, 0.20 / max(np.linalg.norm(step, ord=np.inf), 1.0e-12))
+            return best_final["theta"] + scale * step
 
-                surrogate_iters += 1
-                local_iters += 1
-                ran_refine = True
-                weights_try = _volumes_to_weights(
-                    volumes_try,
+        def _theta_from_surrogate() -> np.ndarray | None:
+            try:
+                _, volumes = _surrogate_common_mu(
+                    species_samples,
                     fractions=evaluator.x,
-                    vbar_bohr3=float(evaluator.vbar_bohr3),
+                    vbar_bohr3=evaluator.vbar_bohr3,
+                    xtol=min(float(cfg.root_tol), 0.1 * tol),
+                    rtol=4.0 * np.finfo(float).eps,
                 )
-                recovery_evaluations_before = seed_recovery_evaluations
-                _consider_primary(evaluator.evaluate(_weights_to_theta(weights_try)))
-                if bracket_found and seed_recovery_evaluations > recovery_evaluations_before:
+            except RuntimeError:
+                return None
+            weights = _volumes_to_weights(
+                volumes, fractions=evaluator.x, vbar_bohr3=evaluator.vbar_bohr3
+            )
+            return _weights_to_theta(weights)
+
+        def _run_surrogate_refine() -> None:
+            nonlocal surrogate_iters, table_newton_steps
+
+            def _fresh_key(theta: np.ndarray | None) -> tuple[float, ...] | None:
+                if theta is None or not np.all(np.isfinite(theta)):
+                    return None
+                key = tuple(np.round(theta, cfg.cache_round_digits))
+                if (
+                    key in evaluator.cache
+                    or (sample_generation, key) in surrogate_points
+                ):
+                    return None
+                return key
+
+            prefer_local_step = False
+            while (
+                best_residual_max > tol
+                and not (is_binary and bracket_found)
+                and not _primary_method_budget_exhausted()
+            ):
+                methods = (_theta_from_surrogate, _theta_from_local_tables)
+                if prefer_local_step:
+                    methods = methods[::-1]
+                for propose in methods:
+                    theta_try = propose()
+                    key = _fresh_key(theta_try)
+                    if theta_try is not None and key is not None:
+                        break
+                else:
                     break
-            return ran_refine
+                surrogate_points.add((sample_generation, key))
+                surrogate_iters += 1
+                use_local_tables = propose is _theta_from_local_tables
+                table_newton_steps += int(use_local_tables)
+                previous_best = best_residual_max
+                generation = sample_generation
+                _consider_primary(evaluator.evaluate(theta_try))
+                # Continue a productive model. If the measured residual stalls,
+                # try the other model with the new samples before reseeding.
+                stalled = (
+                    not is_binary
+                    and generation == sample_generation
+                    and best_residual_max >= max(tol, 0.98 * previous_best)
+                )
+                if stalled and (use_local_tables != prefer_local_step):
+                    break
+                prefer_local_step = (
+                    not use_local_tables if stalled else use_local_tables
+                )
 
         for seed in seed_weights[:n_seed_target]:
             if _primary_method_budget_exhausted():
@@ -2599,8 +2743,11 @@ def solve_mixture_full_only(
             and not _primary_method_budget_exhausted()
             and not (is_binary and bracket_found)
         ):
-            ran_refine = _run_surrogate_refine(int(primary_root_maxfev) - surrogate_iters)
-            if best_residual_max <= tol or ran_refine:
+            _run_surrogate_refine()
+            if (
+                best_residual_max <= tol or (is_binary and bracket_found)
+                or _primary_method_budget_exhausted()
+            ):
                 break
             if seed_cursor >= len(seed_weights):
                 break
@@ -2703,6 +2850,8 @@ def solve_mixture_full_only(
                 local_only=False,
             )
             for seed in global_seed_weights:
+                if _primary_method_budget_exhausted():
+                    break
                 seed_key = tuple(np.round(np.asarray(seed, dtype=float), 10))
                 if seed_key in seed_keys_seen:
                     continue
@@ -2711,9 +2860,9 @@ def solve_mixture_full_only(
                 residual_max = _consider(evaluator.evaluate(_weights_to_theta(seed)))
                 if residual_max <= tol:
                     break
-
-            if best_residual_max > tol:
-                _run_surrogate_refine(max(4, min(int(primary_root_maxfev), 8)))
+                _run_surrogate_refine()
+                if best_residual_max <= tol:
+                    break
 
         if best_residual_max > tol and best_final is not None and not is_binary:
             # A multicomponent least-squares solver can satisfy its numerical
@@ -2722,18 +2871,43 @@ def solve_mixture_full_only(
             # Easy mixtures pay no extra cost because this block is skipped as
             # soon as mu_e_tol is reached.  The evaluator caches every AA point
             # and supplies nearby converged potentials as continuation seeds.
-            for local_tol in _adaptive_local_root_tolerances(cfg.root_tol):
+            local_tolerances = _adaptive_local_root_tolerances(cfg.root_tol)
+            for local_tol in local_tolerances or (cfg.root_tol,):
+                if best_final is None:
+                    break
                 theta_center = np.asarray(best_final["theta"], dtype=float)
                 nfev_before = len(evaluator.history)
-                theta_refined = _local_theta_refine(
-                    evaluator,
-                    theta_init=theta_center,
-                    root_tol=float(local_tol),
-                    max_nfev=min(max(int(primary_root_maxfev), 8), 12),
-                    residual_tol=tol,
-                )
-                if theta_refined is not None:
-                    _consider(evaluator.evaluate(theta_refined))
+                local_generation = sample_generation
+
+                def _local_residual(theta: np.ndarray) -> np.ndarray:
+                    record = evaluator.evaluate(theta)
+                    residual_max = _consider(record)
+                    if sample_generation != local_generation:
+                        raise _LocalRepresentationChanged
+                    residual = np.asarray(record["mu_residual_ha"], dtype=float)
+                    if not np.isfinite(residual_max):
+                        return np.full_like(residual, np.nan)
+                    return residual
+
+                def _local_jacobian(theta: np.ndarray) -> np.ndarray | None:
+                    weights = _theta_to_weights(theta)
+                    volumes = weights * evaluator.vbar_bohr3 / evaluator.x
+                    return _tabulated_theta_jacobian(
+                        species_samples, weights, volumes
+                    )
+
+                try:
+                    _local_theta_refine(
+                        evaluator,
+                        theta_init=theta_center,
+                        root_tol=float(local_tol),
+                        max_nfev=max(2 * n_species + 1, min(primary_root_maxfev, 12)),
+                        residual_tol=tol,
+                        evaluate_residual=_local_residual,
+                        jacobian=_local_jacobian,
+                    )
+                except _LocalRepresentationChanged:
+                    pass
                 local_refinement_tolerances.append(float(local_tol))
                 local_refinement_nfev.append(
                     int(len(evaluator.history) - nfev_before)
@@ -2746,6 +2920,15 @@ def solve_mixture_full_only(
                         "reached the requested common-mu residual tolerance."
                     )
                     break
+        if (
+            best_residual_max <= tol
+            and table_newton_steps
+            and root_method == "tabulated_mu_brentq"
+        ):
+            root_method = "tabulated_mu_with_local_steps"
+            root_message = (
+                "Converged using per-species mu(V) tables and bounded local steps."
+            )
         if best_final is None:
             raise RuntimeError(
                 "Multicomponent common-mu solve did not produce any candidate for which "
@@ -2956,6 +3139,7 @@ def solve_mixture_full_only(
                 "root_method": str(root_method),
                 "root_n_seed_evals": int(seed_eval_count),
                 "root_n_refine": int(surrogate_iters),
+                "root_n_table_newton_steps": int(table_newton_steps),
                 "root_local_refinement_tolerances": list(
                     local_refinement_tolerances
                 ),
@@ -3004,21 +3188,33 @@ def solve_mixture_full_only(
 
 
 def _mixture_full_only_payload(cfg: MixtureConfig) -> dict[str, Any]:
-    """
-    Resolve the full-only mixture closure with one fixed AA setup.
-
-    Parameters
-    ----------
-    cfg
-        Mixture configuration describing the species list and one shared AA
-        configuration.
-
-    Returns
-    -------
-    dict
-        Converged full-only mixture result.
-    """
-    return solve_mixture_full_only(cfg)
+    """Resolve and report the full AA states before running any external SCF."""
+    result = solve_mixture_full_only(cfg)
+    report_full = cfg.show_progress or cfg.debug or cfg.verbose
+    if report_full or cfg.show_mu_progress:
+        meta = result["meta"]
+        status = "Converged" if meta["root_success"] else "Unconverged"
+        print(
+            f"[mixture] {status} | mu_e={result['mu_common_ha']:.8f} Ha | "
+            f"max|dmu|={meta['mu_residual_max_ha']:.3e} Ha"
+        )
+    if report_full:
+        print("\n[electronic] Full")
+        for species in result["species"]:
+            full = species["result"]
+            if "zbar_ws" in full:
+                ionization = f"Zbar_WS={full['zbar_ws']:.6f}"
+            elif "zstar" in full:
+                ionization = f"Zstar={full['zstar']:.6f}"
+            else:
+                ionization = f"Zbar={float(full.get('zbar', np.nan)):.6f}"
+            print(
+                f"  {species['element']} (Z={species['Z']}) | "
+                f"R_WS={species['r_ws_bohr']:.6f} a0 | {ionization}"
+            )
+            _print_full_spectrum(full, indent="    ")
+            print("  " + "=" * 60)
+    return result
 
 
 def solve_mixture_full(cfg: MixtureConfig) -> dict[str, Any]:
@@ -3095,11 +3291,12 @@ def _final_species_config(
         "r_ws_override_bohr": float(r_ws_bohr),
         "n_i_override_bohr3": float(n_i_bohr3),
         "show_scf_progress": bool(cfg.debug or cfg.verbose),
-        "show_summary": bool(cfg.show_progress),
         "debug": bool(cfg.debug or cfg.verbose),
         "verbose": bool(cfg.verbose),
         **cfg.aa_overrides,
         **extra_overrides,
+        # The parent prints ordered spectra from the accepted full AA states.
+        "show_summary": False,
     }
     # Preserve a root-stage threshold recovery in the final full+external
     # rerun.  Returning to ``auto`` here would simply recreate the oscillatory
@@ -3226,6 +3423,12 @@ def solve_mixture_full_then_ext(cfg: MixtureConfig) -> dict[str, Any]:
     mixture_full = _mixture_full_only_payload(cfg)
 
     run_mode = str(cfg.final_run_mode).strip().lower()
+    report_external = run_mode != "full" and (
+        cfg.show_progress or cfg.debug or cfg.verbose
+    )
+    if report_external:
+        print("\n[external] Fixed-mu screening", flush=True)
+        external_started = perf_counter()
     if run_mode == "full":
         final_results = [dict(sp["result"]) for sp in mixture_full["species"]]
     else:
@@ -3296,6 +3499,13 @@ def solve_mixture_full_then_ext(cfg: MixtureConfig) -> dict[str, Any]:
         all(eligible for eligible, _ in final_eligibility)
         and final_mu_root_success
     )
+    if report_external:
+        reused = sum(bool(result.get("full_result_reused")) for result in final_results)
+        status = "Converged" if final_electronic_eligible else "Unqualified"
+        print(
+            f"[external] {status} | full AA reused={reused}/{len(final_results)} | "
+            f"Wall={perf_counter() - external_started:.2f} s"
+        )
 
     final_species: list[dict[str, Any]] = []
     for sp, final_result in zip(mixture_full["species"], final_results, strict=True):

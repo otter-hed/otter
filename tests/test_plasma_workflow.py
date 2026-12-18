@@ -12,6 +12,11 @@ import pytest
 import otter.workflows as wf
 
 
+def _screening_profile(r, charge):
+    profile = np.exp(-r)
+    return profile * (charge / wf.radial_charge_trapezoid(r, profile))
+
+
 def test_parse_formula_composition_aggregates_repeated_symbols() -> None:
     """Structural formulas should collapse to one distinct-species composition."""
     symbols, counts = wf.parse_formula_composition("CH3COOH")
@@ -232,7 +237,7 @@ def test_solve_plasma_workflow_dispatches_multicomponent_electronic() -> None:
                     "count": 1.0,
                     "x": 1.0 / 3.0,
                     "volume_bohr3": 18.0,
-                    "r_ws_bohr": 1.62,
+                    "r_ws_bohr": np.cbrt(3.0 * 18.0 / (4.0 * np.pi)),
                     "mu_ha": 0.5,
                     "result": {
                         "r": np.linspace(0.1, 4.0, 16),
@@ -246,7 +251,7 @@ def test_solve_plasma_workflow_dispatches_multicomponent_electronic() -> None:
                     "count": 2.0,
                     "x": 2.0 / 3.0,
                     "volume_bohr3": 9.0,
-                    "r_ws_bohr": 1.29,
+                    "r_ws_bohr": np.cbrt(3.0 * 9.0 / (4.0 * np.pi)),
                     "mu_ha": 0.5,
                     "result": {
                         "r": np.linspace(0.1, 4.0, 16),
@@ -653,12 +658,12 @@ def test_solve_plasma_workflow_runs_multicomponent_ion_structure_when_ti_is_give
                     "count": 1.0,
                     "x": 1.0 / 3.0,
                     "volume_bohr3": 18.0,
-                    "r_ws_bohr": 1.62,
+                    "r_ws_bohr": np.cbrt(3.0 * 18.0 / (4.0 * np.pi)),
                     "mu_ha": 0.5,
                     "result": {
                         "r": r,
                         "n_ion": np.zeros_like(r),
-                        "n_scr": np.exp(-r),
+                        "n_scr": _screening_profile(r, 4),
                         "zbar": 4.0,
                         "zbar_partition": 4.0,
                         "mu": 0.5,
@@ -670,12 +675,12 @@ def test_solve_plasma_workflow_runs_multicomponent_ion_structure_when_ti_is_give
                     "count": 2.0,
                     "x": 2.0 / 3.0,
                     "volume_bohr3": 9.0,
-                    "r_ws_bohr": 1.29,
+                    "r_ws_bohr": np.cbrt(3.0 * 9.0 / (4.0 * np.pi)),
                     "mu_ha": 0.5,
                     "result": {
                         "r": r,
                         "n_ion": np.zeros_like(r),
-                        "n_scr": 0.5 * np.exp(-r),
+                        "n_scr": _screening_profile(r, 1),
                         "zbar": 1.0,
                         "zbar_partition": 1.0,
                         "mu": 0.5,
@@ -718,7 +723,7 @@ def test_solve_plasma_workflow_runs_multicomponent_ion_structure_when_ti_is_give
             h_r,
             c_r,
             [1.0e-3, 1.0e-5],
-            [{"potential_scale": 1.0, "res_final": 1.0e-5}],
+            [{"potential_scale": 1.0, "res_final": 1.0e-8, "converged": True}],
         )
 
     try:
@@ -786,12 +791,12 @@ def test_continue_plasma_workflow_from_electronic_result_reuses_saved_electronic
                 "count": 1.0,
                 "x": 1.0 / 3.0,
                 "volume_bohr3": 18.0,
-                "r_ws_bohr": 1.62,
+                "r_ws_bohr": np.cbrt(3.0 * 18.0 / (4.0 * np.pi)),
                 "mu_ha": 0.5,
                 "result": {
                     "r": np.linspace(0.1, 4.0, 16),
                     "n_ion": np.zeros(16),
-                    "n_scr": np.exp(-np.linspace(0.1, 4.0, 16)),
+                    "n_scr": _screening_profile(np.linspace(0.1, 4.0, 16), 4),
                     "zbar": 4.0,
                     "zbar_partition": 4.0,
                     "mu": 0.5,
@@ -803,12 +808,12 @@ def test_continue_plasma_workflow_from_electronic_result_reuses_saved_electronic
                 "count": 2.0,
                 "x": 2.0 / 3.0,
                 "volume_bohr3": 9.0,
-                "r_ws_bohr": 1.29,
+                "r_ws_bohr": np.cbrt(3.0 * 9.0 / (4.0 * np.pi)),
                 "mu_ha": 0.5,
                 "result": {
                     "r": np.linspace(0.1, 4.0, 16),
                     "n_ion": np.zeros(16),
-                    "n_scr": 0.5 * np.exp(-np.linspace(0.1, 4.0, 16)),
+                    "n_scr": _screening_profile(np.linspace(0.1, 4.0, 16), 1),
                     "zbar": 1.0,
                     "zbar_partition": 1.0,
                     "mu": 0.5,
@@ -851,7 +856,7 @@ def test_continue_plasma_workflow_from_electronic_result_reuses_saved_electronic
             h_r,
             c_r,
             [1.0e-3, 1.0e-5],
-            [{"potential_scale": 1.0, "res_final": 1.0e-5}],
+            [{"potential_scale": 1.0, "res_final": 1.0e-8, "converged": True}],
         )
 
     try:
@@ -893,11 +898,11 @@ def test_prepared_multicomponent_qoz_is_reused_across_ion_temperatures() -> None
                 "Z": 6,
                 "x": 1.0 / 3.0,
                 "volume_bohr3": 18.0,
-                "r_ws_bohr": 1.62,
+                "r_ws_bohr": np.cbrt(3.0 * 18.0 / (4.0 * np.pi)),
                 "result": {
                     "r": r_native,
                     "n_ion": np.zeros_like(r_native),
-                    "n_scr": np.exp(-r_native),
+                    "n_scr": _screening_profile(r_native, 4),
                     "zbar": 4.0,
                     "zbar_partition": 4.0,
                     "mu": 0.5,
@@ -908,11 +913,11 @@ def test_prepared_multicomponent_qoz_is_reused_across_ion_temperatures() -> None
                 "Z": 1,
                 "x": 2.0 / 3.0,
                 "volume_bohr3": 9.0,
-                "r_ws_bohr": 1.29,
+                "r_ws_bohr": np.cbrt(3.0 * 9.0 / (4.0 * np.pi)),
                 "result": {
                     "r": r_native,
                     "n_ion": np.zeros_like(r_native),
-                    "n_scr": 0.5 * np.exp(-r_native),
+                    "n_scr": _screening_profile(r_native, 1),
                     "zbar": 1.0,
                     "zbar_partition": 1.0,
                     "mu": 0.5,
@@ -1020,3 +1025,14 @@ if __name__ == "__main__":
     test_solve_plasma_workflow_runs_one_component_ion_structure_when_ti_is_given()
     test_solve_plasma_workflow_runs_multicomponent_ion_structure_when_ti_is_given()
     test_continue_plasma_workflow_from_electronic_result_reuses_saved_electronic_payload()
+
+
+@pytest.mark.parametrize("composition", [
+    {"formula": "CH2", "counts": [1., 10.]},
+    {"formula": "CH2", "number_fraction": [0.1, 0.9]},
+    {"elements": ["C", "H"], "number_fraction": [np.nan, 1.]},
+    {"elements": ["C", "H"], "counts": [1., np.inf]},
+])
+def test_rejects_ambiguous_or_nonfinite_compositions(composition):
+    with pytest.raises(ValueError):
+        wf.PlasmaWorkflowConfig(temperature_ev=10., rho_g_cc=1., **composition)

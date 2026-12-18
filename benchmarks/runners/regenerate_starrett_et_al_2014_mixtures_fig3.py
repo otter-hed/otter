@@ -38,6 +38,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from otter.io.files import sha256_file as _sha256
+from otter.ionic.validation import validated_mixture
 from otter.electronic.full_external import FullExternalConfig
 from otter import PlasmaWorkflowConfig, solve_plasma_workflow  # noqa: E402
 from otter.numerics.constants import KELVIN_TO_EV  # noqa: E402
@@ -179,32 +180,15 @@ def _strict_diagnostics(
     workflow: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Reject any common-mu, AA, external-AA, or HNC best-effort result."""
-    if str(workflow["electronic"]["kind"]) != "mixture":
-        raise RuntimeError("Figure 3 producer requires a C-H mixture payload.")
-    electronic = dict(workflow["electronic"]["result"])
-    meta = dict(electronic.get("meta", {}))
-    if not bool(meta.get("root_success", False)):
-        raise RuntimeError("Common-mu root did not converge.")
-    if float(meta.get("mu_residual_max_ha", np.inf)) > MU_E_TOL_HA:
-        raise RuntimeError("Common-mu residual exceeds the configured tolerance.")
-    if not bool(meta.get("final_mu_root_success", False)):
-        raise RuntimeError("Final full+external rerun lost common-mu closure.")
-    if float(meta.get("final_mu_residual_max_ha", np.inf)) > MU_E_TOL_HA:
-        raise RuntimeError("Final common-mu residual exceeds tolerance.")
-
-    species = [dict(entry) for entry in electronic["species"]]
-    if [str(entry["element"]) for entry in species] != ["C", "H"]:
-        raise RuntimeError("Unexpected species order in mixture result.")
+    electronic, ion = validated_mixture(
+        workflow, species_symbols=("C", "H"), mu_e_tol_ha=MU_E_TOL_HA,
+        hnc_tol=float(workflow["configuration"]["hnc_tol"]),
+        hnc_closure_tol=HNC_CLOSURE_TRANSFORM_TOL,
+    )
+    species = electronic["species"]
     for entry in species:
-        result = dict(entry["result"])
-        symbol = str(entry["element"])
-        if not bool(result.get("stage2_converged", False)):
-            raise RuntimeError(f"{symbol} full AA stage 2 did not converge.")
-        if str(result.get("threshold_state_status", "")).lower() == "unresolved":
-            raise RuntimeError(f"{symbol} has an unresolved threshold state.")
-        ext_status = dict(result.get("ext_status", {}))
-        if not bool(ext_status.get("converged", False)):
-            raise RuntimeError(f"{symbol} external fixed-mu AA did not converge.")
+        symbol = entry["element"]
+        result = entry["result"]
         full_tail = dict(result.get("n_full_tail_meta", {}))
         ext_tail = dict(result.get("n_ext_tail_meta", {}))
         if not bool(full_tail.get("applied", False)):
@@ -212,14 +196,7 @@ def _strict_diagnostics(
         if not bool(ext_tail.get("applied", False)):
             raise RuntimeError(f"{symbol} external-density B3 tail was not applied.")
 
-    ion = dict(workflow["ion"])
-    if not bool(ion.get("hnc_converged", False)):
-        raise RuntimeError("Multicomponent HNC did not reach its full-scale root.")
-    if float(ion.get("hnc_output_residual", np.inf)) > float(workflow["configuration"]["hnc_tol"]):
-        raise RuntimeError("HNC residual exceeds the configured tolerance.")
-    if float(ion.get("closure_transform_max_abs", np.inf)) > HNC_CLOSURE_TRANSFORM_TOL:
-        raise RuntimeError("The finite-grid g/S closure mismatch is too large.")
-    if float(ion.get("hnc_s_min", -np.inf)) <= 0.0:
+    if not 0.0 < float(ion.get("hnc_s_min", -np.inf)) < np.inf:
         raise RuntimeError("The converged S matrix is not positive definite.")
     return electronic, ion, species
 

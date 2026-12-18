@@ -150,7 +150,9 @@ def test_multicomponent_ionic_response_and_pair_axes(monkeypatch, symbols):
     for entry in payload["species"]:
         aa = entry["result"]
         aa["n_ion"] = np.zeros_like(aa["r"])
-        aa["n_scr"] = np.exp(-aa["r"])
+        profile = np.exp(-aa["r"])
+        charge = wf.radial_charge_trapezoid(aa["r"], profile)
+        aa["n_scr"] = profile * (aa["zbar_partition"] / charge)
         aa["zbar"] = aa["zbar_partition"]
         entry["Z"] = wf.element_info(entry["element"]).z
         entry["volume_bohr3"] = 4.0 * np.pi * entry["r_ws_bohr"]**3 / 3.0

@@ -1492,6 +1492,7 @@ def test_full_external_can_reuse_a_converged_full_result(
         FullExternalConfig(**common, run_mode="full", ext_scf_enabled=False)
     )
     calls_after_root = full_calls
+    assert full["meta"]["bound_solver"] == "numerov-bw-regular"
     assert full["scf_convergence_steps"] == 3
     expected = {key: full[key].copy() for key in (
         "bound_energy_ha", "bound_wavefunction_r", "bound_fd", "bound_occ_deg_fd",

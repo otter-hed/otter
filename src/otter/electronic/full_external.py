@@ -73,7 +73,19 @@ from otter.literature import CitationMixin, citation_keys_for_xc_model
 from otter.electronic.solvers.bound import solve_bound_states_sparse_numerov
 
 
-_BOUND_SOLVER = "numerov-bw-regular-v3"
+_BOUND_SOLVER = "numerov-bw-regular"
+
+
+def _normalize_electronic_model(value: str) -> str:
+    """Return the common orbital or Thomas-Fermi backend identifier."""
+    key = str(value).strip().lower().replace("-", "_")
+    if key in {"ks", "ks_aa", "quantum"}:
+        return "qm"
+    if key in {"thomas_fermi", "thomasfermi"}:
+        return "tf"
+    if key not in {"qm", "tf"}:
+        raise ValueError("electronic_model must be 'qm' or 'tf'.")
+    return key
 
 
 def _normalize_b3_model(model: str, field_name: str) -> str:
@@ -1319,13 +1331,7 @@ class FullExternalConfig(CitationMixin):
         numerical radius and B3 handoff radii are inferred from density unless
         the user overrides them explicitly.
         """
-        electronic_model = str(self.electronic_model).strip().lower().replace("-", "_")
-        if electronic_model in {"ks", "ks_aa", "quantum"}:
-            electronic_model = "qm"
-        elif electronic_model in {"thomas_fermi", "thomasfermi"}:
-            electronic_model = "tf"
-        if electronic_model not in {"qm", "tf"}:
-            raise ValueError("electronic_model must be 'qm' or 'tf'.")
+        electronic_model = _normalize_electronic_model(self.electronic_model)
         self.electronic_model = electronic_model
         if not isinstance(self.bound_auto_expand, (bool, np.bool_)):
             raise ValueError("bound_auto_expand must be a boolean.")
@@ -3613,6 +3619,7 @@ def _print_bound_levels(
     l_values: np.ndarray,
     *,
     energy_cut: float,
+    indent: str = "",
 ) -> None:
     """Print physical spectroscopic labels, energies, and FD occupations."""
     e_mat = np.asarray(energies, dtype=float)
@@ -3643,30 +3650,34 @@ def _print_bound_levels(
             )
     rows.sort(key=lambda item: (item[0], item[1]))
 
-    print("\nBound levels")
+    heading = indent or "\n"
     if not rows:
-        print("  none")
+        print(f"{heading}Bound levels: none")
         return
-    print("  level |     E [Ha] |      f_FD")
-    print("  ------+------------+----------")
+    print(f"{heading}Bound levels")
+    print(f"{indent}  level |     E [Ha] |      f_FD")
+    print(f"{indent}  ------+------------+----------")
     for _, _, label, energy, occupation in rows:
-        print(f"  {label:>5s} | {energy:10.5f} | {occupation:9.5f}")
+        print(f"{indent}  {label:>5s} | {energy:10.5f} | {occupation:9.5f}")
 
 
-def _print_resonance_peaks(peaks: list[dict[str, Any]] | None, undersampled=()) -> None:
+def _print_resonance_peaks(
+    peaks: list[dict[str, Any]] | None, undersampled=(), *, indent: str = ""
+) -> None:
     """Report WS DOS peak energies and widths for the final full potential."""
+    heading = indent or "\n"
     if peaks is None:
-        print("\nFull continuum resonances: unavailable")
+        print(f"{heading}Full continuum resonances: unavailable")
         return
     detail = ""
     if undersampled:
         channels = ", ".join(str(ell) for ell in undersampled)
         detail = f", insufficient sampling for l = {channels}"
-    print(f"\nFull continuum resonances ({len(peaks)} detected{detail})")
+    print(f"{heading}Full continuum resonances ({len(peaks)} detected{detail})")
     if not peaks:
         return
-    print(f"  {'l':<7} | {'E_peak [Ha]':>12} | {'FWHM [Ha]':>12}")
-    print("  --------+--------------+-------------")
+    print(f"{indent}  {'l':<7} | {'E_peak [Ha]':>12} | {'FWHM [Ha]':>12}")
+    print(f"{indent}  --------+--------------+-------------")
     for peak in peaks:
         ell = int(peak["l"])
         channel = (f"{ell} ({_ORBITAL_LETTERS[ell]})"
@@ -3674,7 +3685,25 @@ def _print_resonance_peaks(peaks: list[dict[str, Any]] | None, undersampled=()) 
         position, width = peak["peak_ha"], peak["fwhm_ha"]
         energy_text = "unresolved" if position is None else f"{position:.6g}"
         width_text = "unresolved" if width is None else f"{width:.6g}"
-        print(f"  {channel:<7} | {energy_text:>12} | {width_text:>12}")
+        print(f"{indent}  {channel:<7} | {energy_text:>12} | {width_text:>12}")
+
+
+def _print_full_spectrum(result: dict[str, Any], *, indent: str = "") -> None:
+    """Print the spectrum of the supplied full AA state."""
+    if result.get("meta", {}).get("electronic_model", "qm") != "qm":
+        return
+    _print_bound_levels(
+        result.get("bound_energy_ha", np.empty((0, 0))),
+        result.get("bound_fd", np.empty((0, 0))),
+        result.get("bound_l_list", []),
+        energy_cut=float(result.get("bound_energy_cut_ha", 0.0)),
+        indent=indent,
+    )
+    _print_resonance_peaks(
+        result.get("full_resonance_peaks"),
+        result.get("full_resonance_undersampled_l"),
+        indent=indent,
+    )
 
 
 def _external_fixed_mu_scf(
@@ -5101,7 +5130,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         _, ext_params = _split_continuum_params_for_full_ext(cont_ext)
         ext_params["r_ws"] = float(full["r_ws"])
         if scf_report:
-            print("[AA/external SCF]")
+            print(f"[AA/external SCF] {symbol}")
             if not debug:
                 print("  iter |       d_n |       d_v")
         ext_start = None
@@ -5622,6 +5651,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
 
     meta = {
         "element": symbol,
+        "electronic_model": cfg.electronic_model,
         "citation_keys": citation_keys,
         "Z": int(z_nuc),
         "atomic_mass": atomic_weight,
@@ -6185,24 +6215,14 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
     result["meta"]["runtime_s"] = float(elapsed)
     if report:
         print(
-            "[AA] "
+            f"[AA] {symbol} | "
             f"converged={bool(result.get('converged', False))} | "
             f"mu={float(result.get('mu', np.nan)):.8f} Ha | "
             f"Zbar={float(result.get('zbar', np.nan)):.8f} | "
             f"time={elapsed:.3f} s"
         )
-        l_vals = np.asarray(result.get("bound_l_list", []), dtype=int)
-        _print_bound_levels(
-            np.asarray(result.get("bound_energy_ha", np.empty((0, 0))), dtype=float),
-            np.asarray(result.get("bound_fd", np.empty((0, 0))), dtype=float),
-            l_vals,
-            energy_cut=float(energy_cut),
-        )
-        if cfg.electronic_model == "qm":
-            _print_resonance_peaks(
-                result.get("full_resonance_peaks"),
-                result.get("full_resonance_undersampled_l"),
-            )
+        if cfg.show_summary or reusable_full is None:
+            _print_full_spectrum(result)
         if bool(result.get("bound_basis_saturated", False)):
             radial = np.asarray(
                 result.get("bound_basis_radial_saturated_l", []), dtype=int

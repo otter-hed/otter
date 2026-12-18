@@ -1896,6 +1896,7 @@ def hnc_solver_multicomponent_continuation(
     min_scale_step: float = 2.0e-3,
     max_stage_attempts: int = 32,
     require_converged: bool = False,
+    closure_transform_tol: float | None = None,
     fallback_mixing_scheme: str | None = None,
     **kwargs,
 ) -> tuple[
@@ -1913,6 +1914,9 @@ def hnc_solver_multicomponent_continuation(
     ----------
     r, k, v_ij_r, transform, n_i, temperature_ha
         Same physical inputs as `hnc_solver_multicomponent`.
+    closure_transform_tol
+        Absolute limit on the dimensionless g/S transform mismatch at each stage.
+        Defaults to max(10 * tol, 1e-6).
     potential_scales
         Monotone sequence of positive scale factors applied to `v_ij_r`.
         Each stage warm-starts the next one with the previous nodal term.
@@ -1951,7 +1955,7 @@ def hnc_solver_multicomponent_continuation(
     scales = tuple(float(val) for val in potential_scales)
     if len(scales) == 0:
         raise ValueError("potential_scales must contain at least one stage.")
-    if any(val <= 0.0 for val in scales):
+    if any(not 0.0 < val < np.inf for val in scales):
         raise ValueError("potential_scales must be strictly positive.")
     if any(right <= left for left, right in zip(scales[:-1], scales[1:])):
         raise ValueError("potential_scales must be strictly increasing.")
@@ -1963,6 +1967,12 @@ def hnc_solver_multicomponent_continuation(
     local_kwargs = dict(kwargs)
     max_iter_local = int(local_kwargs.pop("max_iter", 400))
     tol_local = float(local_kwargs.get("tol", 1.0e-5))
+    closure_tol = (
+        max(10.0 * tol_local, 1.0e-6)
+        if closure_transform_tol is None else float(closure_transform_tol)
+    )
+    if not 0.0 < closure_tol < np.inf:
+        raise ValueError("closure_transform_tol must be finite and positive.")
     if stage_max_iter is not None:
         max_iter_local = int(stage_max_iter)
     if newton_max_iter is not None and int(newton_max_iter) < 2:
@@ -2046,7 +2056,7 @@ def hnc_solver_multicomponent_continuation(
                 and residual <= tol_local
                 and raw_psd
                 and np.isfinite(closure_max)
-                and closure_max <= max(10.0 * tol_local, 1.0e-6)
+                and closure_max <= closure_tol
             )
             return {
                 "stage_index": float(attempt - 1),
@@ -2062,6 +2072,7 @@ def hnc_solver_multicomponent_continuation(
                 "max_mode_channel": instability_channel,
                 "oz_denominator_min_eig": float(np.min(a_eig)),
                 "closure_transform_max_abs": closure_max,
+                "closure_transform_tol": closure_tol,
                 "raw_oz_positive": raw_psd,
                 "converged": converged,
                 "mixing_scheme": active_scheme,
@@ -2128,7 +2139,8 @@ def hnc_solver_multicomponent_continuation(
             f"{last_accepted_scale:.6f}, residual={float(meta['res_final']):.3e}, "
             f"min eig[I-sqrt(D) C sqrt(D)]="
             f"{float(meta['oz_denominator_min_eig']):.3e}, "
-            f"closure mismatch={float(meta['closure_transform_max_abs']):.3e}. "
+            f"closure mismatch={float(meta['closure_transform_max_abs']):.3e} "
+            f"(limit={closure_tol:.3e}). "
             f"Largest failed-stage S mode is {str(meta['max_mode_channel'])} at "
             f"k={float(meta['reported_s_max_k']):.6f} Bohr^-1 with "
             f"lambda_max={float(meta['reported_s_max_eig']):.3e}."

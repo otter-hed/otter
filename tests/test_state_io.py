@@ -105,7 +105,7 @@ def _synthetic_workflow(n_species: int = 1) -> dict:
             "element": symbol,
             "Z": element(symbol).z,
             "r": r,
-            "r_ws": 2.0 - 0.2 * idx,
+            "r_ws": np.cbrt(3.0 / (4.0 * np.pi * (0.05 + 0.01 * idx))),
             "mu": 0.2,
             "n_i": 0.05 + 0.01 * idx,
             "n0": 0.1 + 0.02 * idx,
@@ -154,7 +154,7 @@ def _synthetic_workflow(n_species: int = 1) -> dict:
                 "Z": result["Z"],
                 "count": counts[idx],
                 "x": counts[idx] / sum(counts),
-                "volume_bohr3": 20.0 - idx,
+                "volume_bohr3": 1.0 / result["n_i"],
                 "r_ws_bohr": result["r_ws"],
                 "mu_ha": result["mu"],
                 "result": result,
@@ -339,6 +339,9 @@ def test_legacy_zstar_uses_aa_metadata_density_not_bulk_partial_density():
         aa.pop("n_i", None)
         aa.pop("n_i_bohr3", None)
         aa.setdefault("meta", {})["n_i_bohr3"] = 0.3 + index * 0.1
+        volume = 1.0 / aa["meta"]["n_i_bohr3"]
+        entry["volume_bohr3"] = volume
+        entry["r_ws_bohr"] = aa["r_ws"] = np.cbrt(3.0 * volume / (4.0 * np.pi))
         aa["meta"]["Z"] = aa.pop("Z")
         entry.pop("Z", None)
     arrays = build_state_arrays(workflow, options=StateExportOptions(profile="electronic_summary"))
@@ -800,3 +803,18 @@ def test_single_species_rayleigh_weight_on_a_common_grid():
         rayleigh_weight(f, q[:, None], sii)
     with pytest.raises(ValueError, match="finite"):
         rayleigh_weight(f, q, [1., 1., np.nan])
+
+
+def test_export_and_reload_reject_species_axis_corruption():
+    workflow = _synthetic_workflow(3)
+    arrays = build_state_arrays(workflow)
+    workflow["species_symbols"] = ["O", "C", "H"]
+    with pytest.raises(ValueError, match="species order"):
+        build_state_arrays(workflow)
+    with pytest.raises(ValueError, match="nuclear charges"):
+        validate_state_arrays({**arrays, "species_symbols": np.array(["O", "C", "H"])})
+    with pytest.raises(ValueError, match="species_0_nuclear_charge"):
+        validate_state_arrays({**arrays, "species_0_nuclear_charge": np.asarray(8.)})
+    with pytest.raises(ValueError, match="fractions do not match counts"):
+        validate_state_arrays({**arrays, "species_number_fraction":
+                               np.roll(arrays["species_number_fraction"], 1)})

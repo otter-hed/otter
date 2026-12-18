@@ -5,6 +5,19 @@ have not yet been released are collected under “Unreleased”.
 
 ## Unreleased
 
+- Solve the mixture common chemical potential with a table of converged
+  average-atom states. Reuse the accepted full states for the external
+  calculation and group full spectra by element in the terminal.
+- Check species identity, cell volumes, native screening charges and the
+  common chemical potential when resuming mixtures. Enforce the requested
+  mixture and HNC tolerances and require full potential strength for
+  production mixture results.
+- Keep midpoint refinement for converged resonance integrals. At its depth
+  limit, allow one extra split at a discrete matching-window boundary and
+  require both subintervals to meet the original error tolerance.
+- Require the bound solver identifier `numerov-bw-regular` for direct
+  reuse of QM full states. Recompute older states or pass their potential
+  using `v_full_init`.
 - Correct the radial weighting and inner boundary in the average-atom
   Numerov solver. Bound energies, continuum amplitudes, scattering phases
   and self-consistent densities can change. Recompute cached continuum

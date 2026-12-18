@@ -44,7 +44,33 @@ def test_mixture_defaults_to_one_parallel_worker_per_species() -> None:
     assert cfg.species_parallel_jobs == 2
 
 
-def test_unconverged_species_result_is_not_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("stage1_steps, location", [
+    (0, "Neutral SCF final refresh"),
+    (1, "Neutral SCF iteration 1"),
+])
+def test_resonance_failure_reports_species_radius_and_scf_step(
+    monkeypatch, stage1_steps, location
+):
+    from otter.electronic import ks_dft
+    from otter.electronic.continuum.scattering import ResonanceQuadratureError
+
+    def reject(*args, **kwargs):
+        raise ResonanceQuadratureError("unresolved peak panel")
+
+    monkeypatch.setattr(ks_dft, "continuum_density_scattering_adaptive", reject)
+    cfg = mixmod.FullExternalConfig(
+        element=8, temperature_ev=10.0, rho_g_cc=2.3, run_mode="full",
+        r_ws_override_bohr=2.615, initial_potential="coulomb",
+        scf_resonance_retry_tf=False, stage1_max_iter=stage1_steps, n_points=128,
+    )
+    with pytest.raises(ResonanceQuadratureError, match="unresolved peak") as raised:
+        mixmod._solve_species_from_config(cfg)
+    notes = "\n".join(raised.value.__notes__)
+    assert location in notes
+    assert "O, R_WS=2.615 Bohr" in notes
+
+
+def test_unconverged_species_result_is_not_cached(monkeypatch, capsys) -> None:
     """An exact-theta revisit should retry a failed species AA solve."""
     calls = {"H": 0, "C": 0}
 
@@ -61,6 +87,7 @@ def test_unconverged_species_result_is_not_cached(monkeypatch: pytest.MonkeyPatc
     cfg = MixtureConfig(
         species=["H", "C"], counts=[1.0, 1.0], temperature_ev=10.0,
         rho_g_cc=1.0, species_parallel_jobs=1, save_data=False,
+        show_mu_progress=True,
     )
     evaluator = mixmod._MixtureEvaluator(cfg)
     theta = np.asarray([0.0], dtype=float)
@@ -73,10 +100,17 @@ def test_unconverged_species_result_is_not_cached(monkeypatch: pytest.MonkeyPatc
     assert not mixmod._record_species_results_are_converged(first)
     assert mixmod._record_species_results_are_converged(second)
     assert calls == {"H": 2, "C": 1}
+    header, failed, retried = capsys.readouterr().out.splitlines()
+    assert "AA converged" in header and "AA calls" in header
+    assert failed.split()[2:4] == ["1/2", "2"]
+    assert "excluded=H (stage2 unconverged)" in failed
+    # Only H was solved again. The cached C result still counts as converged.
+    assert retried.split()[2:4] == ["2/2", "1"]
+    assert "excluded" not in retried
 
 
 def test_unresolved_threshold_species_is_not_a_root_or_cache_sample(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch, capsys,
 ) -> None:
     """A box-unresolved shallow level must not manufacture a dmu root."""
     calls = {"H": 0, "C": 0}
@@ -95,6 +129,7 @@ def test_unresolved_threshold_species_is_not_a_root_or_cache_sample(
     cfg = MixtureConfig(
         species=["H", "C"], counts=[1.0, 1.0], temperature_ev=10.0,
         rho_g_cc=1.0, species_parallel_jobs=1, save_data=False,
+        show_mu_progress=True,
         root_threshold_refine_retry=False,
     )
     evaluator = mixmod._MixtureEvaluator(cfg)
@@ -111,6 +146,35 @@ def test_unresolved_threshold_species_is_not_a_root_or_cache_sample(
     # became an exact-theta cache hit.
     assert mixmod._record_species_results_are_converged(second)
     assert calls == {"H": 2, "C": 1}
+    _, rejected, _ = capsys.readouterr().out.splitlines()
+    assert "2/2" in rejected
+    assert "excluded=H (threshold state unresolved)" in rejected
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_trial_reports_missing_legacy_scf_status(monkeypatch, capsys, debug):
+    def full(cfg):
+        aa = _fake_species_result(cfg, mu=0.1, converged=True)
+        aa.pop("stage2_converged")
+        if mixmod.element_info(cfg.element).symbol == "C":
+            aa["converged"] = True
+        return aa
+
+    monkeypatch.setattr(mixmod, "solve_full_only", full)
+    evaluator = mixmod._MixtureEvaluator(MixtureConfig(
+        species=["C", "H"], counts=[1, 1], rho_g_cc=1.0, temperature_ev=10.0,
+        species_parallel_jobs=1, show_progress=True, debug=debug,
+    ))
+    try:
+        evaluator.evaluate(np.array([0.0]))
+    finally:
+        evaluator.close()
+    report = capsys.readouterr().out
+    if debug:
+        assert "AA converged=unknown" in report
+    else:
+        assert "SCF unknown=H" in report and "SCF unknown=C" not in report
+        assert report.splitlines()[-1].split()[2] == "unknown"
 
 
 def test_unresolved_threshold_warm_start_is_retried_cold(
@@ -1309,6 +1373,59 @@ def test_final_species_config_keeps_screening_tail_fit_off_by_default() -> None:
     assert species_cfg.screening_tail_repair_mode == "off"
 
 
+def test_mixture_reports_ordered_full_spectra_before_external(monkeypatch, capsys):
+    """Keep distinct spectra attached to their elements in the parallel workflow."""
+    levels = {"C": -9.35, "H": np.nan, "O": -18.39}
+
+    def full(settings):
+        symbol = mixmod.element_info(settings.element).symbol
+        result = _fake_species_result(settings, mu=0.15, converged=True)
+        result.update(
+            zbar_ws=3.75, zstar=1.25,
+            bound_energy_ha=[[levels[symbol]]],
+            bound_fd=[[1.0]],
+            bound_l_list=[0],
+            full_resonance_peaks=(
+                [{"l": 1, "peak_ha": 0.0018, "fwhm_ha": 0.00016}]
+                if symbol == "O" else []
+            ),
+        )
+        return result
+
+    def external(settings):
+        assert not settings.show_summary
+        assert settings.full_result_init["mu"] == settings.full_fixed_mu_ha
+        return {
+            **settings.full_result_init,
+            "bound_energy_ha": [[-99.0]],
+            "full_result_reused": True,
+            "ext_status": {"enabled": True, "converged": True},
+        }
+
+    monkeypatch.setattr(mixmod, "solve_full_only", full)
+    monkeypatch.setattr(mixmod, "solve_full_then_external", external)
+    cfg = MixtureConfig(
+        species=["C", "H", "O"], counts=[10, 8, 4], temperature_ev=10.0,
+        rho_g_cc=2.3, show_progress=True, species_parallel_backend="thread",
+    )
+    mixmod.solve_mixture_full_then_ext(cfg)
+
+    printed = capsys.readouterr().out
+    header, full_report = printed.split("[electronic] Full", maxsplit=1)
+    assert "Common chemical potential" in header and "[mixture] Converged" in header
+    assert "AA converged" in header and "3/3" in header
+    full_report, external_report = full_report.split("[external] Fixed-mu screening")
+    carbon, hydrogen, oxygen, end = full_report.split("  " + "=" * 60 + "\n")
+    assert not end.strip()
+    assert "  H (Z=1)" in hydrogen and "  O (Z=8)" in oxygen
+    assert "  C (Z=6)" in carbon and "-9.35000" in carbon
+    assert "Zbar_WS=3.750000" in carbon
+    assert "Bound levels: none" in hydrogen
+    assert "-18.39000" in oxygen and "1 (p)" in oxygen
+    assert "-99.00000" not in printed
+    assert "full AA reused=3/3" in external_report
+
+
 def test_direct_residual_hides_unresolved_threshold_branch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1441,6 +1558,85 @@ def test_local_refinement_stops_at_physical_mu_tolerance() -> None:
     assert evaluator.calls == 1
 
 
+def test_local_refinement_recovers_from_a_rejected_difference_probe() -> None:
+    center = np.array([0.2, -0.3])
+    target = np.array([0.25, -0.25])
+
+    class _Evaluator:
+        rejected = 0
+        calls = 0
+
+        def residual(self, theta):
+            self.calls += 1
+            if 0.0009 < theta[0] - center[0] < 0.0011:
+                self.rejected += 1
+                return np.full_like(theta, np.nan)
+            return theta - target
+
+    evaluator = _Evaluator()
+    refined = mixmod._local_theta_refine(
+        evaluator, theta_init=center, root_tol=1.0e-5, max_nfev=12,
+        residual_tol=1.0e-4,
+    )
+    np.testing.assert_allclose(refined, target, atol=1.0e-4, rtol=0.0)
+    assert evaluator.rejected == 1
+    assert evaluator.calls <= 12
+
+
+def test_mu_table_keeps_nearby_eligible_samples_from_partial_mixture() -> None:
+    valid = {"stage2_converged": True}
+    invalid = {"stage2_converged": False}
+    tables = [[], [], []]
+    for reverse in (False, True):
+        mixmod._record_species_samples(
+            tables,
+            {
+                "volumes_bohr3": [10.02 if reverse else 10.0, 20.0, 30.0],
+                "mu_ha": [0.100 if reverse else 0.102, 0.4, 0.8],
+                "results": [valid, invalid, valid],
+            },
+        )
+
+    assert [len(table) for table in tables] == [2, 0, 1]
+    mu, volumes = mixmod._volume_table_from_mu(tables[0])
+    np.testing.assert_array_equal(mu, [0.100, 0.102])
+    np.testing.assert_array_equal(volumes, [10.02, 10.0])
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_three_species_analytic_root_avoids_wide_seeds(monkeypatch, workers) -> None:
+    """Verify common mu and volume at a known nonlinear root."""
+    cfg = MixtureConfig(
+        species=["C", "H", "O"], counts=[10, 8, 4], temperature_ev=10.0,
+        rho_g_cc=2.3, species_parallel_jobs=workers, root_tol=1.0e-6,
+    )
+    evaluator = mixmod._MixtureEvaluator(cfg)
+    weights = np.array([0.60, 0.15, 0.25])
+    volumes = weights * evaluator.vbar_bohr3 / evaluator.x
+    volume_by_species = dict(zip(cfg.species, volumes, strict=True))
+    evaluator.close()
+
+    def fake_full(settings):
+        symbol = mixmod.element_info(settings.element).symbol
+        volume = 1.0 / settings.n_i_override_bohr3
+        mu = 0.18 - np.log(volume / volume_by_species[symbol])
+        return _fake_species_result(settings, mu=mu, converged=True)
+
+    monkeypatch.setattr(mixmod, "solve_full_only", fake_full)
+    result = mixmod.solve_mixture_full_only(cfg)
+
+    meta = result["meta"]
+    assert meta["root_success"]
+    assert meta["mu_residual_max_ha"] <= cfg.mu_e_tol
+    assert meta["root_n_seed_evals"] == 2
+    assert meta["root_nfev"] <= 7
+    np.testing.assert_allclose(result["volume_weights"], weights, rtol=0.0, atol=1.0e-4)
+    assert result["mu_common_ha"] == pytest.approx(0.18, abs=1.0e-4)
+    assert np.dot(mixmod._mix_fractions(cfg.counts), [
+        sp["volume_bohr3"] for sp in result["species"]
+    ]) == pytest.approx(result["vbar_bohr3"], rel=1.0e-14)
+
+
 def test_easy_multicomponent_root_skips_adaptive_refinement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1470,8 +1666,8 @@ def test_easy_multicomponent_root_skips_adaptive_refinement(
     assert not bool(result["meta"]["root_local_refinement_success"])
 
 
-def test_tf_three_species_root_tightens_only_after_default_stalls() -> None:
-    """C10H8O4 TF common-mu recovers without globally tightening root_tol."""
+def test_tf_three_species_root_closes_with_primary_budget(capsys) -> None:
+    """C10H8O4 TF closes using the default chemical-potential tolerance."""
     result = solve_plasma_workflow(
         PlasmaWorkflowConfig(
             elements=["C", "H", "O"],
@@ -1480,19 +1676,20 @@ def test_tf_three_species_root_tightens_only_after_default_stalls() -> None:
             rho_g_cc=1.3,
             electronic_model="tf",
             run_mode="full",
-            show_progress=False,
+            show_progress=True,
         )
     )["electronic"]["result"]
+    output = capsys.readouterr().out
+    assert "Zbar_WS=" not in output
+    for entry in result["species"]:
+        aa = entry["result"]
+        assert f"Zstar={aa['n0'] / aa['n_i']:.6f}" in output
     meta = result["meta"]
 
     assert bool(meta["root_success"])
     assert float(meta["mu_residual_max_ha"]) <= float(meta["mu_e_tol_ha"])
-    assert meta["root_method"] == "tabulated_mu_adaptive_local_refine"
-    tolerances = list(meta["root_local_refinement_tolerances"])
-    assert tolerances[0] == pytest.approx(1.0e-5)
-    assert tolerances[-1] <= 1.0e-5
-    assert tolerances == sorted(tolerances, reverse=True)
-    assert bool(meta["root_local_refinement_success"])
+    assert meta["root_nfev"] <= meta["root_primary_maxfev"]
+    assert meta["root_local_refinement_tolerances"] == []
 
 
 def test_binary_explicit_seed_expands_when_local_points_do_not_bracket(

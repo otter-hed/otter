@@ -50,6 +50,7 @@ from otter.numerics.grids import create_sqrt_grid
 from otter.numerics.interpolation import interp_to_grid
 from otter.numerics.mixing import regularized_secant_weights as _regularized_scf_weights
 from otter.electronic.continuum.scattering import (
+    ResonanceQuadratureError,
     fermi_dirac,
     QuantumContinuumScattering,
     continuum_density_scattering_basis,
@@ -6012,6 +6013,11 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     zbar_prev_current=zbar_prev,
                     stage_e_max_floor=float(iter_e_max_floor),
                 )
+            except ResonanceQuadratureError as exc:
+                exc.add_note(
+                    f"Neutral SCF iteration {it + 1}, input mu={mu:.12g} Ha"
+                )
+                raise
             except _ContinuumEnergyRangeError as exc:
                 if retry_idx == _CONT_E_MAX_RETRY_MAX_TRIES - 1:
                     raise
@@ -6548,16 +6554,23 @@ def _scf_neutral_inner(config: KSDTFConfig,
     # V_eff. Without one last refresh, the returned ``v_full`` and
     # ``n_bound/n_ion/n_full`` correspond to slightly different fixed-point
     # iterates, which is especially visible in post-SCF WS charge diagnostics.
-    final_state = _run_iteration_attempt(
-        it=int(len(history)),
-        mu_guess_val=float(mu),
-        n0_current=float(n0),
-        v_full_current=v_full,
-        v_ext_current=v_ext,
-        zbar_prev_current=zbar_prev,
-        stage_e_max_floor=float(cont_e_max_stage_floor),
-        collect_spectrum=True,
-    )
+    try:
+        final_state = _run_iteration_attempt(
+            it=int(len(history)),
+            mu_guess_val=float(mu),
+            n0_current=float(n0),
+            v_full_current=v_full,
+            v_ext_current=v_ext,
+            zbar_prev_current=zbar_prev,
+            stage_e_max_floor=float(cont_e_max_stage_floor),
+            collect_spectrum=True,
+        )
+    except ResonanceQuadratureError as exc:
+        exc.add_note(
+            f"Neutral SCF final refresh after {len(history)} iterations, "
+            f"input mu={mu:.12g} Ha"
+        )
+        raise
     mu = float(final_state["mu"])
     n0 = float(final_state["n0"])
     n_full = np.asarray(final_state["n_full"], dtype=float)

@@ -27,7 +27,9 @@ import numpy as np
 
 from otter.numerics.constants import EV_TO_HA
 from otter._version import __version__
-from otter._workflow_results import electronic_species_vectors, ionic_species_axes
+from otter._workflow_results import (
+    electronic_species_vectors, ionic_species_axes, validate_electronic_state_identity,
+)
 from otter.numerics.grids import create_linear_grid
 from otter.data.elements import element as element_info
 from otter.literature import CitationMixin
@@ -51,12 +53,15 @@ from otter.ionic import (
 
 from otter.electronic.full_external import (
     FullExternalConfig,
+    _normalize_electronic_model,
     _reclose_legacy_diffuse_threshold_pseudoatom_for_qoz,
     solve_full_then_external,
 )
 from otter.electronic.mixture import (
+    _canonical_species_overrides,
     MixtureConfig,
     _species_result_eligibility,
+    _validate_species_overrides,
     solve_mixture_full_then_ext,
 )
 
@@ -136,6 +141,8 @@ def _resolve_explicit_composition(
     if elements is None:
         raise ValueError("Explicit composition requires elements=[...].")
     symbols = [str(element_info(spec).symbol) for spec in list(elements)]
+    if len(set(symbols)) != len(symbols):
+        raise ValueError("Mixture species must be distinct.")
     if len(symbols) == 0:
         raise ValueError("elements must contain at least one species.")
 
@@ -153,7 +160,7 @@ def _resolve_explicit_composition(
     values_arr = np.asarray(values, dtype=float)
     if values_arr.shape != (len(symbols),):
         raise ValueError("Composition weights must have one entry per species.")
-    if np.any(values_arr <= 0.0):
+    if not np.isfinite(np.sum(values_arr)) or np.any(values_arr <= 0.0):
         raise ValueError("Composition weights must be strictly positive.")
     if number_fraction is not None:
         values_arr = values_arr / float(np.sum(values_arr))
@@ -177,7 +184,7 @@ def resolve_plasma_composition(
     - `elements=["C", "H", "O"], number_fraction=[10/22, 8/22, 4/22]`
     """
     has_formula = formula is not None and str(formula).strip() != ""
-    has_explicit = elements is not None
+    has_explicit = any(v is not None for v in (elements, counts, number_fraction))
     if has_formula and has_explicit:
         raise ValueError(
             "Specify either formula or elements-based composition, not both."
@@ -293,25 +300,57 @@ def _single_species_entry(
 
 
 def _species_entries_from_electronic(
+    cfg: PlasmaWorkflowConfig,
     *,
     symbols: list[str],
     counts: list[float],
     electronic_kind: str,
     electronic_result: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Normalize single-species and mixture outputs to one shared species list."""
-    if str(electronic_kind) == "single_species":
-        return [
-            _single_species_entry(
-                symbol=str(symbols[0]),
-                count=float(counts[0]),
-                result=dict(electronic_result),
-            )
-        ]
-    return [
-        {**dict(sp), "result": dict(sp["result"])}
-        for sp in electronic_result["species"]
-    ]
+    """Match saved AA states to the requested material before reusing them."""
+    expected_kind = "single_species" if len(symbols) == 1 else "mixture"
+    if electronic_kind != expected_kind:
+        raise ValueError(f"Electronic kind must be {expected_kind} for {symbols}.")
+    if electronic_kind == "single_species":
+        entries = [_single_species_entry(
+            symbol=symbols[0], count=counts[0], result=electronic_result,
+        )]
+    else:
+        entries = electronic_result["species"]
+    validate_electronic_state_identity(
+        symbols, counts, entries, electronic_result,
+        temperature_ev=cfg.temperature_ev, rho_g_cc=cfg.rho_g_cc,
+    )
+    for entry in entries:
+        aa = entry["result"]
+        aa_meta = aa.get("meta", {})
+        options = (
+            cfg.species_overrides.get(entry["element"], {})
+            if electronic_kind == "mixture" else {}
+        )
+        for key in ("electronic_model", "xc_model", "gga_core_mode", "gga_core_zr"):
+            actual = aa.get(key, aa_meta.get(key))
+            if (
+                key == "electronic_model" and actual is None
+                and "cont_stage2_e_max_final" in aa_meta
+            ):
+                # Earlier orbital payloads predate the explicit backend tag.
+                actual = "qm"
+            if actual is None:
+                continue
+            expected = options.get(key, getattr(cfg, key))
+            if key == "electronic_model":
+                matches = (
+                    _normalize_electronic_model(actual)
+                    == _normalize_electronic_model(expected)
+                )
+            elif key == "gga_core_zr":
+                matches = np.isclose(actual, expected, rtol=1e-12, atol=0.0)
+            else:
+                matches = str(actual).strip().lower() == str(expected).strip().lower()
+            if not matches:
+                raise ValueError(f"{entry['element']}: electronic {key} mismatch.")
+    return entries
 
 
 def _electronic_result_with_qoz_safe_threshold_tails(
@@ -319,6 +358,12 @@ def _electronic_result_with_qoz_safe_threshold_tails(
     electronic_result: dict[str, Any],
 ) -> dict[str, Any]:
     """Return a shallow payload copy with legacy diffuse tails upgraded."""
+    if electronic_kind not in {"single_species", "mixture"}:
+        raise ValueError(f"Unknown electronic kind {electronic_kind!r}.")
+    if electronic_kind == "single_species" and "species" in electronic_result:
+        raise ValueError("Expected a single-species AA payload, received a mixture.")
+    if electronic_kind == "mixture" and "species" not in electronic_result:
+        raise ValueError("Expected a mixture electronic payload with species.")
     if str(electronic_kind) == "single_species":
         upgraded, _ = _reclose_legacy_diffuse_threshold_pseudoatom_for_qoz(
             electronic_result
@@ -334,6 +379,57 @@ def _electronic_result_with_qoz_safe_threshold_tails(
         species.append({**dict(entry), "result": upgraded})
     out["species"] = species
     return out
+
+
+def _source_charge_issues(entry, rel_tol):
+    """Audit the finite-box full, external and pseudoatom charges (electrons).
+
+    Use the analytic cavity or sampled background of the AA Poisson solve
+    (Starrett & Saumon 2014, Eqs. 4 and 7). The error scale for the
+    nucleus-free external branch is also Z, since its target is zero.
+    Older profile-free payloads support only the recorded screening audit.
+    """
+    aa = entry["result"]
+    meta = aa.get("meta", {})
+    analytic = meta.get("analytic_ion_sphere_background")
+    if analytic is None:
+        mode = meta.get("ion_sphere_background_quadrature")
+        if mode is None:
+            return []
+        analytic = mode == "analytic_sharp_shell"
+    required = {"r", "n_full", "n_ext", "n0", "r_ws"}
+    missing = required.difference(aa)
+    if missing:
+        return [f"{entry['element']}: missing charge-audit fields {sorted(missing)}"]
+    r = np.asarray(aa["r"])
+    n0 = float(aa["n0"])
+    z = element_info(entry["element"]).z
+    if analytic:
+        background = n0
+        cavity = 4.0 * np.pi * n0 * min(float(aa["r_ws"]), r[-1])**3 / 3.0
+    else:
+        g = aa.get("g_ii", aa.get("g_ii_background"))
+        if g is None:
+            return [f"{entry['element']}: missing sampled AA charge background"]
+        background = n0 * np.asarray(g)
+        cavity = 0.0
+    full = np.asarray(aa["n_full"])
+    ext = np.asarray(aa["n_ext"])
+    charges = {
+        "full": (radial_charge_trapezoid(r, full - background) + cavity, z),
+        "external": (radial_charge_trapezoid(r, ext - background) + cavity, 0.0),
+        "pseudoatom": (radial_charge_trapezoid(r, full - ext), z),
+    }
+    if "n_full_source" in aa:
+        charges["full potential source"] = (
+            radial_charge_trapezoid(r, aa["n_full_source"] - background) + cavity, z
+        )
+    return [
+        f"{entry['element']}: {branch} charge {charge:.6g} e "
+        f"(target {target:g} e, limit {rel_tol * z:.3g} e)"
+        for branch, (charge, target) in charges.items()
+        if not abs(charge - target) <= rel_tol * z
+    ]
 
 
 def _electronic_convergence_issues(
@@ -399,6 +495,30 @@ def _electronic_convergence_issues(
                     and not bool(ext_status["converged"])
                 ):
                     issues.append(f"{symbol}: external fixed-mu SCF unconverged")
+
+        if (
+            require_external and len(species_entries) > 1
+            and screening_charge_rel_tol is not None
+        ):
+            issues.extend(_source_charge_issues(entry, screening_charge_rel_tol))
+
+            if "r" in result and "n_scr" in result:
+                # Use the actual QOZ input even for a repaired legacy profile.
+                r = np.asarray(result["r"])
+                screening, _ = _screening_density_for_qoz(result)
+                native = radial_charge_trapezoid(r, screening)
+                target = result.get("zbar_partition")
+                if target is None and "n_ion" in result:
+                    target = element_info(symbol).z - radial_charge_trapezoid(
+                        r, result["n_ion"]
+                    )
+                if target is not None:
+                    error = abs(native - target) / max(abs(target), 1.0e-12)
+                    if not error <= screening_charge_rel_tol:
+                        issues.append(
+                            f"{symbol}: native screening charge relative error "
+                            f"{error:.6e} exceeds {screening_charge_rel_tol:.6e}"
+                        )
 
         # QOZ renormalizes the finite-box screening charge to the pseudoatom
         # partition, but that scalar correction cannot repair a badly shaped
@@ -473,15 +593,18 @@ class PlasmaWorkflowConfig(CitationMixin):
         final full/external stage or a failed matching/capacity check.
         The production default rejects these inputs.
     qoz_screening_charge_rel_tol
-        Maximum relative mismatch between the raw finite-box screening charge
-        and the pseudoatom partition before QOZ/HNC. Scalar QOZ
-        renormalization cannot repair a badly shaped screening cloud.
+        Relative screening-charge error allowed before QOZ/HNC. For mixtures
+        the same fractional limit, scaled by the nuclear charge Z, applies to
+        each background-subtracted source charge and the pseudoatom integral.
     hnc_bridge_model
         Optional one-component ionic closure. ``"none"`` is ordinary HNC;
         ``"rosenfeld_ashcroft"`` selects variational modified HNC with a
         hard-sphere Percus--Yevick bridge.
     show_progress
-        Print the compact workflow report and SCF ``d_n``/``d_v`` trace.
+        Print the workflow report, including SCF ``d_n``/``d_v`` for a single
+        species or common-chemical-potential trials and full spectra for a mixture.
+    show_mu_progress
+        Show mixture common-chemical-potential trials when the full report is off.
     debug
         Add charge, continuum, tail, mixer, and timing diagnostics to the
         compact report.
@@ -514,6 +637,8 @@ class PlasmaWorkflowConfig(CitationMixin):
     # Outer mixture-coordinate tolerance; N>2 common-mu solves refine it
     # adaptively only when the physical mu_e_tol has not yet been reached.
     root_tol: float = 1.0e-4
+    # New mixture evaluations for primary seeds and trial proposals. Binary
+    # Brent refinement and multicomponent local refinement have separate budgets.
     root_maxfev: int = 20
     root_brent_maxiter: int = 16
     root_threshold_b3_surrogate_mode: str = "a_only_when_full_unresolved"
@@ -613,28 +738,28 @@ class PlasmaWorkflowConfig(CitationMixin):
             counts=self.counts,
             number_fraction=self.number_fraction,
         )
-        if float(self.temperature_ev) < 0.0:
+        self.species_overrides = _canonical_species_overrides(
+            self.species_overrides, symbols
+        )
+        if len(symbols) > 1:
+            _validate_species_overrides(self.aa_overrides, label="Common AA")
+            for symbol, options in self.species_overrides.items():
+                _validate_species_overrides(options, label=f"Species {symbol}")
+        if not 0.0 <= float(self.temperature_ev) < np.inf:
             raise ValueError("temperature_ev must be non-negative.")
-        if float(self.rho_g_cc) <= 0.0:
+        if not 0.0 < float(self.rho_g_cc) < np.inf:
             raise ValueError("rho_g_cc must be positive.")
-        model_key = str(self.electronic_model).strip().lower().replace("-", "_")
-        if model_key in {"ks", "ks_aa", "quantum"}:
-            model_key = "qm"
-        elif model_key in {"thomas_fermi", "thomasfermi"}:
-            model_key = "tf"
-        if model_key not in {"qm", "tf"}:
-            raise ValueError("electronic_model must be 'qm' or 'tf'.")
-        self.electronic_model = model_key
+        self.electronic_model = _normalize_electronic_model(self.electronic_model)
         self.gga_core_mode = str(self.gga_core_mode).strip().lower()
         if self.gga_core_mode not in {"finite", "strict"}:
             raise ValueError("gga_core_mode must be 'finite' or 'strict'.")
         if not np.isfinite(float(self.gga_core_zr)) or float(self.gga_core_zr) <= 0.0:
             raise ValueError("gga_core_zr must be finite and positive.")
-        if float(self.mu_e_tol) <= 0.0 or float(self.root_tol) <= 0.0:
+        if not (0.0 < self.mu_e_tol < np.inf and 0.0 < self.root_tol < np.inf):
             raise ValueError("mu_e_tol and root_tol must be positive.")
         if (
             self.hnc_closure_transform_tol is not None
-            and float(self.hnc_closure_transform_tol) <= 0.0
+            and not 0.0 < float(self.hnc_closure_transform_tol) < np.inf
         ):
             raise ValueError("hnc_closure_transform_tol must be positive.")
         if int(self.root_maxfev) < 4:
@@ -649,7 +774,9 @@ class PlasmaWorkflowConfig(CitationMixin):
                 "root_threshold_b3_surrogate_mode must be 'off' or "
                 "'a_only_when_full_unresolved'."
             )
-        if self.ion_temperature_ev is not None and float(self.ion_temperature_ev) < 0.0:
+        if self.ion_temperature_ev is not None and not (
+            0.0 <= float(self.ion_temperature_ev) < np.inf
+        ):
             raise ValueError("ion_temperature_ev must be non-negative when provided.")
         if bool(self.save_state_npz):
             from otter.io.state import StateExportOptions
@@ -715,7 +842,7 @@ class PlasmaWorkflowConfig(CitationMixin):
             raise ValueError(
                 "qoz_high_k_taper_start_frac must lie in (0, 1) when provided."
             )
-        if float(self.hnc_tol) <= 0.0:
+        if not 0.0 < float(self.hnc_tol) < np.inf:
             raise ValueError("hnc_tol must be positive.")
         if int(self.hnc_max_iter) < 4:
             raise ValueError("hnc_max_iter must be at least 4.")
@@ -735,6 +862,17 @@ class PlasmaWorkflowConfig(CitationMixin):
             "clip",
         }:
             raise ValueError("hnc_s_projection_mode must be 'none' or 'clip'.")
+        if len(symbols) > 1:
+            scales = np.asarray(self.hnc_potential_scales, dtype=float)
+            if (
+                scales.ndim != 1 or not scales.size or scales[-1] != 1.0
+                or not np.all(np.isfinite(scales)) or scales[0] <= 0.0
+                or np.any(np.diff(scales) <= 0.0)
+            ):
+                raise ValueError(
+                    "Mixture hnc_potential_scales must be finite, positive, "
+                    "strictly increasing and end at 1.0."
+                )
         if float(self.hnc_min_scale_step) <= 0.0:
             raise ValueError("hnc_min_scale_step must be positive.")
         if float(self.hnc_nodal_clip) < 0.0:
@@ -782,6 +920,13 @@ class PlasmaWorkflowConfig(CitationMixin):
             )
 
     @property
+    def resolved_hnc_closure_tol(self) -> float:
+        """Absolute tolerance on the dimensionless g/S transform mismatch."""
+        if self.hnc_closure_transform_tol is not None:
+            return float(self.hnc_closure_transform_tol)
+        return max(10.0 * float(self.hnc_tol), 1.0e-6)
+
+    @property
     def citation_keys(self) -> tuple[str, ...]:
         """Primary papers for the selected electronic and QOZ models."""
         symbols, counts = resolve_plasma_composition(
@@ -817,25 +962,12 @@ class PlasmaWorkflowConfig(CitationMixin):
         return solve_plasma_workflow(self)
 
 
-def _electronic_config(
-    cfg: PlasmaWorkflowConfig,
-    *,
-    symbols: list[str],
-    counts: list[float],
-) -> FullExternalConfig | MixtureConfig:
-    """Resolve the same AA options for the solver and its cited methods."""
+def _common_aa_overrides(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
+    """Resolve electronic and XC settings shared by IS and SC average atoms."""
     aa_overrides = dict(cfg.aa_overrides)
     configured_model = aa_overrides.pop("electronic_model", None)
     if configured_model is not None:
-        configured_key = str(configured_model).strip().lower().replace("-", "_")
-        aliases = {
-            "ks": "qm",
-            "ks_aa": "qm",
-            "quantum": "qm",
-            "thomas_fermi": "tf",
-            "thomasfermi": "tf",
-        }
-        configured_key = aliases.get(configured_key, configured_key)
+        configured_key = _normalize_electronic_model(configured_model)
         if configured_key != str(cfg.electronic_model):
             raise ValueError(
                 "Conflicting electronic_model values in PlasmaWorkflowConfig "
@@ -872,6 +1004,17 @@ def _electronic_config(
         )
     aa_overrides["gga_core_mode"] = str(cfg.gga_core_mode)
     aa_overrides["gga_core_zr"] = float(cfg.gga_core_zr)
+    return aa_overrides
+
+
+def _electronic_config(
+    cfg: PlasmaWorkflowConfig,
+    *,
+    symbols: list[str],
+    counts: list[float],
+) -> FullExternalConfig | MixtureConfig:
+    """Resolve the same AA options for the solver and its cited methods."""
+    aa_overrides = _common_aa_overrides(cfg)
     if len(symbols) == 1:
         return FullExternalConfig(
             element=str(symbols[0]),
@@ -1128,11 +1271,7 @@ def _one_component_ion_structure(
             c_map_clip=float(cfg.hnc_nodal_clip),
             enforce_h_tail_zero=bool(cfg.hnc_enforce_nodal_tail_zero),
         )
-    closure_tol = (
-        max(10.0 * float(cfg.hnc_tol), 1.0e-6)
-        if cfg.hnc_closure_transform_tol is None
-        else float(cfg.hnc_closure_transform_tol)
-    )
+    closure_tol = cfg.resolved_hnc_closure_tol
 
     def _diagnose_one_component_hnc(
         g_value: np.ndarray,
@@ -1237,6 +1376,7 @@ def _one_component_ion_structure(
                 ),
                 ion_temperature_ha,
                 potential_scales=tuple(float(val) for val in cfg.hnc_potential_scales),
+                closure_transform_tol=cfg.resolved_hnc_closure_tol,
                 mix=float(cfg.hnc_mix),
                 tol=float(cfg.hnc_tol),
                 max_iter=int(cfg.hnc_max_iter),
@@ -1489,6 +1629,7 @@ def _multicomponent_electronic_signature(
         r_native = np.asarray(result["r"], dtype=float)
         n_scr_native, screening_source = _screening_density_for_qoz(result)
         n_ion_native = np.asarray(result["n_ion"], dtype=float)
+        partition = float(result.get("zbar_partition", np.nan))
         signature.append(
             (
                 str(entry["element"]),
@@ -1498,6 +1639,9 @@ def _multicomponent_electronic_signature(
                 float(result["mu"]),
                 int(r_native.size),
                 float(r_native[-1]),
+                float(result["zbar"]),
+                partition if np.isfinite(partition) else None,
+                entry.get("Z"),
                 str(screening_source),
                 _digest(r_native),
                 _digest(n_scr_native),
@@ -1723,6 +1867,7 @@ def _multicomponent_ion_structure(
             n_i,
             ion_temperature_ha,
             potential_scales=tuple(float(val) for val in cfg.hnc_potential_scales),
+            closure_transform_tol=cfg.resolved_hnc_closure_tol,
             mix=float(cfg.hnc_mix),
             tol=float(cfg.hnc_tol),
             max_iter=int(cfg.hnc_max_iter),
@@ -1769,14 +1914,21 @@ def _multicomponent_ion_structure(
         hnc_s_min = -np.inf
         hnc_s_max = np.inf
     final_stage = dict(stage_meta[-1]) if stage_meta else {}
-    requested_scale = float(max(cfg.hnc_potential_scales))
     hnc_output_residual = float(final_stage.get("res_final", hnc_best_residual))
     hnc_converged = bool(
         final_stage.get("converged", False)
-        and float(final_stage.get("potential_scale", 0.0)) >= requested_scale - 1.0e-12
+        and final_stage.get("potential_scale") == 1.0
         and np.isfinite(hnc_output_residual)
-        and hnc_output_residual <= float(cfg.hnc_tol)
+        and 0.0 <= hnc_output_residual <= float(cfg.hnc_tol)
+        and closure_transform_max_abs <= cfg.resolved_hnc_closure_tol
     )
+    if cfg.hnc_require_converged and not hnc_converged:
+        raise RuntimeError(
+            "Mixture HNC did not converge at full potential strength "
+            f"(scale={final_stage.get('potential_scale')}, "
+            f"residual={hnc_output_residual:.3e}, "
+            f"closure={closure_transform_max_abs:.3e})."
+        )
     gii = np.asarray([g_r[idx, idx] for idx in range(n_species)], dtype=float)
     sii = np.asarray([s_k[idx, idx] for idx in range(n_species)], dtype=float)
     return {
@@ -1840,6 +1992,7 @@ def _multicomponent_ion_structure(
         "residual_history": list(residual_history),
         "stage_meta": [dict(stage) for stage in stage_meta],
         "closure_transform_max_abs": float(closure_transform_max_abs),
+        "closure_transform_tol": cfg.resolved_hnc_closure_tol,
         "hnc_mixing_scheme": (
             "newton_krylov"
             if str(cfg.hnc_mixing_scheme).strip().lower() == "auto"
@@ -1937,19 +2090,9 @@ def solve_plasma_workflow(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
         symbols=symbols,
         counts=counts,
     )
-    if report and str(electronic_kind) == "mixture":
-        print(
-            "[mixture] "
-            f"mu={float(electronic_result.get('mu_common_ha', np.nan)):.8f} Ha"
-        )
-        for species in electronic_result.get("species", []):
-            species_result = species.get("result", {})
-            print(
-                "[mixture] "
-                f"{species.get('element', '?')}: "
-                f"Rws={float(species.get('r_ws_bohr', np.nan)):.6f} Bohr  "
-                f"Zbar={float(species_result.get('zbar', np.nan)):.8f}"
-            )
+    mixture_ion = electronic_kind == "mixture" and cfg.ion_temperature_ev is not None
+    if report and mixture_ion:
+        print("\n[ion] QOZ/HNC", flush=True)
     result = continue_plasma_workflow_from_electronic_result(
         cfg,
         electronic_kind=electronic_kind,
@@ -1960,14 +2103,71 @@ def solve_plasma_workflow(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
     if report:
         ion = result.get("ion")
         if isinstance(ion, dict):
+            hnc_status = ""
+            if mixture_ion:
+                status = "converged" if ion["hnc_converged"] else "unconverged"
+                hnc_status = f"{status} | residual={ion['hnc_output_residual']:.3e} | "
             print(
-                "[ion] "
-                f"HNC iterations={int(ion.get('hnc_iters', 0))}  "
+                f"[ion] HNC {hnc_status}iterations={int(ion.get('hnc_iters', 0))}  "
                 f"QOZ={float(ion.get('qoz_build_s', 0.0)):.3f} s  "
                 f"HNC={float(ion.get('hnc_solve_s', 0.0)):.3f} s"
             )
         print(f"[done] total time={elapsed:.3f} s")
     return result
+
+
+def _validate_common_mu(cfg, electronic_result, entries):
+    """Recheck the recorded root and the returned AA chemical potentials in Ha."""
+    trials = []
+    for entry in entries:
+        # Fixed mu is intentional in the external and SC steps. The original
+        # full-only trial retains the evidence for the IS root.
+        trial = entry.get("full_only_result")
+        if trial is None and "final_run_mode" not in electronic_result.get("meta", {}):
+            trial = entry["result"]
+        trials.append(trial or entry["result"])
+        trial_meta = (trial or {}).get("meta", {})
+        fixed_mu = trial_meta.get("full_fixed_mu_ha")
+        if trial_meta.get("fixed_is_mu_used") or (
+            fixed_mu is not None and np.isfinite(fixed_mu)
+        ):
+            raise ValueError(
+                f"{entry['element']}: common-mu root used a fixed chemical potential."
+            )
+    meta = electronic_result.get("meta", {})
+    if all("mu" in trial for trial in trials):
+        root_mu = np.asarray([trial["mu"] for trial in trials], dtype=float)
+        mean_mu = float(np.mean(root_mu))
+        for record in (electronic_result, meta):
+            if "mu_common_ha" in record and not (
+                abs(float(record["mu_common_ha"]) - mean_mu) <= cfg.mu_e_tol
+            ):
+                raise RuntimeError("Recorded common-mu differs from the IS AA mean.")
+        if not cfg.allow_unconverged_root and not (
+            np.max(np.abs(root_mu - root_mu[-1])) <= cfg.mu_e_tol
+        ):
+            raise RuntimeError("Returned AA common-mu residual exceeds tolerance.")
+    if cfg.allow_unconverged_root:
+        return
+    for flag, field, label in (
+        ("root_success", "mu_residual_max_ha", "unconverged mixture common-mu state"),
+        ("final_mu_root_success", "final_mu_residual_max_ha",
+         "final full+external rerun lost common-mu closure"),
+    ):
+        residual = float(meta.get(field, 0.0))
+        if not meta.get(flag, True) or not 0.0 <= residual <= cfg.mu_e_tol:
+            raise RuntimeError(
+                f"Refusing to continue: {label}, {field}={residual:.6e} Ha "
+                f"(limit={cfg.mu_e_tol:.6e} Ha)."
+            )
+    if all("mu" in entry["result"] for entry in entries):
+        values = np.asarray([entry["result"]["mu"] for entry in entries])
+        residual = np.max(np.abs(values[:-1] - values[-1]))
+        if not residual <= cfg.mu_e_tol:
+            raise RuntimeError(
+                f"Returned AA common-mu residual {residual:.6e} Ha "
+                f"exceeds {cfg.mu_e_tol:.6e} Ha."
+            )
 
 
 def _validate_electronic_for_ion_structure(
@@ -1977,42 +2177,9 @@ def _validate_electronic_for_ion_structure(
     electronic_result: dict[str, Any],
     species_entries: list[dict[str, Any]],
 ) -> None:
-    """Apply the production common-mu and AA gates before QOZ preparation."""
-    if str(electronic_kind) == "mixture":
-        mixture_meta = dict(electronic_result.get("meta", {}))
-        if not bool(mixture_meta.get("root_success", True)) and not bool(
-            cfg.allow_unconverged_root
-        ):
-            raise RuntimeError(
-                "Refusing to continue an unconverged mixture common-mu state into QOZ/HNC: "
-                f"max|dmu|={float(mixture_meta.get('mu_residual_max_ha', np.nan)):.6e} Ha. "
-                "Recompute the electronic state, or set allow_unconverged_root=True only "
-                "for an explicit diagnostic best-effort continuation."
-            )
-        final_mu_success = mixture_meta.get("final_mu_root_success", None)
-        final_mu_residual = mixture_meta.get("final_mu_residual_max_ha", None)
-        if final_mu_success is None and final_mu_residual is not None:
-            try:
-                final_mu_value = float(final_mu_residual)
-            except (TypeError, ValueError):
-                final_mu_value = np.inf
-            final_mu_success = bool(
-                np.isfinite(final_mu_value) and final_mu_value <= float(cfg.mu_e_tol)
-            )
-        if (
-            final_mu_success is not None
-            and not bool(final_mu_success)
-            and not bool(cfg.allow_unconverged_root)
-        ):
-            raise RuntimeError(
-                "Refusing to continue a mixture whose final full+external rerun "
-                "lost common-mu closure into QOZ/HNC: "
-                f"max|dmu_final|="
-                f"{float(mixture_meta.get('final_mu_residual_max_ha', np.nan)):.6e} Ha. "
-                "Recompute the electronic state, or set allow_unconverged_root=True only "
-                "for an explicit diagnostic best-effort continuation."
-            )
-
+    """Require common mu and eligible full/external densities before QOZ."""
+    if electronic_kind == "mixture":
+        _validate_common_mu(cfg, electronic_result, species_entries)
     convergence_issues = _electronic_convergence_issues(
         species_entries,
         require_external=True,
@@ -2049,7 +2216,7 @@ def prepare_multicomponent_ion_structure_from_electronic_result(
         electronic_result,
     )
     species_entries = _species_entries_from_electronic(
-        symbols=symbols,
+        cfg, symbols=symbols,
         counts=counts,
         electronic_kind=electronic_kind,
         electronic_result=electronic_result,
@@ -2120,7 +2287,7 @@ def continue_plasma_workflow_from_electronic_result(
         electronic_result,
     )
     species_entries = _species_entries_from_electronic(
-        symbols=symbols,
+        cfg, symbols=symbols,
         counts=counts,
         electronic_kind=electronic_kind,
         electronic_result=electronic_result,
@@ -2135,6 +2302,8 @@ def continue_plasma_workflow_from_electronic_result(
         )
     elif multicomponent_preparation is not None:
         raise ValueError("multicomponent_preparation requires cfg.ion_temperature_ev.")
+    elif electronic_kind == "mixture":
+        _validate_common_mu(cfg, electronic_result, species_entries)
 
     ion_result: dict[str, Any] | None = None
     if cfg.ion_temperature_ev is not None:

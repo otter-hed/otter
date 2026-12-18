@@ -29,6 +29,10 @@ def test_peak_area_and_radial_density(monkeypatch, width, doublet):
         phases[2] = phase
         return density, phases
 
+    def no_fallback(*args):
+        pytest.fail("A resolved peak must retain its original midpoint mesh")
+
+    monkeypatch.setattr(scattering, "_matching_energy_breaks", no_fallback)
     # The exact spectrum replaces the wave solver. This pocket only enables
     # the production selector; it is not the physical origin of the fixture.
     monkeypatch.setattr(scattering, "_scattering_density_and_phase", spectrum)
@@ -250,6 +254,48 @@ def test_sharp_structure_inside_peak_wing(monkeypatch):
     np.testing.assert_allclose(
         density, profile * (0.11 + area + 1.2 - step), rtol=2e-7, atol=0
     )
+
+
+def test_peak_wing_crosses_a_discrete_matching_window_boundary(monkeypatch):
+    """A moving kr cutoff changes the fitted spectrum by a finite step."""
+    from otter.electronic.continuum import _resonance_scout
+
+    center, width = 0.65003, 1e-5
+    step = center + width * (256 + 256 / 3)
+    r = np.linspace(0.01, 2.0, 241)**2
+    i = 194
+    kr_min = np.sqrt(2 * step) * r[i]
+    profile = np.exp(-r)
+
+    def spectrum(*args, **kwargs):
+        energy = kwargs["energy"] if "energy" in kwargs else args[4]
+        start = np.searchsorted(r, kr_min / np.sqrt(2 * energy))
+        peak = width / (np.pi * ((energy - center)**2 + width**2))
+        return profile * (0.1 + peak + (start <= i)), np.zeros(3)
+
+    def locate(*args, **kwargs):
+        roots = [dict(l=2, energy=center, width_est=width)]
+        return roots, dict(channels=[], additional_phase_requests=0)
+
+    monkeypatch.setattr(scattering, "_scattering_density_and_phase", spectrum)
+    monkeypatch.setattr(_resonance_scout, "locate", locate)
+    options = dict(
+        r=r, v_eff=np.zeros_like(r), mu=0.7, temperature=0.035,
+        e_min=0.1, e_max=1.2, l_max=2, l_cap_strategy="none",
+        n_e_base=100, e_tol=0.002, e_min_width=0.01, e_max_depth=10,
+        near_zero_log_grid=False, apply_occ=False, resonance_search=True,
+        match_slice=(180, 220), match_kr_min=kr_min,
+    )
+    with monkeypatch.context() as ordinary:
+        ordinary.setattr(scattering, "_matching_energy_breaks", lambda *a: np.empty(0))
+        with pytest.raises(scattering.ResonanceQuadratureError):
+            scattering.continuum_density_scattering_adaptive(**options)
+    density, meta = scattering.continuum_density_scattering_adaptive(**options)
+    area = np.diff(np.arctan((np.array([0.1, 1.2]) - center) / width))[0] / np.pi
+    exact = profile * (0.11 + area + 1.2 - step)
+    np.testing.assert_allclose(density, exact, rtol=2e-7, atol=0)
+    edges = np.asarray(meta["quadrature_gauss_panels"])
+    assert np.min(np.abs(edges - step)) <= 2 * np.spacing(step)
 
 
 def test_peak_window_retains_preexisting_threshold_subdivisions(monkeypatch):

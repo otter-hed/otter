@@ -165,6 +165,8 @@ def test_mixture_sc_feedback_keeps_is_mu_and_uses_full_gij_background(
         ion_temperature_ev=10.0,
         rho_g_cc=3.0,
         electronic_model=electronic_model,
+        xc_model="pbe", gga_core_zr=0.07,
+        species_overrides={"h": {"gga_core_zr": 0.09}},
         aa_overrides={"bound_occ_mode": "fd"},
     )
 
@@ -222,6 +224,8 @@ def test_mixture_sc_feedback_keeps_is_mu_and_uses_full_gij_background(
         assert cfg.bound_occ_mode == "fd"
         assert cfg.full_fixed_mu_ha == 0.4
         assert cfg.n0_mode_override == "ideal"
+        assert cfg.xc_model == "pbe"
+        assert cfg.gga_core_zr == (0.07, 0.09)[idx]
         assert cfg.electronic_model == electronic_model
         assert cfg.bound_zero_tail_refine is (electronic_model == "qm")
         np.testing.assert_allclose(cfg.g_ii_override, expected_background[idx])
