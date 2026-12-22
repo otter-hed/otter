@@ -1132,6 +1132,18 @@ def _invert_symmetric_oz_batch(a_batch: np.ndarray) -> np.ndarray:
     return inverse
 
 
+class _HNCResidualHistory(list[float]):
+    """One entry per step, with the final slot reserved for the returned state."""
+
+    last_attempt: float = np.inf
+
+    def select_output(self, residual: float | None) -> None:
+        if self:
+            self.last_attempt = self[-1]
+            if residual is not None:
+                self[-1] = residual
+
+
 def hnc_solver(
     r: np.ndarray,
     k: np.ndarray,
@@ -1176,6 +1188,9 @@ def hnc_solver(
     Returns
     -------
     g_r, s_k, h_r, c_r, residual_history
+        The last residual describes the returned arrays, including rollback to
+        an earlier physical iterate. The list's ``last_attempt`` attribute retains
+        the final attempted residual without counting rollback as another step.
 
     Notes
     -----
@@ -1206,7 +1221,7 @@ def hnc_solver(
     beta = 1.0 / max(float(temperature_ha), 1e-12)
     n_i = float(n_i)
     alpha = float(mix)
-    res_hist: list[float] = []
+    res_hist = _HNCResidualHistory()
 
     scheme = str(mixing_scheme).lower().strip()
     if scheme not in ("picard", "anderson"):
@@ -1402,6 +1417,7 @@ def hnc_solver(
 
     if best_ok:
         n_cur = best_n
+    res_hist.select_output(best_res if best_ok else None)
 
     _, h_k, h_r, g_r, c_k = _map_n(n_cur)
     c_r = radial_inverse(c_k, transform)
@@ -1462,6 +1478,9 @@ def hnc_solver_multicomponent(
     Returns
     -------
     g_r, s_k, h_r, c_r, residual_history
+        The last residual describes the returned arrays, including rollback to
+        an earlier physical iterate. The list's ``last_attempt`` attribute retains
+        the final attempted residual without counting rollback as another step.
 
     Notes
     -----
@@ -1489,7 +1508,7 @@ def hnc_solver_multicomponent(
 
     beta = 1.0 / max(float(temperature_ha), 1e-12)
     alpha = float(mix)
-    res_hist: list[float] = []
+    res_hist = _HNCResidualHistory()
     n_species = v_arr.shape[0]
     tri_i, tri_j = np.triu_indices(n_species)
     scheme = str(mixing_scheme).lower().strip()
@@ -1723,6 +1742,7 @@ def hnc_solver_multicomponent(
                 best_ok = True
 
         x0 = _pack_pair(n_cur)
+        recovered = False
         try:
             solved_vec = np.asarray(
                 newton_krylov(
@@ -1755,6 +1775,7 @@ def hnc_solver_multicomponent(
                 or not best_ok
             ):
                 raise
+            recovered = True
             solved_vec = np.asarray(best_vec, dtype=float)
 
         solved_n = _unpack_pair(solved_vec)
@@ -1763,7 +1784,7 @@ def hnc_solver_multicomponent(
             np.linalg.norm(solved_residual)
             / max(float(np.linalg.norm(solved_vec)), 1.0e-14)
         )
-        if not res_hist or solved_rel != res_hist[-1]:
+        if not recovered and (not res_hist or solved_rel != res_hist[-1]):
             res_hist.append(solved_rel)
         solved_mapped = _mapped_for_vec(solved_vec)
         solved_ok, _ = _candidate_physical(solved_n, mapped=solved_mapped)
@@ -1772,6 +1793,7 @@ def hnc_solver_multicomponent(
             best_vec = solved_vec.copy()
             best_mapped = solved_mapped
             best_ok = True
+        res_hist.select_output(best_res if best_ok else None)
         final_vec = best_vec if best_ok else solved_vec
         n_cur = _unpack_pair(final_vec)
         if best_ok and np.array_equal(final_vec, best_vec) and best_mapped is not None:
@@ -1874,6 +1896,7 @@ def hnc_solver_multicomponent(
 
     if best_ok:
         n_cur = best_n
+    res_hist.select_output(best_res if best_ok else None)
 
     _, h_k, h_r, g_r, c_k = _map_n(n_cur)
     c_r = _pair_inverse(c_k)
@@ -1938,6 +1961,8 @@ def hnc_solver_multicomponent_continuation(
     Returns
     -------
     g_r, s_k, h_r, c_r, residual_history, stage_meta
+        Stage metadata reports the residual of the returned state in
+        ``res_final`` and that of the last trial in ``res_last_attempt``.
         Final multicomponent HNC outputs together with one compact summary per
         continuation stage.
 
@@ -2063,6 +2088,7 @@ def hnc_solver_multicomponent_continuation(
                 "potential_scale": float(scale),
                 "n_iter": float(len(res_hist)),
                 "res_final": residual,
+                "res_last_attempt": float(getattr(res_hist, "last_attempt", residual)),
                 "s0_min_eig": float(np.min(s0_eig)),
                 "s0_max_eig": float(np.max(s0_eig)),
                 "reported_s_min_eig": float(np.min(reported_eig)),

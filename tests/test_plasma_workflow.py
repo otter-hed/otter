@@ -207,7 +207,13 @@ def test_workflow_compact_report_and_quiet_mode(monkeypatch, capsys) -> None:
     assert capsys.readouterr().out == ""
 
 
-def test_solve_dispatches_multicomponent_electronic() -> None:
+@pytest.mark.parametrize(
+    "options, expected_backend",
+    [({}, "process"), ({"species_parallel_backend": "thread"}, "thread")],
+)
+def test_solve_dispatches_multicomponent_electronic(
+    options, expected_backend,
+) -> None:
     """A multi-species explicit composition should use the generic mixture runner."""
     old_full = wf.solve_full_then_external
     old_mix = wf.solve_mixture_full_then_ext
@@ -266,6 +272,7 @@ def test_solve_dispatches_multicomponent_electronic() -> None:
             counts=[1.0, 2.0],
             Te_ev=10.0,
             rho_g_cc=5.0,
+            **options,
         ).solve()
     finally:
         wf.solve_full_then_external = old_full
@@ -276,6 +283,7 @@ def test_solve_dispatches_multicomponent_electronic() -> None:
     assert list(seen["cfg"].counts) == [1.0, 2.0]
     assert seen["cfg"].aa_overrides["electronic_model"] == "qm"
     assert int(seen["cfg"].species_parallel_jobs) == 2
+    assert seen["cfg"].species_parallel_backend == expected_backend
 
 
 def test_solve_runs_one_component_ion_structure_when_ti_is_given() -> (
@@ -452,8 +460,11 @@ def test_one_component_workflow_selects_vmhnc_without_changing_qoz_potential(
     assert ion["hnc_converged"] is True
 
 
-def test_one_component_ion_structure_rejects_unconverged_hnc_map() -> None:
-    """A frozen diagnostic map with negative S(k) must not be returned as HNC."""
+@pytest.mark.parametrize("stale_minimum", [False, True])
+def test_one_component_ion_structure_rejects_unconverged_hnc_map(
+    stale_minimum: bool,
+) -> None:
+    """Neither negative S(k) nor a small earlier residual certifies the output."""
     old_build = wf.build_effective_vii_from_nscr
     old_hnc = wf.hnc_solver
 
@@ -485,11 +496,11 @@ def test_one_component_ion_structure_rejects_unconverged_hnc_map() -> None:
 
     def _frozen_hnc(r, k, *_args, **_kwargs):
         return (
-            np.exp(-r),
-            -np.ones_like(k),
+            np.ones_like(r) if stale_minimum else np.exp(-r),
+            np.ones_like(k) if stale_minimum else -np.ones_like(k),
             np.zeros_like(r),
             np.zeros_like(r),
-            [1.0, 1.0, 1.0],
+            [1e-8 if stale_minimum else 1.0, 1.0, 1.0],
         )
 
     cfg = wf.Plasma(
@@ -517,9 +528,10 @@ def test_one_component_ion_structure_rejects_unconverged_hnc_map() -> None:
         wf.hnc_solver = old_hnc
 
     assert diagnostic["hnc_converged"] is False
-    assert diagnostic["hnc_best_residual"] == pytest.approx(1.0)
+    expected_best = 1e-8 if stale_minimum else 1.0
+    assert diagnostic["hnc_best_residual"] == pytest.approx(expected_best)
     assert diagnostic["hnc_output_residual"] == pytest.approx(1.0)
-    assert diagnostic["hnc_s_min"] < 0.0
+    assert diagnostic["hnc_s_min"] == (1.0 if stale_minimum else -1.0)
 
 
 def test_one_component_ion_structure_falls_back_to_strict_continuation() -> None:
@@ -1000,7 +1012,7 @@ if __name__ == "__main__":
     test_resolve_plasma_composition_supports_explicit_counts()
     test_resolve_plasma_composition_allows_single_species_without_counts()
     test_solve_dispatches_single_species_electronic()
-    test_solve_dispatches_multicomponent_electronic()
+    test_solve_dispatches_multicomponent_electronic({}, "process")
     test_solve_runs_one_component_ion_structure_when_ti_is_given()
     test_solve_runs_multicomponent_ion_structure_when_ti_is_given()
     test_solve_from_electronic_reuses_saved_electronic_payload()

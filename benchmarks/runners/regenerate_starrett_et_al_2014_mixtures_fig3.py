@@ -127,6 +127,7 @@ def configuration(state: State) -> otter.Plasma:
     """Set the CH1.36 conditions for one Figure 3 state."""
     return otter.Plasma(
         formula=FORMULA,
+        species_parallel_jobs=1,
         rho_g_cc=state.rho_g_cc,
         Te_ev=state.temperature_ev,
         Ti_ev=state.temperature_ev,
@@ -438,10 +439,10 @@ def regenerate(
 
 def main() -> None:
     print(
-        "Otter Figure 3 recomputation: "
-        f"{MAX_STATE_WORKERS} state workers x "
-        f"{FullExternalConfig.cont_n_jobs} continuum workers; "
-        "accepted data will not be modified."
+        "Otter Figure 3 recomputation | "
+        f"state workers={MAX_STATE_WORKERS} | species=serial | "
+        f"continuum workers={FullExternalConfig.cont_n_jobs}\n"
+        "Accepted data will not be modified."
     )
     regenerate()
 

@@ -49,6 +49,7 @@ from scipy.linalg import solve_banded
 from otter.numerics.grids import create_sqrt_grid
 from otter.numerics.interpolation import interp_to_grid
 from otter.numerics.mixing import regularized_secant_weights as _regularized_scf_weights
+from otter.electronic._aa_progress import aa_iteration, aa_print, aa_progress_active
 from otter.electronic.continuum.scattering import (
     ResonanceQuadratureError,
     fermi_dirac,
@@ -431,6 +432,8 @@ class KSDTFConfig(CitationMixin):
     -----
     - Bound and continuum both use sqrt in the validated path.
     - mu_mode controls fixed-mu vs neutrality search in the IS volume.
+    - stop_on_threshold_cycle returns an unconverged inner-neutral state
+      early. Enable it only when the caller can retry with exterior matching.
     - ph_kappa enables Poisson-Helmholtz screening during SCF.
     - compute_external controls whether the external continuum is evaluated.
     - shift_v_eff_tail enforces V_eff -> 0 by removing a constant tail offset.
@@ -617,6 +620,8 @@ class KSDTFConfig(CitationMixin):
     perf_show_stage: bool = True
     perf_show_basis: bool = True
     store_final_bound_debug: bool = False
+    # Only a caller that owns a cold, exterior-matched retry may opt in.
+    stop_on_threshold_cycle: bool = False
 
     @property
     def citation_keys(self) -> tuple[str, ...]:
@@ -1577,6 +1582,54 @@ def _scf_changes_converged(dn, dv, dn_tol, dv_tol) -> bool:
                 and dn_tol is not None and dv_tol is not None
                 and np.isfinite(dn) and np.isfinite(dv)
                 and dn < dn_tol and dv < dv_tol)
+
+
+def _report_full_debug_step(it, dn, dv, q_ws, q_bound, q_cont, zbar, charge_rel):
+    """Keep the residuals aligned and label the charges in narrow species columns."""
+    if aa_progress_active():
+        aa_iteration(it, dn, dv)
+        aa_print(
+            f"Q_WS={q_ws:.3f}  Q_bound={q_bound:.3f}  Q_cont={q_cont:.3f}\n"
+            f"Zbar={zbar:.3f}  charge_rel={charge_rel:.3e}"
+        )
+    else:
+        aa_print(
+            f"  {it:3d} | {dn:7.3e} | {dv:7.3e} | "
+            f"{q_ws:7.3f} | {q_bound:7.3f} | {q_cont:7.3f} | "
+            f"{zbar:7.3f} | {charge_rel:9.3e}"
+        )
+
+
+def _threshold_cycle(frames: deque) -> dict[str, Any] | None:
+    """Identify a repeatedly lost, unresolved finite-box orbital.
+
+    Use the mixture branch guard's minimum evidence (eight samples, four
+    crossings, three visits per side), applied to each (l, radial index).
+    A last-frame transition rules out stale oscillations. A resolved level
+    changing its occupation or reliability alone never counts as a crossing.
+    This is a recovery heuristic, independent of the SCF acceptance tests.
+    """
+    if len(frames) < 8:
+        return None
+    changed = frames[-1].keys() ^ frames[-2].keys()
+    for key in sorted(changed, reverse=True):
+        present = [key in frame for frame in frames]
+        if min(sum(present), len(frames) - sum(present)) < 3:
+            continue
+        crossings = sum(a != b for a, b in zip(present, present[1:]))
+        if crossings < 4:
+            continue
+        visits = [frame[key] for frame in frames if key in frame]
+        if all(state["numerical_status"] == "unresolved" for state in visits):
+            return {
+                "l": key[0],
+                "state_index": key[1],
+                "crossings": crossings,
+                "max_binding_ha": max(
+                    state["binding_below_continuum_edge_ha"] for state in visits
+                ),
+            }
+    return None
 
 
 def _scf_stagnated(history: list[dict[str, Any]], *, dn_tol: float | None,
@@ -3262,13 +3315,13 @@ def _scf_fixed_mu(config: KSDTFConfig,
     # outer radial taper.
     shift_tail = bool(config.shift_v_eff_tail or ph_gauge_fix)
     if config.shift_v_eff_tail and config.debug:
-        print(
+        aa_print(
             "  [SCF] Enabling V_eff tail shift to align zero-energy cutoff "
             f"(mode={config.v_tail_mode}, frac={config.v_tail_fraction})."
         )
     outer_decay = bool(config.full_v_eff_outer_decay)
     if outer_decay and config.debug:
-        print(
+        aa_print(
             "  [SCF] Enabling experimental full V_eff outer decay "
             f"(start={float(config.full_v_eff_outer_decay_start_rws):.3f}*R_ws, "
             f"lambda={float(config.full_v_eff_outer_decay_length_rws):.3f}*R_ws)."
@@ -3346,16 +3399,18 @@ def _scf_fixed_mu(config: KSDTFConfig,
 
     if config.verbose:
         if not config.debug:
-            print("  iter |       d_n |       d_v")
+            aa_print("  iter |       d_n |       d_v")
         else:
-            print(f"  [SCF] mu={mu:.6f} Ha, n0={n0:.6e}")
+            aa_print(f"  [SCF] mu={mu:.6f} Ha, n0={n0:.6e}")
         if config.debug and compute_external:
-            print(
+            aa_print(
                 "  iter | dn_rel | dv_rel | Q_full | Q_bound | Q_cont | "
                 "Zbar | charge_rel | dZbar"
             )
+        elif config.debug and aa_progress_active():
+            aa_print("  iter       d_n       d_v")
         elif config.debug:
-            print(
+            aa_print(
                 "  iter | dn_rel | dv_rel | Q_full | Q_bound | Q_cont | "
                 "Zbar | charge_rel"
             )
@@ -4270,23 +4325,23 @@ def _scf_fixed_mu(config: KSDTFConfig,
         })
         if config.verbose and (it % max(int(config.print_every), 1) == 0):
             if not config.debug:
-                print(f"  {it:4d} | {dn_rel:9.3e} | {dv_rel:9.3e}")
+                aa_iteration(it, dn_rel, dv_rel)
             elif compute_external:
-                print(
+                aa_print(
                     f"  {it:3d} | {dn_rel:7.3e} | {dv_rel:7.3e} | "
                     f"{charge_ws:7.3f} | {charge_bound:7.3f} | {charge_cont:7.3f} | "
-                    f"{zbar:7.3f} | {charge_rel:9.3e} | {dzbar_rel:7.3e}"
+                    f"{zbar:7.3f} | {charge_rel:9.3e} | {dzbar_rel:7.3e}",
+                    kind="iteration",
                 )
             else:
-                print(
-                    f"  {it:3d} | {dn_rel:7.3e} | {dv_rel:7.3e} | "
-                    f"{charge_ws:7.3f} | {charge_bound:7.3f} | {charge_cont:7.3f} | "
-                    f"{zbar:7.3f} | {charge_rel:9.3e}"
+                _report_full_debug_step(
+                    it, dn_rel, dv_rel, charge_ws, charge_bound, charge_cont,
+                    zbar, charge_rel,
                 )
             if config.debug:
-                print(f"      cont_e_max={float(cont_e_max_iter):.6f} Ha")
+                aa_print(f"      cont_e_max={float(cont_e_max_iter):.6f} Ha")
             if config.debug and perf_on and perf_show_stage and (it % perf_every == 0):
-                print(
+                aa_print(
                     "      perf[s]: "
                     f"prep_basis={perf.get('prep_basis', 0.0):.3f}, "
                     f"continuum={perf.get('continuum', 0.0):.3f}, "
@@ -4472,7 +4527,9 @@ def _scf_neutral_inner(config: KSDTFConfig,
     7) Apply source-closure regularization (optional, potential-source only).
     8) Mix potentials (linear/Eyert), record diagnostics, test convergence.
     """
-    stagnation_stop = False
+    stop_reason = "not_converged"
+    threshold_frames = deque(maxlen=8)
+    threshold_cycle = None
     r_cont, step_cont, kind_cont = _build_grid(config)
     r_ws = _resolve_r_ws(config.n_i, config.r_ws)
     if config.n_i is None:
@@ -4538,13 +4595,13 @@ def _scf_neutral_inner(config: KSDTFConfig,
     # offset can be misclassified as a diffuse near-zero bound state.
     shift_tail = bool(config.shift_v_eff_tail or ph_gauge_fix)
     if config.shift_v_eff_tail and config.debug:
-        print(
+        aa_print(
             "  [SCF] Enabling V_eff tail shift to align zero-energy cutoff "
             f"(mode={config.v_tail_mode}, frac={config.v_tail_fraction})."
         )
     outer_decay = bool(config.full_v_eff_outer_decay)
     if outer_decay and config.debug:
-        print(
+        aa_print(
             "  [SCF] Enabling experimental full V_eff outer decay "
             f"(start={float(config.full_v_eff_outer_decay_start_rws):.3f}*R_ws, "
             f"lambda={float(config.full_v_eff_outer_decay_length_rws):.3f}*R_ws)."
@@ -4620,16 +4677,18 @@ def _scf_neutral_inner(config: KSDTFConfig,
 
     if config.verbose:
         if not config.debug:
-            print("  iter |       d_n |       d_v")
+            aa_print("  iter |       d_n |       d_v")
         else:
-            print(f"  [SCF] mu={mu:.6f} Ha, n0={n0:.6e}")
+            aa_print(f"  [SCF] mu={mu:.6f} Ha, n0={n0:.6e}")
         if config.debug and compute_external:
-            print(
+            aa_print(
                 "  iter | dn_rel | dv_rel | Q_full | Q_bound | Q_cont | "
                 "Zbar | charge_rel | dZbar"
             )
+        elif config.debug and aa_progress_active():
+            aa_print("  iter       d_n       d_v")
         elif config.debug:
-            print(
+            aa_print(
                 "  iter | dn_rel | dv_rel | Q_full | Q_bound | Q_cont | "
                 "Zbar | charge_rel"
             )
@@ -5340,8 +5399,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
             f_hi = charge_hi - z_val
 
             if mu_verbose:
-                print(f"[mu bracket] mu_lo={mu_lo_eval:.3f}, charge_err={f_lo:.3e}")
-                print(f"[mu bracket] mu_hi={mu_hi_eval:.3f}, charge_err={f_hi:.3e}")
+                aa_print(f"[mu bracket] mu_lo={mu_lo_eval:.3f}, charge_err={f_lo:.3e}")
+                aa_print(f"[mu bracket] mu_hi={mu_hi_eval:.3f}, charge_err={f_hi:.3e}")
 
             if f_lo * f_hi > 0.0:
                 if mu_bounds_strict:
@@ -5356,8 +5415,12 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     f_lo = charge_lo - z_val
                     f_hi = charge_hi - z_val
                     if mu_verbose:
-                        print(f"[mu expand] mu_lo={mu_lo_eval:.3f}, charge_err={f_lo:.3e}")
-                        print(f"[mu expand] mu_hi={mu_hi_eval:.3f}, charge_err={f_hi:.3e}")
+                        aa_print(
+                            f"[mu expand] mu_lo={mu_lo_eval:.3f}, charge_err={f_lo:.3e}"
+                        )
+                        aa_print(
+                            f"[mu expand] mu_hi={mu_hi_eval:.3f}, charge_err={f_hi:.3e}"
+                        )
                     if f_lo * f_hi <= 0.0:
                         break
                     if mu_lo_eval <= mu_min_bound and mu_hi_eval >= mu_max_bound:
@@ -5380,7 +5443,10 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     f_lo = float(f_scan[i0])
                     f_hi = float(f_scan[i0 + 1])
                     if mu_verbose:
-                        print(f"[mu scan] bracketing in [{mu_lo_eval:.3f}, {mu_hi_eval:.3f}]")
+                        aa_print(
+                            f"[mu scan] bracketing in [{mu_lo_eval:.3f}, "
+                            f"{mu_hi_eval:.3f}]"
+                        )
                 else:
                     i_best = int(np.argmin(np.abs(f_scan)))
                     mu_best = float(mu_scan[i_best])
@@ -5396,7 +5462,10 @@ def _scf_neutral_inner(config: KSDTFConfig,
                             f_scan[i_best],
                         )
                     if mu_verbose:
-                        print("  [mu] No bracket found; using best |charge_err| from scan.")
+                        aa_print(
+                            "  [mu] No bracket found; using best |charge_err| from "
+                            "scan."
+                        )
                     n_full_best, n_bound_best, n_cont_best, _, ion_gamma_best, eval_diag_best = _eval_mu_cached(mu_best)
                     return _package_mu_solution(
                         mu_best,
@@ -5417,7 +5486,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     n_full_val, _, _, charge1, _, _ = _eval_mu_cached(mu1)
                     charge1 = charge1 - z_val
                     if mu_verbose:
-                        print(f"[mu iter] mu={mu1:.4f}, charge_err={charge1:.3e}")
+                        aa_print(f"[mu iter] mu={mu1:.4f}, charge_err={charge1:.3e}")
                     if abs(charge1) < config.mu_tol:
                         break
                     denom = (charge1 - charge0) if abs(charge1 - charge0) > 1e-14 else 1e-14
@@ -5440,7 +5509,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     _, _, _, charge_val, _, _ = _eval_mu_cached(mu_val)
                     charge = charge_val - z_val
                     if mu_verbose:
-                        print(f"[mu iter] mu={mu_val:.4f}, charge_err={charge:.3e}")
+                        aa_print(f"[mu iter] mu={mu_val:.4f}, charge_err={charge:.3e}")
                     return charge
 
                 try:
@@ -5459,7 +5528,9 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 except RuntimeError as exc:
                     root_diagnostics = {"method": "bracket", "fallback_from": "brent"}
                     if mu_verbose:
-                        print(f"[mu brent] failed ({exc}); falling back to bisection.")
+                        aa_print(
+                            f"[mu brent] failed ({exc}); falling back to bisection."
+                        )
 
             mu_left, mu_right = mu_lo_eval, mu_hi_eval
             f_left = f_lo
@@ -5469,7 +5540,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 n_full_mid, n_bound_mid, n_cont_mid, charge_mid, ion_gamma_val, eval_diag_mid = _eval_mu_cached(mu_mid)
                 charge_mid = charge_mid - z_val
                 if mu_verbose:
-                    print(f"[mu iter] mu={mu_mid:.4f}, charge_err={charge_mid:.3e}")
+                    aa_print(f"[mu iter] mu={mu_mid:.4f}, charge_err={charge_mid:.3e}")
                 if abs(charge_mid) < config.mu_tol:
                     return _package_mu_solution(
                         mu_mid,
@@ -6026,7 +6097,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     iteration=it, next_e_max_ha=next_e_max, **exc.diagnostics,
                 ))
                 if config.debug:
-                    print(f"      [e_max-retry] iter={it:3d}, unbracketed "
+                    aa_print(f"      [e_max-retry] iter={it:3d}, unbracketed "
                           f"neutrality; cont_e_max={next_e_max:.6f} Ha")
                 iter_e_max_floor = next_e_max
                 continue
@@ -6036,7 +6107,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 break
             if retry_idx == _CONT_E_MAX_RETRY_MAX_TRIES - 1:
                 if config.debug:
-                    print(
+                    aa_print(
                         "      [e_max-retry] "
                         f"iter={it:3d}, charge_rel={charge_rel_try:.3e}; "
                         "reached retry limit and accepting this SCF iteration"
@@ -6044,7 +6115,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                 break
             next_e_max = float(attempt_state["cont_e_max_iter"]) + _CONT_E_MAX_RETRY_STEP_HA
             if config.debug:
-                print(
+                aa_print(
                     "      [e_max-retry] "
                     f"iter={it:3d}, charge_rel={charge_rel_try:.3e}; "
                     f"retrying same SCF iteration with cont_e_max={next_e_max:.6f} Ha"
@@ -6353,17 +6424,18 @@ def _scf_neutral_inner(config: KSDTFConfig,
         # (18) Optional iteration printout.
         if config.verbose and (it % config.print_every == 0):
             if not config.debug:
-                print(f"  {it:4d} | {dn_rel:9.3e} | {dv_rel:9.3e}")
+                aa_iteration(it, dn_rel, dv_rel)
             elif compute_external:
-                print(
+                aa_print(
                     f"  {it:3d} | {dn_rel:7.3e} | {dv_rel:7.3e} | "
                     f"{charge_ws:7.3f} | {charge_bound:7.3f} | {charge_cont:7.3f} | "
-                    f"{zbar:7.3f} | {charge_rel:9.3e} | {dzbar_rel:7.3e}"
+                    f"{zbar:7.3f} | {charge_rel:9.3e} | {dzbar_rel:7.3e}",
+                    kind="iteration",
                 )
-                print(f"      cont_e_max={float(cont_e_max_iter):.6f} Ha")
+                aa_print(f"      cont_e_max={float(cont_e_max_iter):.6f} Ha")
                 if perf_on and (it % perf_every == 0):
                     if perf_show_stage:
-                        print(
+                        aa_print(
                             "      perf[s]: "
                             f"basis={perf.get('basis_build', 0.0):.3f}, "
                             f"bound={perf.get('bound_solve', 0.0):.3f}, "
@@ -6376,7 +6448,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                             f"total={perf.get('total', 0.0):.3f}"
                         )
                     if perf_show_basis and np.isfinite(perf.get("basis_n_eval", np.nan)):
-                        print(
+                        aa_print(
                             "      perf[basis]: "
                             f"n_eval={_fmt_perf_int(perf.get('basis_n_eval', np.nan))}, "
                             f"n_cache_hits={_fmt_perf_int(perf.get('basis_n_cache_hits', np.nan))}, "
@@ -6386,22 +6458,21 @@ def _scf_neutral_inner(config: KSDTFConfig,
                             f"n_windows={_fmt_perf_int(perf.get('basis_n_windows', np.nan))}"
                         )
                     if perf_show_basis and np.isfinite(perf.get("basis_ext_n_eval", np.nan)):
-                        print(
+                        aa_print(
                             "      perf[basis_ext]: "
                             f"n_eval={_fmt_perf_int(perf.get('basis_ext_n_eval', np.nan))}, "
                             f"n_cache_hits={_fmt_perf_int(perf.get('basis_ext_n_cache_hits', np.nan))}, "
                             f"n_e_basis={_fmt_perf_int(perf.get('basis_ext_n_e', np.nan))}"
                         )
             else:
-                print(
-                    f"  {it:3d} | {dn_rel:7.3e} | {dv_rel:7.3e} | "
-                    f"{charge_ws:7.3f} | {charge_bound:7.3f} | {charge_cont:7.3f} | "
-                    f"{zbar:7.3f} | {charge_rel:9.3e}"
+                _report_full_debug_step(
+                    it, dn_rel, dv_rel, charge_ws, charge_bound, charge_cont,
+                    zbar, charge_rel,
                 )
-                print(f"      cont_e_max={float(cont_e_max_iter):.6f} Ha")
+                aa_print(f"      cont_e_max={float(cont_e_max_iter):.6f} Ha")
                 if perf_on and (it % perf_every == 0):
                     if perf_show_stage:
-                        print(
+                        aa_print(
                             "      perf[s]: "
                             f"basis={perf.get('basis_build', 0.0):.3f}, "
                             f"bound={perf.get('bound_solve', 0.0):.3f}, "
@@ -6414,7 +6485,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                             f"total={perf.get('total', 0.0):.3f}"
                         )
                     if perf_show_basis and np.isfinite(perf.get("basis_n_eval", np.nan)):
-                        print(
+                        aa_print(
                             "      perf[basis]: "
                             f"n_eval={_fmt_perf_int(perf.get('basis_n_eval', np.nan))}, "
                             f"n_cache_hits={_fmt_perf_int(perf.get('basis_n_cache_hits', np.nan))}, "
@@ -6424,7 +6495,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                             f"n_windows={_fmt_perf_int(perf.get('basis_n_windows', np.nan))}"
                         )
                     if perf_show_basis and np.isfinite(perf.get("basis_ext_n_eval", np.nan)):
-                        print(
+                        aa_print(
                             "      perf[basis_ext]: "
                             f"n_eval={_fmt_perf_int(perf.get('basis_ext_n_eval', np.nan))}, "
                             f"n_cache_hits={_fmt_perf_int(perf.get('basis_ext_n_cache_hits', np.nan))}, "
@@ -6436,7 +6507,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     idx_tail = int(np.searchsorted(r_cont, float(tail_r_cut_diag)))
                     idx_tail = max(0, min(idx_tail, r_cont.size - 1))
                     delta_tail = float(n_cont[idx_tail] - n0)
-                    print(
+                    aa_print(
                         f"      tail_diag: r_cut={float(tail_r_cut_diag):.3f}, "
                         f"n_cont(r_cut)-n0={delta_tail:.3e}"
                     )
@@ -6446,7 +6517,7 @@ def _scf_neutral_inner(config: KSDTFConfig,
                     fit_rel_improve = n_cont_tail_meta.get("fit_rel_improve_full", np.nan)
                     fit_signal_max = n_cont_tail_meta.get("fit_signal_max", np.nan)
                     fit_signal_threshold = n_cont_tail_meta.get("fit_signal_threshold", np.nan)
-                    print(
+                    aa_print(
                         "      tail_auto: "
                         f"selected={tail_model_sel}, "
                         f"rel_improve={float(fit_rel_improve):.3e}, "
@@ -6534,13 +6605,24 @@ def _scf_neutral_inner(config: KSDTFConfig,
             scf_converged = True
             break
 
+        if config.stop_on_threshold_cycle and not in_ph_stage:
+            states = attempt_state["bound_state_diagnostics"]["states"]
+            threshold_frames.append({
+                (state["l"], state["state_index"]): state for state in states
+            })
+            if not passed:
+                threshold_cycle = _threshold_cycle(threshold_frames)
+                if threshold_cycle is not None:
+                    stop_reason = "threshold_cycle"
+                    break
+
         if (config.stop_on_stagnation and not in_ph_stage
                 and scf_iters - len(history) >= 20
                 and _scf_stagnated(history, dn_tol=config.dn_tol,
                                    dv_tol=config.dv_tol, tol=config.tol)):
-            stagnation_stop = True
+            stop_reason = "stagnation"
             if config.verbose:
-                print("[SCF] stalled; returning an unconverged state for recovery")
+                aa_print("[SCF] stalled; returning an unconverged state for recovery")
             break
 
         n_full_prev = n_full.copy()
@@ -6744,8 +6826,8 @@ def _scf_neutral_inner(config: KSDTFConfig,
         "n_full_pre_tail": n_full_pre_tail,
         "n_full_source": n_full_source,
         "n_full_source_provenance": "final_refreshed_fixed_point_candidate",
-        "scf_stop_reason": ("converged" if scf_converged else
-                            "stagnation" if stagnation_stop else "not_converged"),
+        "scf_stop_reason": "converged" if scf_converged else stop_reason,
+        "threshold_cycle": threshold_cycle,
         "source_closure_meta": source_closure_meta,
         "n_ext": n_ext,
         "n_ext_pre_tail": n_ext_pre_tail,
@@ -7058,10 +7140,13 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
             })
             if config.debug:
                 if result1.get("neutrality_mode", "ws") == "ws":
-                    print(f"[mu iter] mu={mu1:.4f}, charge_err={charge1:.3e}")
+                    aa_print(f"[mu iter] mu={mu1:.4f}, charge_err={charge1:.3e}")
                 else:
                     f_ws = _f_ws(result1)
-                    print(f"[mu iter] mu={mu1:.4f}, charge_err={charge1:.3e}, f_ws={f_ws:.3e}")
+                    aa_print(
+                        f"[mu iter] mu={mu1:.4f}, charge_err={charge1:.3e}, "
+                        f"f_ws={f_ws:.3e}"
+                    )
             if abs(charge1) < config.mu_tol:
                 result1["mu_history"] = mu_history
                 return _finish_outer_mu(result1, config, charge1)
@@ -7078,14 +7163,14 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
             delta = mu_new - mu1
             if abs(delta) > max_step:
                 if config.debug:
-                    print("  [mu] Secant step limited to stay near initial guess.")
+                    aa_print("  [mu] Secant step limited to stay near initial guess.")
                 mu_new = mu1 + np.sign(delta) * max_step
 
             if not np.isfinite(mu_new):
                 raise ValueError("secant update produced non-finite mu; adjust mu_bounds or mu_bracket_step.")
             if mu_new <= mu_min_bound or mu_new >= mu_max_bound:
                 if config.debug:
-                    print("  [mu] Secant step hit mu_bounds; clamping.")
+                    aa_print("  [mu] Secant step hit mu_bounds; clamping.")
                 eps = 1e-6 * (mu_max_bound - mu_min_bound)
                 mu_new = min(max(mu_new, mu_min_bound + eps), mu_max_bound - eps)
 
@@ -7130,15 +7215,23 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
             if mu_solver == "brent":
                 raise ValueError("mu_hi yields zbar below mu_zbar_min; increase mu_hi or lower mu_zbar_min.")
             if config.debug:
-                print("  [mu] mu_hi yields Zbar below mu_zbar_min; continuing bracket.")
+                aa_print(
+                    "  [mu] mu_hi yields Zbar below mu_zbar_min; continuing bracket."
+                )
 
     if config.debug:
         if result_lo.get("neutrality_mode", "ws") == "ws":
-            print(f"[mu bracket] mu_lo={mu_lo:.3f}, charge_err={charge_lo:.3e}")
-            print(f"[mu bracket] mu_hi={mu_hi:.3f}, charge_err={charge_hi:.3e}")
+            aa_print(f"[mu bracket] mu_lo={mu_lo:.3f}, charge_err={charge_lo:.3e}")
+            aa_print(f"[mu bracket] mu_hi={mu_hi:.3f}, charge_err={charge_hi:.3e}")
         else:
-            print(f"[mu bracket] mu_lo={mu_lo:.3f}, charge_err={charge_lo:.3e}, f_ws={_f_ws(result_lo):.3e}")
-            print(f"[mu bracket] mu_hi={mu_hi:.3f}, charge_err={charge_hi:.3e}, f_ws={_f_ws(result_hi):.3e}")
+            aa_print(
+                f"[mu bracket] mu_lo={mu_lo:.3f}, charge_err={charge_lo:.3e}, "
+                f"f_ws={_f_ws(result_lo):.3e}"
+            )
+            aa_print(
+                f"[mu bracket] mu_hi={mu_hi:.3f}, charge_err={charge_hi:.3e}, "
+                f"f_ws={_f_ws(result_hi):.3e}"
+            )
 
     if charge_lo == 0.0:
         return _finish_outer_mu(result_lo, config, charge_lo)
@@ -7167,9 +7260,14 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
                 last_valid = (mu_lo, result_lo, charge_lo)
                 if config.debug:
                     if result_lo.get("neutrality_mode", "ws") == "ws":
-                        print(f"[mu expand] mu_lo={mu_lo:.3f}, charge_err={charge_lo:.3e}")
+                        aa_print(
+                            f"[mu expand] mu_lo={mu_lo:.3f}, charge_err={charge_lo:.3e}"
+                        )
                     else:
-                        print(f"[mu expand] mu_lo={mu_lo:.3f}, charge_err={charge_lo:.3e}, f_ws={_f_ws(result_lo):.3e}")
+                        aa_print(
+                            f"[mu expand] mu_lo={mu_lo:.3f}, "
+                            f"charge_err={charge_lo:.3e}, f_ws={_f_ws(result_lo):.3e}"
+                        )
                 if n0_lo < n0_floor and charge_lo > 0.0:
                     break
             elif charge_lo < 0.0 and charge_hi < 0.0:
@@ -7182,9 +7280,14 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
                     break
                 if config.debug:
                     if result_hi.get("neutrality_mode", "ws") == "ws":
-                        print(f"[mu expand] mu_hi={mu_hi:.3f}, charge_err={charge_hi:.3e}")
+                        aa_print(
+                            f"[mu expand] mu_hi={mu_hi:.3f}, charge_err={charge_hi:.3e}"
+                        )
                     else:
-                        print(f"[mu expand] mu_hi={mu_hi:.3f}, charge_err={charge_hi:.3e}, f_ws={_f_ws(result_hi):.3e}")
+                        aa_print(
+                            f"[mu expand] mu_hi={mu_hi:.3f}, "
+                            f"charge_err={charge_hi:.3e}, f_ws={_f_ws(result_hi):.3e}"
+                        )
             else:
                 break
             if charge_lo * charge_hi <= 0.0:
@@ -7225,10 +7328,13 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
             })
             if config.debug:
                 if result.get("neutrality_mode", "ws") == "ws":
-                    print(f"[mu iter] mu={mu_key:.4f}, charge_err={charge:.3e}")
+                    aa_print(f"[mu iter] mu={mu_key:.4f}, charge_err={charge:.3e}")
                 else:
                     f_ws = _f_ws(result)
-                    print(f"[mu iter] mu={mu_key:.4f}, charge_err={charge:.3e}, f_ws={f_ws:.3e}")
+                    aa_print(
+                        f"[mu iter] mu={mu_key:.4f}, charge_err={charge:.3e}, "
+                        f"f_ws={f_ws:.3e}"
+                    )
             return float(charge)
 
         mu_root, root_diagnostics = _neutral_mu_brent(f, mu_lo, mu_hi, config)
@@ -7260,10 +7366,13 @@ def solve_ks_dft_is(config: KSDTFConfig) -> Dict[str, Any]:
 
         if config.debug:
             if result_mid.get("neutrality_mode", "ws") == "ws":
-                print(f"[mu iter] mu={mu_mid:.4f}, charge_err={charge_mid:.3e}")
+                aa_print(f"[mu iter] mu={mu_mid:.4f}, charge_err={charge_mid:.3e}")
             else:
                 f_ws = _f_ws(result_mid)
-                print(f"[mu iter] mu={mu_mid:.4f}, charge_err={charge_mid:.3e}, f_ws={f_ws:.3e}")
+                aa_print(
+                    f"[mu iter] mu={mu_mid:.4f}, charge_err={charge_mid:.3e}, "
+                    f"f_ws={f_ws:.3e}"
+                )
 
         v_full = result_mid["v_full"]
         v_ext = result_mid["v_ext"]

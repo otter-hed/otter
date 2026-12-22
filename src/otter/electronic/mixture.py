@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import perf_counter
@@ -36,6 +37,7 @@ from otter.numerics.grids import create_sqrt_grid
 from otter._workflow_results import electronic_result_diagnostics
 from otter.data.elements import element as element_info
 from otter.data.helpers import ion_density_bohr3
+from otter.electronic._aa_progress import mixture_aa_progress, route_aa_output
 from otter.electronic.continuum.scattering import ResonanceQuadratureError
 from otter.io import save_mixture_data
 from otter.electronic.full_external import (
@@ -921,6 +923,64 @@ def _solve_species_from_config(cfg_species: FullExternalConfig) -> dict[str, Any
         raise
 
 
+def _species_progress_result(cfg, result, *, elapsed=None, cached=False):
+    """Format a result using the existing full-spectrum report."""
+    marker = result.get("stage2_converged", result.get("converged"))
+    status = ("SCF status unavailable" if marker is None
+              else "Converged" if marker else "Not converged")
+    if cfg.run_mode != "full" and cfg.ext_scf_enabled and marker:
+        ext = result.get("ext_status", {})
+        if not ext.get("converged"):
+            status = "External SCF not converged"
+    if cached:
+        status += " (cached)"
+    elif elapsed is not None:
+        status += f" | {elapsed:.2f} s"
+    lines = [status]
+    if "mu" in result:
+        lines.append(f"mu = {float(result['mu']):.8f} Ha")
+    if cfg.run_mode == "full" and "r_ws" in result:
+        lines.append(f"R_WS = {result['r_ws']:.6f} a0")
+    if "zbar_ws" in result:
+        lines.append(f"Zbar_WS = {float(result['zbar_ws']):.6f}")
+    elif "zbar" in result:
+        lines.append(f"Zbar = {float(result['zbar']):.6f}")
+    if result.get("full_result_reused"):
+        lines.append("Full AA reused")
+    else:
+        with route_aa_output(
+            lambda kind, message: lines.append(message.removeprefix("  "))
+        ):
+            _print_full_spectrum(result)
+    return "\n".join(lines)
+
+
+def _solve_reported_species(cfg, send, retry=""):
+    """Route AA progress while preserving the worker result."""
+    symbol = _symbol_key(cfg.element)
+    send((symbol, "start", "Running AA"))
+    if retry:
+        send((symbol, "retry", retry))
+    started = perf_counter()
+    try:
+        with route_aa_output(lambda kind, text: send((symbol, kind, text))):
+            result = _solve_species_from_config(cfg)
+    except Exception as error:
+        send((symbol, "result", f"Failed | {type(error).__name__}: {error}"))
+        raise
+    send((symbol, "result", _species_progress_result(
+        cfg, result, elapsed=perf_counter() - started,
+    )))
+    return result
+
+
+def _retry_species(cfg, progress, stage, reasons):
+    if progress is None:
+        return _solve_species_from_config(cfg)
+    reason = ", ".join(reasons).replace("_", " ") or "SCF recovery"
+    return _solve_reported_species(cfg, progress.accept, f"{stage} | {reason}")
+
+
 def _initial_weight_guesses(
     *,
     fractions: np.ndarray,
@@ -1454,6 +1514,10 @@ class _MixtureEvaluator:
         self._species_init_cache[symbol] = []
 
     def evaluate(self, theta: np.ndarray) -> dict[str, Any]:
+        with ExitStack() as display:
+            return self._evaluate(theta, display)
+
+    def _evaluate(self, theta: np.ndarray, display: ExitStack) -> dict[str, Any]:
         theta_arr = np.asarray(theta, dtype=float)
         cache_key = tuple(np.round(theta_arr, int(self.cfg.cache_round_digits)))
         cached = self.cache.get(cache_key)
@@ -1491,6 +1555,10 @@ class _MixtureEvaluator:
                 )
             species_cfgs.append(cfg_species)
 
+        progress = display.enter_context(mixture_aa_progress(
+            f"mixture Trial {self._eval_counter + 1} | Full AA",
+            self.symbols, species_cfgs, self._executor,
+        ))
         full_results: list[dict[str, Any] | None] = [None] * len(self.elements)
         miss_indices: list[int] = []
         miss_cfgs: list[FullExternalConfig] = []
@@ -1501,6 +1569,11 @@ class _MixtureEvaluator:
             )
             if cached_species is not None:
                 full_results[idx] = cached_species
+                if progress is not None:
+                    progress.accept((self.symbols[idx], "result",
+                                     _species_progress_result(
+                                         cfg_species, cached_species, cached=True,
+                                     )))
                 continue
             miss_indices.append(idx)
             miss_cfgs.append(cfg_species)
@@ -1508,6 +1581,10 @@ class _MixtureEvaluator:
         miss_results: list[dict[str, Any]]
         if len(miss_cfgs) == 0:
             miss_results = []
+        elif progress is not None:
+            miss_results = progress.solve(
+                _solve_reported_species, miss_cfgs, self._executor,
+            )
         elif self._executor is None:
             miss_results = [_solve_species_from_config(cfg_species) for cfg_species in miss_cfgs]
         else:
@@ -1518,6 +1595,7 @@ class _MixtureEvaluator:
             cfg_species = species_cfgs[idx]
             symbol = self.symbols[idx]
             refine_latched = symbol in self._species_threshold_refine_latched
+            last_attempt = result_species
             initial_eligible, initial_reasons = _species_result_eligibility(
                 dict(result_species)
             )
@@ -1555,7 +1633,10 @@ class _MixtureEvaluator:
             cold_result: dict[str, Any] | None = None
             if cold_retry_attempted:
                 cfg_cold = replace(cfg_species, v_full_init=None)
-                cold_result = _solve_species_from_config(cfg_cold)
+                cold_result = _retry_species(
+                    cfg_cold, progress, "Cold-start retry", initial_reasons,
+                )
+                last_attempt = cold_result
                 self._species_result_cache_misses += 1
                 self._species_threshold_cold_retries += 1
                 cold_eligible, cold_reasons = _species_result_eligibility(
@@ -1618,7 +1699,11 @@ class _MixtureEvaluator:
                     cfg_species,
                     threshold_result=dict(refine_probe),
                 )
-                refine_result = _solve_species_from_config(cfg_refine)
+                refine_result = _retry_species(
+                    cfg_refine, progress, "Threshold-state retry",
+                    refine_retry_initial_reasons,
+                )
+                last_attempt = refine_result
                 self._species_result_cache_misses += 1
                 self._species_threshold_refine_retries += 1
                 refine_eligible, refine_retry_reasons = _species_result_eligibility(
@@ -1682,7 +1767,10 @@ class _MixtureEvaluator:
                     v_full_init=None,
                     b3_tail_model="a_only",
                 )
-                tail_retry_result = _solve_species_from_config(cfg_tail_retry)
+                tail_retry_result = _retry_species(
+                    cfg_tail_retry, progress, "A-only tail retry", tail_probe_reasons,
+                )
+                last_attempt = tail_retry_result
                 self._species_result_cache_misses += 1
                 self._species_threshold_b3_a_only_retries += 1
                 tail_retry_eligible, tail_retry_reasons = _species_result_eligibility(
@@ -1694,6 +1782,12 @@ class _MixtureEvaluator:
                     if tail_retry_is_root_surrogate:
                         self._species_threshold_b3_root_surrogates += 1
 
+            if progress is not None and result_species is not last_attempt:
+                progress.accept((symbol, "selected", "Selected earlier AA result"))
+                progress.accept((symbol, "result", _species_progress_result(
+                    cfg_species, result_species,
+                    elapsed=result_species.get("runtime_s"),
+                )))
             result_species = dict(result_species)
             result_species["mixture_threshold_cold_retry_attempted"] = bool(
                 cold_retry_attempted
@@ -1774,7 +1868,8 @@ class _MixtureEvaluator:
                     result=dict(result_species),
                 )
 
-        full_results = [dict(result_species) for result_species in full_results if result_species is not None]
+        display.close()
+        full_results = [dict(aa) for aa in full_results if aa is not None]
 
         mu_values = np.zeros(len(self.elements), dtype=float)
         for idx, result_species in enumerate(full_results):
@@ -1883,7 +1978,7 @@ class _MixtureEvaluator:
             if any(flag is None for flag in scf_flags):
                 aa_status = "unknown"
             if not (self.cfg.debug or self.cfg.verbose):
-                if self._eval_counter == 1:
+                if self._eval_counter == 1 and progress is None:
                     print(
                         f"  {'Trial':>5}  {'max|dmu| [Ha]':>13}  "
                         f"{'AA converged':>12}  {'AA calls':>8}  {'Wall [s]':>8}"
@@ -1897,14 +1992,21 @@ class _MixtureEvaluator:
                     if not eligible:
                         reason = ", ".join(reasons).replace("_", " ")
                         notes.append(f"excluded={symbol} ({reason})")
-                print(
-                    f"  {self._eval_counter:5d}  "
-                    f"{float(np.max(np.abs(residual))):13.3e}  "
-                    f"{aa_status:>12}  {hist_row['species_solves']:8d}  "
-                    f"{hist_row['elapsed_s']:8.2f}"
-                    + "".join(f"  {note}" for note in notes),
-                    flush=True,
-                )
+                error = float(np.max(np.abs(residual)))
+                calls = hist_row["species_solves"]
+                elapsed = hist_row["elapsed_s"]
+                if progress is None:
+                    summary = (
+                        f"  {self._eval_counter:5d}  {error:13.3e}  "
+                        f"{aa_status:>12}  {calls:8d}  {elapsed:8.2f}"
+                    )
+                else:
+                    summary = (
+                        f"[mixture] Trial {self._eval_counter} | "
+                        f"max|dmu|={error:.3e} Ha"
+                        f" | AA converged={aa_status} | calls={calls} | {elapsed:.2f} s"
+                    )
+                print(summary + "".join(f"  {note}" for note in notes), flush=True)
                 return record
             theta_txt = "[" + ", ".join(f"{float(val):.6f}" for val in theta_arr) + "]"
             mu_txt = "  ".join(
@@ -3427,7 +3529,6 @@ def solve_mixture_full_then_ext(cfg: MixtureConfig) -> dict[str, Any]:
         cfg.show_progress or cfg.debug or cfg.verbose
     )
     if report_external:
-        print("\n[external] Fixed-mu screening", flush=True)
         external_started = perf_counter()
     if run_mode == "full":
         final_results = [dict(sp["result"]) for sp in mixture_full["species"]]
@@ -3449,14 +3550,27 @@ def solve_mixture_full_then_ext(cfg: MixtureConfig) -> dict[str, Any]:
 
         jobs = int(cfg.species_parallel_jobs)
         backend = str(cfg.species_parallel_backend).strip().lower()
-        if jobs <= 1:
-            final_results = [_solve_species_from_config(cfg_species) for cfg_species in species_cfgs]
-        elif backend == "thread":
-            with ThreadPoolExecutor(max_workers=jobs) as executor:
-                final_results = list(executor.map(_solve_species_from_config, species_cfgs))
-        else:
-            with ProcessPoolExecutor(max_workers=jobs) as executor:
-                final_results = list(executor.map(_solve_species_from_config, species_cfgs))
+        pool = ThreadPoolExecutor if backend == "thread" else ProcessPoolExecutor
+        with (pool(max_workers=jobs) if jobs > 1 else nullcontext()) as executor:
+            with mixture_aa_progress(
+                "external AA | Fixed-mu screening",
+                [sp["element"] for sp in mixture_full["species"]],
+                species_cfgs, executor,
+            ) as progress:
+                if report_external and progress is None:
+                    print("\n[external] Fixed-mu screening", flush=True)
+                if progress is not None:
+                    final_results = progress.solve(
+                        _solve_reported_species, species_cfgs, executor,
+                    )
+                elif executor is None:
+                    final_results = [
+                        _solve_species_from_config(c) for c in species_cfgs
+                    ]
+                else:
+                    final_results = list(executor.map(
+                        _solve_species_from_config, species_cfgs,
+                    ))
     require_external = run_mode != "full"
     final_eligibility = [
         _species_result_eligibility(

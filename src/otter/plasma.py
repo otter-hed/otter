@@ -598,7 +598,12 @@ class Plasma(CitationMixin):
         Optional per-species AA overrides for mixture runs.
     species_parallel_jobs
         Number of species AA solves evaluated concurrently. ``None`` selects
-        one worker per species; use ``1`` for ordered diagnostic output.
+        one worker per species. Set ``1`` to evaluate species serially.
+    species_parallel_backend
+        Mixtures use separate worker processes by default (``"process"``).
+        Use ``"thread"`` to share the parent process. For multiprocessing
+        on platforms that use spawn, call ``plasma.solve()`` inside an
+        ``if __name__ == "__main__":`` guard.
     allow_unconverged_root
         Return mixture results for diagnosis even if the chemical potentials
         have not converged. By default, Otter stops before QOZ/HNC.
@@ -666,8 +671,7 @@ class Plasma(CitationMixin):
     allow_unconverged_aa: bool = False
     volume_weights_init: list[float] | tuple[float, ...] | None = None
     species_parallel_jobs: int | None = None
-    # None selects one worker per mixture species; set 1 for ordered diagnostics.
-    species_parallel_backend: str = "thread"
+    species_parallel_backend: str = "process"
 
     show_progress: bool = True
     show_mu_progress: bool = False
@@ -1589,6 +1593,7 @@ def _one_component_ion_structure(
             if np.any(np.isfinite(residual_local))
             else np.inf
         )
+        output_residual = float(residual_local[-1]) if residual_local.size else np.inf
         s_min_local = (
             float(np.min(s_arr_local)) if np.all(np.isfinite(s_arr_local)) else -np.inf
         )
@@ -1604,8 +1609,7 @@ def _one_component_ion_structure(
             )
         )
         converged_local = bool(
-            residual_local.size > 0
-            and best_residual_local <= float(cfg.hnc_tol)
+            0.0 <= output_residual <= float(cfg.hnc_tol)
             and np.all(np.isfinite(g_arr_local))
             and g_min_local >= 0.0
             and np.all(np.isfinite(s_arr_local))
@@ -1615,6 +1619,7 @@ def _one_component_ion_structure(
         return {
             "converged": converged_local,
             "best_residual": best_residual_local,
+            "output_residual": output_residual,
             "s_min": s_min_local,
             "s_max": s_max_local,
             "g_min": g_min_local,
@@ -1710,6 +1715,7 @@ def _one_component_ion_structure(
     final_hnc = _diagnose_one_component_hnc(g_r, s_k, residual_history)
     closure_transform_max_abs = float(final_hnc["closure_transform_max_abs"])
     hnc_best_residual = float(final_hnc["best_residual"])
+    hnc_output_residual = float(final_hnc["output_residual"])
     hnc_s_min = float(final_hnc["s_min"])
     hnc_s_max = float(final_hnc["s_max"])
     hnc_g_min = float(final_hnc["g_min"])
@@ -1718,7 +1724,7 @@ def _one_component_ion_structure(
     if bool(cfg.hnc_require_converged) and not hnc_converged:
         raise RuntimeError(
             "One-component OZ/HNC did not reach a physical fixed point: "
-            f"best residual={hnc_best_residual:.3e} "
+            f"output residual={hnc_output_residual:.3e} "
             f"(tol={float(cfg.hnc_tol):.3e}), "
             f"min S(k)={hnc_s_min:.3e}, max S(k)={hnc_s_max:.3e}, "
             f"min g(r)={hnc_g_min:.3e}, tail mean g(r)={hnc_g_tail_mean:.6f}, "
@@ -1813,7 +1819,7 @@ def _one_component_ion_structure(
         "hnc_iters": int(len(residual_history)),
         "hnc_converged": bool(hnc_converged),
         "hnc_best_residual": float(hnc_best_residual),
-        "hnc_output_residual": float(hnc_best_residual),
+        "hnc_output_residual": hnc_output_residual,
         "hnc_s_min": float(hnc_s_min),
         "hnc_s_max": float(hnc_s_max),
         "hnc_g_min": float(hnc_g_min),
@@ -2210,7 +2216,8 @@ def _multicomponent_ion_structure(
         hnc_s_min = -np.inf
         hnc_s_max = np.inf
     final_stage = dict(stage_meta[-1]) if stage_meta else {}
-    hnc_output_residual = float(final_stage.get("res_final", hnc_best_residual))
+    output_residual = float(residual_arr[-1]) if residual_arr.size else np.inf
+    hnc_output_residual = float(final_stage.get("res_final", output_residual))
     hnc_converged = bool(
         final_stage.get("converged", False)
         and final_stage.get("potential_scale") == 1.0

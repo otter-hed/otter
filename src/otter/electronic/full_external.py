@@ -20,6 +20,11 @@ from typing import Any
 
 import numpy as np
 
+from otter.electronic._aa_progress import (
+    aa_iteration,
+    aa_print,
+    aa_progress_active,
+)
 from otter.electronic.ks_dft import (
     KSDTFConfig,
     _apply_charge_constrained_b3_tail,
@@ -2177,7 +2182,8 @@ def _needs_threshold_state_refine_retry(
     )
     return bool(
         cfg.threshold_state_refine_retry
-        and ((unresolved and (not cfg.bound_zero_tail_refine or short_continuum))
+        and ((result.get("threshold_cycle") and not cfg.bound_zero_tail_refine)
+             or (unresolved and (not cfg.bound_zero_tail_refine or short_continuum))
              or failed_full_b3)
     )
 
@@ -2223,7 +2229,6 @@ def _threshold_energy_refinement(cfg: FullExternalConfig) -> FullExternalConfig:
         bound_zero_tail_min_binding_ha=min(cfg.bound_zero_tail_min_binding_ha, 1e-12),
         bound_zero_tail_scan_points=max(cfg.bound_zero_tail_scan_points, 64),
         cont_e_min=min(cfg.cont_e_min, 1e-10),
-        cont_e_tol=min(cfg.cont_e_tol, 2e-4),
         cont_dE_min=min(cfg.cont_dE_min, 1e-10),
         cont_near_zero_log_grid=True,
         cont_near_zero_log_points_per_decade=max(cfg.cont_near_zero_log_points_per_decade, 8),
@@ -2240,6 +2245,7 @@ def _needs_scf_energy_refinement(result: dict[str, Any], cfg: FullExternalConfig
     This is a bounded numerical recovery, not a relaxed acceptance threshold.
     """
     if (result.get("stage2_converged") is not False
+            or result.get("threshold_cycle")
             or result.get("threshold_state_status") == "unresolved"
             or cfg.cont_energy_mode != "adaptive"):
         return False
@@ -3531,7 +3537,7 @@ def _print_state_summary(
         "full": "full",
         "full+ext": "full + external",
     }.get(str(run_mode), str(run_mode))
-    print(
+    aa_print(
         f"[AA] {symbol} (Z={z_nuc}) | Rws={r_ws:.6f} a0 | {mode_label}"
     )
     if not debug:
@@ -3554,7 +3560,7 @@ def _print_state_summary(
     msg += f", l_cap_strategy={str(cont_l_cap_strategy)}"
     if cont_shards is not None:
         msg += f", cont_shards={int(cont_shards)}, shard_policy={str(cont_shard_policy)}"
-    print(msg)
+    aa_print(msg)
 
 
 _ORBITAL_LETTERS = "spdfghiklmnoqrtuvwxyz"
@@ -3652,13 +3658,13 @@ def _print_bound_levels(
 
     heading = indent or "\n"
     if not rows:
-        print(f"{heading}Bound levels: none")
+        aa_print(f"{heading}Bound levels: none")
         return
-    print(f"{heading}Bound levels")
-    print(f"{indent}  level |     E [Ha] |      f_FD")
-    print(f"{indent}  ------+------------+----------")
+    aa_print(f"{heading}Bound levels")
+    aa_print(f"{indent}  level |     E [Ha] |      f_FD")
+    aa_print(f"{indent}  ------+------------+----------")
     for _, _, label, energy, occupation in rows:
-        print(f"{indent}  {label:>5s} | {energy:10.5f} | {occupation:9.5f}")
+        aa_print(f"{indent}  {label:>5s} | {energy:10.5f} | {occupation:9.5f}")
 
 
 def _print_resonance_peaks(
@@ -3667,17 +3673,18 @@ def _print_resonance_peaks(
     """Report WS DOS peak energies and widths for the final full potential."""
     heading = indent or "\n"
     if peaks is None:
-        print(f"{heading}Full continuum resonances: unavailable")
+        aa_print(f"{heading}Full continuum resonances: unavailable")
         return
     detail = ""
     if undersampled:
         channels = ", ".join(str(ell) for ell in undersampled)
         detail = f", insufficient sampling for l = {channels}"
-    print(f"{heading}Full continuum resonances ({len(peaks)} detected{detail})")
+    count = str(len(peaks)) if aa_progress_active() else f"{len(peaks)} detected"
+    aa_print(f"{heading}Full continuum resonances ({count}{detail})")
     if not peaks:
         return
-    print(f"{indent}  {'l':<7} | {'E_peak [Ha]':>12} | {'FWHM [Ha]':>12}")
-    print(f"{indent}  --------+--------------+-------------")
+    aa_print(f"{indent}  {'l':<7} | {'E_peak [Ha]':>12} | {'FWHM [Ha]':>12}")
+    aa_print(f"{indent}  --------+--------------+-------------")
     for peak in peaks:
         ell = int(peak["l"])
         channel = (f"{ell} ({_ORBITAL_LETTERS[ell]})"
@@ -3685,7 +3692,7 @@ def _print_resonance_peaks(
         position, width = peak["peak_ha"], peak["fwhm_ha"]
         energy_text = "unresolved" if position is None else f"{position:.6g}"
         width_text = "unresolved" if width is None else f"{width:.6g}"
-        print(f"{indent}  {channel:<7} | {energy_text:>12} | {width_text:>12}")
+        aa_print(f"{indent}  {channel:<7} | {energy_text:>12} | {width_text:>12}")
 
 
 def _print_full_spectrum(result: dict[str, Any], *, indent: str = "") -> None:
@@ -4126,11 +4133,18 @@ def _external_fixed_mu_scf(
 
         if verbose and (it % max(int(print_every), 1) == 0):
             if not debug:
-                print(f"  {it:4d} | {dn_rel:9.3e} | {dv_rel:9.3e}")
+                aa_iteration(it, dn_rel, dv_rel)
             else:
-                print(
-                    f"  [ext] it={it:2d}  dn_rel={dn_rel:.3e}  dv_rel={dv_rel:.3e}  "
-                    f"err={err:.3e}  map_err={map_err:.3e}  "
+                if aa_progress_active():
+                    aa_iteration(it, dn_rel, dv_rel)
+                    prefix = ""
+                else:
+                    prefix = (
+                        f"  [ext] it={it:2d}  dn_rel={dn_rel:.3e}  "
+                        f"dv_rel={dv_rel:.3e}  "
+                    )
+                aa_print(
+                    f"{prefix}err={err:.3e}  map_err={map_err:.3e}  "
                     f"match_valid={matching_input_valid and matching_output_valid}  "
                     f"backtracks={matching_backtracks}  mix={current_mix:.3f}  scheme={scheme}  "
                     f"kappa={kappa_eff:.3e} Bohr^-1  "
@@ -4142,7 +4156,7 @@ def _external_fixed_mu_scf(
                 fit_rel_improve = tail_meta_ext.get("fit_rel_improve_full", np.nan)
                 fit_signal_max = tail_meta_ext.get("fit_signal_max", np.nan)
                 fit_signal_threshold = tail_meta_ext.get("fit_signal_threshold", np.nan)
-                print(
+                aa_print(
                     "      tail_auto: "
                     f"selected={tail_model_sel}, "
                     f"rel_improve={float(fit_rel_improve):.3e}, "
@@ -4156,7 +4170,7 @@ def _external_fixed_mu_scf(
                     if key in perf and np.isfinite(float(perf[key]))
                 )
                 if perf_line:
-                    print(f"      perf[s]: {perf_line}")
+                    aa_print(f"      perf[s]: {perf_line}")
 
         history.append({
             "iter": int(it),
@@ -4633,7 +4647,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
                     msg += f", e_max={float(cont_params_stage1['e_max']):.6f} Ha"
                 except Exception:
                     pass
-            print(msg)
+            aa_print(msg, kind="stage")
         cfg1_local = _build_ks_config(
             cfg,
             z_nuc=z_nuc,
@@ -4692,7 +4706,8 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         }
     elif skip_stage1:
         if scf_report:
-            print("[AA/full SCF: stage 1] skipped; using the continuation potential")
+            aa_print("[AA/full SCF: stage 1] skipped; using the continuation "
+                     "potential", kind="stage")
         stage1 = {
             "history": [],
             "mu": (
@@ -4764,7 +4779,7 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
                     f", continuation_mixer={stage2_mixer_scheme}, "
                     f"m={int(stage2_mixer_m)}, mix={float(stage2_mixer_mix):.3f}"
                 )
-            print(msg)
+            aa_print(msg, kind="stage")
         cfg2_local = _build_ks_config(
             cfg,
             z_nuc=z_nuc,
@@ -4791,11 +4806,20 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         # Only the initial inner-neutral pass may hand off early, and only
         # when this workflow owns the bounded energy/domain recovery below.
         # Raw KS solves, fixed-mu runs and recovery attempts keep their budgets.
-        cfg2_local = replace(cfg2_local, stop_on_stagnation=bool(
-            cfg.scf_stagnation_recovery and cfg2_local.mu_mode == "neutral"
-            and cfg2_local.mu_strategy == "inner"
-            and _needs_threshold_state_refine_retry({"stage2_converged": False}, cfg)
-        ))
+        early_recovery = (
+            cfg.scf_stagnation_recovery and cfg.threshold_state_refine_retry
+            and cfg2_local.mu_mode == "neutral" and cfg2_local.mu_strategy == "inner"
+        )
+        cfg2_local = replace(
+            cfg2_local,
+            stop_on_stagnation=early_recovery and _needs_threshold_state_refine_retry(
+                {"stage2_converged": False}, cfg
+            ),
+            stop_on_threshold_cycle=(
+                early_recovery and not cfg.bound_zero_tail_refine
+                and cfg.bound_energy_cut_mode == "zero"
+            ),
+        )
         full_local = solve_ks_dft_is(cfg2_local)
         full_local = _apply_b3_post_to_full_result(
             full_local,
@@ -4833,7 +4857,9 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         # does not retain the rejected potential's scattering-wave cache.
         first_seconds = time.perf_counter() - started
         if report:
-            print(f"[AA] {failed_window} Retrying quantum SCF from a TF potential.")
+            aa_print(
+                f"[AA] TF-start retry | {failed_window}", kind="retry",
+            )
         retry_cfg = replace(
             cfg,
             initial_potential="tf",
@@ -4918,7 +4944,10 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
     energy_refine_record = None
     if threshold_refine_retry and _needs_scf_energy_refinement(result, cfg):
         if report:
-            print("[AA] near-stationary full SCF; checking finer energy quadrature on the same A3 domain")
+            aa_print(
+                "[AA] Energy-quadrature retry | near-stationary full SCF on the "
+                "same A3 domain", kind="retry",
+            )
         first_pass_s = float(time.perf_counter() - started)
         refined_cfg = replace(
             cfg, cont_n_e_base=2*int(cfg.cont_n_e_base),
@@ -4996,6 +5025,13 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             # pole merely because the density/potential fixed point failed.
             shallow_l = int(cfg.bound_zero_tail_l_max)
             shallow_binding_ha = np.nan
+        cycle = result.get("threshold_cycle")
+        if cycle:
+            # The cycling orbital may be absent in the final refresh. Retain
+            # its channel as well as any unresolved pole found on that frame.
+            retry_reason = "repeated bound-continuum crossings"
+            shallow_l = max(shallow_l, cycle["l"])
+            shallow_binding_ha = max(cycle["max_binding_ha"], shallow_binding_ha)
         retry_max_binding_ha = max(
             float(cfg.bound_zero_tail_max_binding_ha),
             1.0e-2,
@@ -5007,10 +5043,11 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         )
         retry_cont_rmax_mult = _threshold_refine_cont_rmax_mult(cfg)
         if report:
-            print(
-                f"[AA] {retry_reason}; retrying with zero-tail "
+            aa_print(
+                f"[AA] Threshold-state retry | {retry_reason}; zero-tail "
                 f"matching through l={shallow_l}"
-                f"; A3 extends to {retry_cont_rmax_mult:g} R_geometry"
+                f"; A3 extends to {retry_cont_rmax_mult:g} R_geometry",
+                kind="retry",
             )
         first_pass_runtime_s = float(time.perf_counter() - started)
         retry_cfg = _threshold_energy_refinement(replace(
@@ -5051,6 +5088,8 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             "retry_runtime_s": retry_runtime_s,
             "total_runtime_s": total_runtime_s,
         }
+        if cycle:
+            retry_record["threshold_cycle"] = cycle
         retried["threshold_state_refine_retry"] = retry_record
         if energy_refine_record is not None:
             retried["scf_energy_refine_retry"] = energy_refine_record
@@ -5095,11 +5134,11 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
             max_line = _format_perf_summary_line(summary, field="timing_s", label="max")
             basis_line = _format_perf_summary_line(summary, field="basis_meta", label="mean")
             if mean_line:
-                print(f"  [perf-summary:{stage_label}] mean[s]: {mean_line}")
+                aa_print(f"  [perf-summary:{stage_label}] mean[s]: {mean_line}")
             if max_line:
-                print(f"  [perf-summary:{stage_label}] max[s]: {max_line}")
+                aa_print(f"  [perf-summary:{stage_label}] max[s]: {max_line}")
             if basis_line:
-                print(f"  [perf-summary:{stage_label}] mean[basis]: {basis_line}")
+                aa_print(f"  [perf-summary:{stage_label}] mean[basis]: {basis_line}")
 
     if do_external:
         # External-only SCF with fixed (mu,n0) from converged full solve.
@@ -5130,9 +5169,9 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         _, ext_params = _split_continuum_params_for_full_ext(cont_ext)
         ext_params["r_ws"] = float(full["r_ws"])
         if scf_report:
-            print(f"[AA/external SCF] {symbol}")
+            aa_print(f"[AA/external SCF] {symbol}", kind="stage")
             if not debug:
-                print("  iter |       d_n |       d_v")
+                aa_print("  iter |       d_n |       d_v")
         ext_start = None
         if cfg.ext_initial_potential == "tf":
             if initialization["model"] == "tf":
@@ -5217,9 +5256,9 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
         mean_line = _format_perf_summary_line(summary, field="timing_s", label="mean")
         max_line = _format_perf_summary_line(summary, field="timing_s", label="max")
         if mean_line:
-            print(f"  [perf-summary:ext] mean[s]: {mean_line}")
+            aa_print(f"  [perf-summary:ext] mean[s]: {mean_line}")
         if max_line:
-            print(f"  [perf-summary:ext] max[s]: {max_line}")
+            aa_print(f"  [perf-summary:ext] max[s]: {max_line}")
 
     # Potential decomposition arrays requested by downstream storage.
     r = np.asarray(result["r"], dtype=float)
@@ -6214,28 +6253,29 @@ def solve_full_then_external(cfg: FullExternalConfig) -> dict[str, Any]:
     result["runtime_s"] = float(elapsed)
     result["meta"]["runtime_s"] = float(elapsed)
     if report:
-        print(
-            f"[AA] {symbol} | "
-            f"converged={bool(result.get('converged', False))} | "
-            f"mu={float(result.get('mu', np.nan)):.8f} Ha | "
-            f"Zbar={float(result.get('zbar', np.nan)):.8f} | "
-            f"time={elapsed:.3f} s"
-        )
-        if cfg.show_summary or reusable_full is None:
-            _print_full_spectrum(result)
+        if not aa_progress_active():
+            aa_print(
+                f"[AA] {symbol} | "
+                f"converged={bool(result.get('converged', False))} | "
+                f"mu={float(result.get('mu', np.nan)):.8f} Ha | "
+                f"Zbar={float(result.get('zbar', np.nan)):.8f} | "
+                f"time={elapsed:.3f} s"
+            )
+            if cfg.show_summary or reusable_full is None:
+                _print_full_spectrum(result)
         if bool(result.get("bound_basis_saturated", False)):
             radial = np.asarray(
                 result.get("bound_basis_radial_saturated_l", []), dtype=int
             )
             radial_text = ",".join(str(int(value)) for value in radial)
             angular = bool(result.get("bound_basis_angular_saturated", False))
-            print(
+            aa_print(
                 "[AA] WARNING: bound basis is saturated"
                 f" (radial l={radial_text or 'none'}, angular={angular}); "
-                "increase bound_auto_n_pad and/or bound_auto_l_pad."
+                "increase bound_auto_n_pad and/or bound_auto_l_pad.", kind="warning",
             )
         if debug:
-            print(
+            aa_print(
                 "[AA/debug] "
                 f"threshold={result.get('threshold_state_status', 'none')} | "
                 "representation="

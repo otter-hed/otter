@@ -93,6 +93,13 @@ and background density. Their density difference gives the pseudoatom density.
      - ``scf_stagnation_recovery=True``, ``threshold_state_refine_retry=True``
        and ``scf_resonance_retry_tf=True`` enable separate retries for stalled
        SCF, an unresolved threshold state and an eligible rejected peak window.
+       In the first neutral stage-2 SCF, four or more crossings of the same
+       unresolved orbital in eight steps can trigger a cold retry. Each side
+       must occur at least three times, with a crossing on the latest failed
+       step. The retry uses exterior matching for the affected channel and
+       preserves the requested ``cont_e_tol`` while reducing ``cont_e_min`` and
+       ``cont_dE_min`` to at most :math:`10^{-10}` Ha. Set
+       ``scf_stagnation_recovery=False`` to disable early termination.
        Recovery can change the actual mesh or propagation radius. The finite-box
        pseudoatom charge relative to the nuclear charge is a diagnostic.
 
@@ -107,3 +114,11 @@ See :doc:`/experimental/initial_potentials` for supplied potentials and
 :doc:`/experimental/continuum_spectra` for peak detection, quadrature and DOS
 exports. The :doc:`carbon example </benchmarks/gen_benchmarks/plot_carbon_resonance_dos>`
 compares the occupied electron count on coarse and resolved peak grids.
+
+Mixture parallelism
+-------------------
+
+Mixtures use one process per species. Set ``species_parallel_jobs=1`` to
+run species serially. Each QM solve uses one continuum worker by default.
+Increasing ``cont_n_jobs`` in ``aa_overrides`` multiplies the worker count
+across concurrent species. See :doc:`parameter_grids` for parallel scans.

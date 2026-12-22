@@ -95,6 +95,9 @@ def test_formula_dispatches_once(monkeypatch, formula, symbols, counts):
     else:
         assert list(cfg.species) == symbols
         assert list(cfg.counts) == counts
+        assert cfg.species_parallel_jobs == len(symbols)
+        assert cfg.species_parallel_backend == "process"
+        assert result["configuration"]["species_parallel_backend"] == "process"
     assert plasma.electronic_model == "qm" and plasma.xc_model == "dirac"
     assert result["species_symbols"] == symbols
     assert result["species_counts"] == counts

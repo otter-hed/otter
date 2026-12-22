@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import itertools
 import json
@@ -116,9 +116,16 @@ class GridConfig:
             raise ValueError("Grid export requires run_mode='full+ext'.")
         if workflow.get("species_parallel_jobs") not in (None, 1):
             raise ValueError("Parallelize grid points, not species within a worker.")
-        for overrides in [workflow.get("aa_overrides", {}), *workflow.get("species_overrides", {}).values()]:
-            if overrides.get("n_jobs", 1) != 1:
-                raise ValueError("AA n_jobs must be 1 inside a grid worker.")
+        for overrides in (
+            workflow.get("aa_overrides", {}),
+            *workflow.get("species_overrides", {}).values(),
+        ):
+            if "n_jobs" in overrides:
+                raise ValueError("Unknown AA option n_jobs. Set workers on run_grid.")
+            for key in ("cont_n_jobs", "bound_table_n_jobs"):
+                jobs = overrides.get(key, 1)
+                if isinstance(jobs, bool) or jobs != 1:
+                    raise ValueError(f"{key} must be 1 inside a grid worker.")
         workflow["species_parallel_jobs"] = 1
         object.__setattr__(self, "workflow", workflow)
         cfg = self.configuration((0, 0, 0))
@@ -588,6 +595,9 @@ def run_grid(config: GridConfig, filename, *, workers: int = 1, resume: bool = F
     """
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
         raise ValueError("workers must be a positive integer.")
+    # Frozen GridConfig still contains mutable dictionaries. Validate a private
+    # snapshot before opening the output or dispatching any grid points.
+    config = replace(config)
     path = Path(filename).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     writer = _GridFile(path, config, resume=resume)

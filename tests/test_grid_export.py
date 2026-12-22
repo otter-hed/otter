@@ -332,10 +332,51 @@ def test_invalid_grid_inputs(key, value):
     {"allow_unconverged_aa": True},
     {"allow_unconverged_root": True}, {"run_mode": "full"}, {"species_parallel_jobs": 2},
     {"aa_overrides": {"n_jobs": 2}}, {"species_overrides": {"C": {"n_jobs": 2}}},
+    {"aa_overrides": {"n_jobs": 1}},
 ])
 def test_unsafe_workflow_rejected(change):
     with pytest.raises(ValueError):
         grid.GridConfig(workflow={"elements": ["C"], **change}, temperature_ev=[10.], rho_g_cc=[2.], k=[.2])
+
+
+@pytest.mark.parametrize("option", ["cont_n_jobs", "bound_table_n_jobs"])
+@pytest.mark.parametrize("scope", ["aa_overrides", "species_overrides"])
+@pytest.mark.parametrize("jobs", [0, 2, True])
+def test_grid_rejects_nested_aa_workers(option, scope, jobs):
+    overrides = {option: jobs}
+    if scope == "species_overrides":
+        overrides = {"H": overrides}
+
+    with pytest.raises(ValueError, match=option):
+        replace(config(2), workflow={"formula": "CH2", scope: overrides})
+
+
+def test_grid_allows_single_worker_overrides():
+    workflow = {
+        "formula": "CH2",
+        "aa_overrides": {"cont_n_jobs": 1},
+        "species_overrides": {"H": {"bound_table_n_jobs": 1}},
+    }
+    cfg = replace(config(2), workflow=workflow)
+    point = cfg.configuration((0, 0, 0))
+
+    assert point.species_parallel_jobs == 1
+    assert point.aa_overrides == workflow["aa_overrides"]
+    assert point.species_overrides == workflow["species_overrides"]
+
+
+def test_grid_rechecks_mutated_overrides_before_opening_output(tmp_path, monkeypatch):
+    cfg = replace(
+        config(2),
+        workflow={"formula": "CH2", "species_overrides": {"H": {"cont_n_jobs": 1}}},
+    )
+    cfg.workflow["species_overrides"]["H"]["cont_n_jobs"] = 2
+    monkeypatch.setattr(
+        grid, "_GridFile", lambda *a, **k: pytest.fail("Opened output")
+    )
+
+    with pytest.raises(ValueError, match="cont_n_jobs"):
+        grid.run_grid(cfg, tmp_path / "data.h5", workers=2)
 
 
 def test_tf_selection_and_non_equilibrium(transform):

@@ -12,7 +12,7 @@ have not yet been released are collected under “Unreleased”.
   and `solve_plasma_workflow`. The module is now `otter.plasma`.
 - Pass all inputs by name. Use `Te_ev` for the electron temperature and
   `Ti_ev` for the ion temperature. Omit `Ti_ev` for electronic structure
-  alone. Solver defaults, result keys and saved field names are unchanged.
+  alone. Numerical defaults, result keys and saved field names are unchanged.
 - Use `formula="Al"` or a formula with fractional counts such as `"CH1.36"`.
   A blank formula raises `ValueError`.
 - Pass `result["electronic"]` to `plasma.solve_from_electronic()` to reuse
@@ -23,6 +23,20 @@ have not yet been released are collected under “Unreleased”.
 - Ion-structure benchmark archives record the settings used for the solve.
   Saving stops if the result lacks those settings.
 
+- Align HNC convergence checks and the last residual with the returned pair
+  correlations when a solver restores an earlier iterate. Continuation stages
+  also report the last attempted residual separately.
+- Preserve the configured continuum tolerance `cont_e_tol` during threshold
+  recovery. The near-zero grid and minimum interval width still refine.
+- Detect repeated losses of an unresolved bound orbital during neutral QM
+  self-consistency. Retry with exterior matching in the affected angular
+  channel before spending more iterations on energy quadrature alone.
+- `Plasma.solve()` uses one process per species by default for mixtures.
+  Set `species_parallel_backend="thread"` to keep the previous behavior
+  or `species_parallel_jobs=1` to run serially.
+- Show mixture SCF residuals by species, including in debug mode. Keep
+  converged results visible, identify the selected state after a retry,
+  and label redirected logs by species and stage.
 - Solve the mixture common chemical potential with a table of converged
   average-atom states. Reuse the accepted full states for the external
   calculation and group full spectra by element in the terminal.
@@ -30,6 +44,9 @@ have not yet been released are collected under “Unreleased”.
   common chemical potential when resuming mixtures. Enforce the requested
   mixture and HNC tolerances and require full potential strength for
   production mixture results.
+- Reject nested continuum and bound-table workers in parameter grids,
+  including per-species overrides. Use `run_grid(..., workers=...)` for
+  parallel grid points. The obsolete AA key `n_jobs` is rejected at setup.
 - Keep midpoint refinement for converged resonance integrals. At its depth
   limit, allow one extra split at a discrete matching-window boundary and
   require both subintervals to meet the original error tolerance.

@@ -34,8 +34,10 @@ Run the calculation with two independent workers:
    poetry run python tools/grid_calculation.py carbon_grid.json carbon_grid.h5 --workers 2
 
 ``poetry run python -m otter.grid`` accepts the same arguments.
-The default is one worker. Each worker uses one CPU, including mixture
-calculations; memory use grows with the number of simultaneous states.
+Use ``--workers`` (default 1) to run grid points concurrently. Each worker
+evaluates species serially. In ``aa_overrides`` and ``species_overrides``, omit
+``cont_n_jobs`` and ``bound_table_n_jobs`` or set them to ``1``. Memory use
+grows with the number of simultaneous states.
 
 The terminal prints state indices, completion times and errors. Full SCF
 progress is written to ``carbon_grid.h5.logs/i_j_k.log``; the indices select

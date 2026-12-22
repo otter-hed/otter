@@ -51,7 +51,8 @@ def test_threshold_energy_recovery_is_consistent_and_preserves_finer_requests(
         cfg.cont_near_zero_log_max_nodes = 160
     refined = _threshold_energy_refinement(cfg)
     mixture = _threshold_refine_config(cfg, l_max=0)
-    for field in ("bound_zero_tail_min_binding_ha", "cont_e_min", "cont_e_tol", "cont_dE_min"):
+    assert refined.cont_e_tol == mixture.cont_e_tol == cfg.cont_e_tol
+    for field in ("bound_zero_tail_min_binding_ha", "cont_e_min", "cont_dE_min"):
         assert getattr(refined, field) <= getattr(cfg, field)
         assert getattr(mixture, field) == getattr(refined, field)
     for field in ("bound_zero_tail_scan_points", "cont_near_zero_log_points_per_decade",
@@ -62,7 +63,7 @@ def test_threshold_energy_recovery_is_consistent_and_preserves_finer_requests(
         cfg.rmax_mult, cfg.n_points, cfg.scf_dn_tol, cfg.scf_dv_tol)
     if not already_fine:
         assert cfg.cont_e_min == 1e-6  # Ordinary AA and the input object stay unchanged.
-        assert refined.cont_e_min == 1e-10
+        assert refined.cont_e_min == refined.cont_dE_min == 1e-10
 
 
 def test_b3_charge_constraint_includes_hermite_bridge() -> None:
@@ -569,6 +570,79 @@ def test_scf_domain_retry_does_not_match_deep_shells_or_accept_failed_retry(
     assert calls[-1].continuum_params["adaptive_mode"] == "simpson"
     assert result["stage2_converged"] is retry_converges
     assert result["threshold_state_refine_retry"]["reason"] == "unconverged full-B3 SCF"
+
+
+@pytest.mark.parametrize("domain", [7., 15.])
+@pytest.mark.parametrize("success", [False, True])
+def test_cycle_recovers_the_missing_channel_without_energy_only_retry(
+    monkeypatch, domain, success,
+):
+    calls = []
+    cycle = {"l": 1, "state_index": 0, "crossings": 5, "max_binding_ha": 0.002}
+
+    def fake_full(low):
+        calls.append(low)
+        out = _synthetic_full_result(low)
+        if low.stop_on_threshold_cycle:
+            # The final frame has no negative p level. The previous
+            # transitions still determine which channel must be matched.
+            out.update(
+                converged=False, threshold_cycle=cycle,
+                scf_stop_reason="threshold_cycle",
+                history=[{"dn_rel": .01, "dv_rel": .001} for _ in range(8)],
+            )
+        elif low.bound_zero_tail_refine:
+            out["converged"] = success
+        return out
+
+    monkeypatch.setattr(full_external, "solve_ks_dft_is", fake_full)
+    monkeypatch.setattr(full_external, "_build_bound_tables_and_dos", lambda **kw: {})
+    monkeypatch.setattr(
+        full_external, "_build_scattering_continuum_dos", lambda **kw: {}
+    )
+    cfg = FullExternalConfig(
+        element="C", temperature_ev=12., rho_g_cc=2., n_points=48,
+        run_mode="full", show_scf_progress=False, cont_rmax_mult=domain,
+        cont_n_jobs=2,
+    )
+    result = solve_full_then_external(cfg)
+    assert all(c.continuum_params["n_jobs"] == 2 for c in calls)
+    assert calls[-1].continuum_params["e_tol"] == cfg.cont_e_tol
+    assert calls[-1].continuum_params["e_min_width"] == 1e-10
+    assert [c.stop_on_threshold_cycle for c in calls] == [False, True, False, False]
+    assert calls[2].max_iter == 0  # Cold initialization of the matched retry.
+    assert calls[-1].bound_zero_tail_refine and calls[-1].bound_zero_tail_l_max == 1
+    assert calls[-1].continuum_params["solve_rmax"] == calls[-1].rmax
+    assert result["stage2_converged"] is success
+    assert "scf_energy_refine_retry" not in result
+    retry = result["threshold_state_refine_retry"]
+    assert retry["threshold_cycle"] == cycle
+    assert retry["first_pass_stop_reason"] == "threshold_cycle"
+    assert retry["first_pass_iters"] == 8
+
+
+@pytest.mark.parametrize("options", [
+    {"scf_stagnation_recovery": False},
+    {"threshold_state_refine_retry": False},
+    {"full_fixed_mu_ha": 0.2},
+    {"bound_zero_tail_refine": True},
+    {"bound_energy_cut_mode": "v_frac"},
+])
+def test_early_cycle_recovery_requires_eligible_scf(monkeypatch, options):
+    def fake_full(low):
+        assert not low.stop_on_threshold_cycle
+        return _synthetic_full_result(low)
+
+    monkeypatch.setattr(full_external, "solve_ks_dft_is", fake_full)
+    monkeypatch.setattr(full_external, "_build_bound_tables_and_dos", lambda **kw: {})
+    monkeypatch.setattr(
+        full_external, "_build_scattering_continuum_dos", lambda **kw: {}
+    )
+    cfg = FullExternalConfig(
+        element="C", temperature_ev=10., rho_g_cc=2., n_points=48,
+        run_mode="full", show_scf_progress=False, **options,
+    )
+    assert solve_full_then_external(cfg)["stage2_converged"]
 
 
 @pytest.mark.parametrize("energy_outcome", ["success", "unconverged", "error"])

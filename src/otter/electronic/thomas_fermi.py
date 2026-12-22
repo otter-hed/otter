@@ -28,6 +28,11 @@ from scipy.special import expit
 
 from otter.data.elements import element as element_info
 from otter.data.helpers import ion_density_bohr3, mu_guess_from_density
+from otter.electronic._aa_progress import (
+    aa_iteration,
+    aa_print,
+    aa_progress_active,
+)
 from otter.electronic.potential import (
     effective_potential_external,
     effective_potential_full,
@@ -741,15 +746,20 @@ def _solve_full(
         )
         if cfg.show_progress or cfg.debug or cfg.verbose:
             if iteration == 0 or (iteration + 1) % 10 == 0:
-                if cfg.debug or cfg.verbose:
-                    print(
+                if (cfg.debug or cfg.verbose) and not aa_progress_active():
+                    aa_print(
                         "[TF-full] "
                         f"iter={iteration + 1} err={error:.3e} "
                         f"dn={dn_rel:.3e} mu={mu:.8f} Ha "
-                        f"Qws-Z={charge_error:.3e}"
+                        f"Qws-Z={charge_error:.3e}", kind="iteration",
                     )
                 else:
-                    print(f"  {iteration + 1:4d} | {dn_rel:9.3e} | {error:9.3e}")
+                    aa_iteration(iteration + 1, dn_rel, error)
+                    if cfg.debug or cfg.verbose:
+                        aa_print(
+                            f"Step {iteration + 1} | mu={mu:.8f} Ha  "
+                            f"Qws-Z={charge_error:.3e}"
+                        )
         if (
             error <= coarse_tol
             and (not np.isfinite(dn_rel) or dn_rel <= 5.0 * coarse_tol)
@@ -954,14 +964,14 @@ def _solve_external(
         )
         if cfg.show_progress or cfg.debug or cfg.verbose:
             if iteration == 0 or (iteration + 1) % 10 == 0:
-                if cfg.debug or cfg.verbose:
-                    print(
+                if (cfg.debug or cfg.verbose) and not aa_progress_active():
+                    aa_print(
                         "[TF-ext] "
                         f"iter={iteration + 1} err={error:.3e} "
-                        f"dn={dn_rel:.3e}"
+                        f"dn={dn_rel:.3e}", kind="iteration",
                     )
                 else:
-                    print(f"  {iteration + 1:4d} | {dn_rel:9.3e} | {error:9.3e}")
+                    aa_iteration(iteration + 1, dn_rel, error)
         if error <= coarse_tol and (
             not np.isfinite(dn_rel) or dn_rel <= 5.0 * coarse_tol
         ):
@@ -1078,15 +1088,16 @@ def solve_thomas_fermi_full_then_external(
         r_ws=r_ws,
     )
     if report:
-        print(
+        aa_print(
             f"[AA/TF] {elem.symbol} (Z={int(elem.z)})  "
             f"Te={float(cfg.temperature_ev):g} eV  "
             f"rho={float(cfg.rho_g_cc):g} g/cc  "
             f"Rws={float(r_ws):.6f} Bohr  run_mode={run_mode}"
         )
+        if aa_progress_active() or not (cfg.debug or cfg.verbose):
+            aa_print("[AA/TF full SCF]", kind="stage")
         if not (cfg.debug or cfg.verbose):
-            print("[AA/TF full SCF]")
-            print("  iter |       d_n |       d_v")
+            aa_print("  iter |       d_n |       d_v")
 
     n_full, v_full, mu, n0, history, full_converged = _solve_full(
         cfg,
@@ -1102,9 +1113,11 @@ def solve_thomas_fermi_full_then_external(
     )
     do_external = run_mode in {"full+ext", "full_ext"}
     if do_external:
-        if report and not (cfg.debug or cfg.verbose):
-            print("[AA/TF external SCF]")
-            print("  iter |       d_n |       d_v")
+        if report:
+            if aa_progress_active() or not (cfg.debug or cfg.verbose):
+                aa_print("[AA/TF external SCF]", kind="stage")
+            if not (cfg.debug or cfg.verbose):
+                aa_print("  iter |       d_n |       d_v")
         n_ext, v_ext, ext_history, ext_converged = _solve_external(
             cfg,
             r=r,
@@ -1329,8 +1342,8 @@ def solve_thomas_fermi_full_then_external(
     elapsed = time.perf_counter() - started
     result["runtime_s"] = float(elapsed)
     result["meta"]["runtime_s"] = float(elapsed)
-    if report:
-        print(
+    if report and not aa_progress_active():
+        aa_print(
             "[AA/TF] "
             f"converged={bool(result.get('converged', False))}  "
             f"mu={float(result.get('mu', np.nan)):.8f} Ha  "

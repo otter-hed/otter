@@ -217,12 +217,7 @@ def _audit_hnc_solution(
     ion_density_bohr3: float,
     tolerance: float,
 ) -> tuple[bool, float, float]:
-    history = np.asarray(residual_history, dtype=float)
-    best_residual = float(
-        np.min(history[np.isfinite(history)])
-        if np.any(np.isfinite(history))
-        else np.inf
-    )
+    output_residual = float(residual_history[-1]) if len(residual_history) else np.inf
     closure = float(
         np.max(
             np.abs(
@@ -236,14 +231,14 @@ def _audit_hnc_solution(
         )
     )
     converged = bool(
-        best_residual <= float(tolerance)
+        0.0 <= output_residual <= float(tolerance)
         and np.all(np.isfinite(g_r))
         and float(np.min(g_r)) >= 0.0
         and np.all(np.isfinite(s_k))
         and float(np.min(s_k)) > 0.0
         and closure <= max(10.0 * float(tolerance), 1.0e-6)
     )
-    return converged, best_residual, closure
+    return converged, output_residual, closure
 
 
 def _solve_eta(
@@ -376,7 +371,7 @@ def _solve_eta(
     s_k = np.asarray(s_matrix[0, 0], dtype=float)
     h_r = np.asarray(h_matrix[0, 0], dtype=float)
     c_r = np.asarray(c_matrix[0, 0], dtype=float)
-    converged, best_hnc_residual, closure = _audit_hnc_solution(
+    converged, output_residual, closure = _audit_hnc_solution(
         g_r,
         s_k,
         history,
@@ -387,7 +382,7 @@ def _solve_eta(
     if not converged:
         raise RuntimeError(
             "VMHNC inner OZ solve did not reach a physical fixed point at "
-            f"eta={eta:.8f}: best residual={best_hnc_residual:.3e}, "
+            f"eta={eta:.8f}: output residual={output_residual:.3e}, "
             f"closure mismatch={closure:.3e}."
         )
 
