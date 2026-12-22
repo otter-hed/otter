@@ -32,12 +32,11 @@ disabled by default.
 Choosing the outer density fit
 ------------------------------
 
-Use ``b3_tail_model="five_column"`` (default form) or
-``b3_tail_model="three_column"`` in ``FullExternalConfig`` to select the B3
-matching formula for the full and external densities. In
-``Plasma``, pass the same setting through
-``aa_overrides={"b3_tail_model": "three_column"}``. Both choices use the same
-SCF mixing controls. See :doc:`../experimental/response_tail` for the formulas.
+The aluminium example uses the default five-column fit with linear
+response for both the main full calculation and the external calculation.
+Only the coarse initial stage uses a three-column fit.
+See :doc:`quantum_defaults` for the default settings and
+:doc:`../experimental/response_tail` for a comparison of the two models.
 
 Confirming QM SCF convergence
 -----------------------------
