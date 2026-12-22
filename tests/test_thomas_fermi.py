@@ -18,7 +18,7 @@ from otter.electronic.thomas_fermi import (
     incomplete_fermi_half_upper,
     solve_thomas_fermi_full_then_external,
 )
-from otter.workflows import PlasmaWorkflowConfig, solve_plasma_workflow
+from otter import Plasma
 
 
 @pytest.mark.parametrize("eta", [-15.0, -2.0, 0.0, 5.0, 20.0, 50.0])
@@ -102,10 +102,10 @@ def test_tf_full_only_workflow_exports_direct_zstar(tmp_path):
     import json
     from otter import StateExportOptions, load_plasma_state, save_plasma_state
 
-    workflow = solve_plasma_workflow(PlasmaWorkflowConfig(
-        elements=["Al"], rho_g_cc=8.1, temperature_ev=1.0,
+    workflow = Plasma(
+        elements=["Al"], rho_g_cc=8.1, Te_ev=1.0,
         electronic_model="tf", run_mode="full", show_progress=False,
-    ))
+    ).solve()
     aa = workflow["electronic"]["result"]
     assert aa["stage2_converged"]
     assert aa["zstar"] == aa["n0"] / aa["meta"]["n_i_bohr3"]
@@ -263,17 +263,17 @@ def test_analytic_is_background_rejects_tabulated_gii() -> None:
 
 
 def test_tf_runs_through_chabrier_qoz_hnc() -> None:
-    cfg = PlasmaWorkflowConfig(
+    cfg = Plasma(
         formula="Al",
-        temperature_ev=15.0,
+        Te_ev=15.0,
         rho_g_cc=2.7,
-        ion_temperature_ev=15.0,
+        Ti_ev=15.0,
         electronic_model="tf",
         aa_overrides={"n_points": 512},
         qoz_linear_n_points=512,
         hnc_max_iter=300,
     )
-    result = solve_plasma_workflow(cfg)
+    result = cfg.solve()
     electronic = result["electronic"]["result"]
     ion = result["ion"]
     assert electronic["meta"]["electronic_model"] == "thomas_fermi"

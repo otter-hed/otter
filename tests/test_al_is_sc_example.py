@@ -71,10 +71,10 @@ def test_producer_configuration_is_documented_production_is_start() -> None:
     for model in ("qm", "tf"):
         cfg = producer.configuration(model)
         assert cfg.electronic_model == model
-        assert cfg.elements == ["Al"]
+        assert cfg.formula == "Al"
         assert cfg.rho_g_cc == 8.1
-        assert cfg.temperature_ev == 15.0
-        assert cfg.ion_temperature_ev == 15.0
+        assert cfg.Te_ev == 15.0
+        assert cfg.Ti_ev == 15.0
         assert cfg.aa_overrides.get("bound_occ_mode", "fd") == "fd"
         assert cfg.aa_overrides.get("b3_tail_model", "full") == "full"
         assert "bound_rmax_mult" not in cfg.aa_overrides
@@ -119,8 +119,8 @@ def test_gallery_cites_equations_and_solves_both_models() -> None:
     assert "Thomas--Fermi is a semiclassical density model" in source
     assert "SC extension" in source
     assert "sc_total_elapsed_s" in source
-    assert "solve_plasma_workflow(" in source
-    assert "solve_sc_feedback_workflow(" in source
+    assert ".solve()" in source
+    assert "solve_sc_feedback(" in source
     assert "importlib" not in source
     assert "benchmarks/runners" not in source
     assert 'style_context("thesis", palette="bing")' in source

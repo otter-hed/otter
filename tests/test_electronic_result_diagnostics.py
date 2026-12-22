@@ -7,9 +7,7 @@ import numpy as np
 import pytest
 
 from otter.electronic.mixture import _species_result_eligibility
-from otter.workflows import (
-    PlasmaWorkflowConfig, _validate_electronic_for_ion_structure,
-)
+from otter.plasma import Plasma, _validate_electronic_for_ion_structure
 
 
 def accepted_state():
@@ -19,7 +17,7 @@ def accepted_state():
 
 
 def validate(state, *, allow=False):
-    cfg = PlasmaWorkflowConfig(formula='H', temperature_ev=10., rho_g_cc=1.)
+    cfg = Plasma(formula='H', Te_ev=10., rho_g_cc=1.)
     _validate_electronic_for_ion_structure(
         replace(cfg, allow_unconverged_aa=allow),
         electronic_kind='single_species', electronic_result=state,

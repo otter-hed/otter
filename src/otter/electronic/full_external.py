@@ -684,7 +684,7 @@ class FullExternalConfig(CitationMixin):
     - temperature_ev: electron temperature in eV
     - rho_g_cc: mass density in g/cm³
 
-    Pass these options directly here or through ``PlasmaWorkflowConfig.aa_overrides``.
+    Pass these options directly here or through ``Plasma.aa_overrides``.
     See :doc:`/user_guide/quantum_defaults` for the full and external defaults.
 
     Automatic bound search

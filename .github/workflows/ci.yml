@@ -43,7 +43,7 @@ jobs:
       - name: Install package
         run: poetry install --no-interaction
       - name: Import installed package
-        run: poetry run python -c "import otter; from otter import PlasmaWorkflowConfig; print(otter.__version__)"
+        run: poetry run python -c "import otter; from otter import Plasma; print(otter.__version__)"
 
   tests:
     runs-on: ubuntu-latest
@@ -114,4 +114,4 @@ jobs:
           python -m venv /tmp/otter-sdist-install
           /tmp/otter-sdist-install/bin/python -m pip install /tmp/otter-sdist-wheel/*.whl
           cd /tmp
-          /tmp/otter-sdist-install/bin/python -c "import otter; from otter import PlasmaWorkflowConfig; print(otter.__version__)"
+          /tmp/otter-sdist-install/bin/python -c "import otter; from otter import Plasma; print(otter.__version__)"

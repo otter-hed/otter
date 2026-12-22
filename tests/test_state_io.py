@@ -22,10 +22,7 @@ from otter.numerics.transforms import (
     precompute_dst_lattice_transform_like,
     radial_forward,
 )
-from otter.workflows import (
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-)
+from otter import Plasma
 
 
 @pytest.mark.parametrize("n_species", [1, 2, 3, 4])
@@ -34,14 +31,13 @@ def test_unified_access_does_not_change_portable_export(tmp_path, n_species, pro
     workflow = _synthetic_workflow(n_species)
     options = StateExportOptions(profile=profile)
     before = build_state_arrays(workflow, options=options)
-    continued = continue_plasma_workflow_from_electronic_result(
-        PlasmaWorkflowConfig(elements=workflow["species_symbols"],
-                             counts=workflow["species_counts"],
-                             temperature_ev=10.0, rho_g_cc=1.0,
-                             save_state_npz=False),
-        electronic_kind=workflow["electronic"]["kind"],
-        electronic_result=workflow["electronic"]["result"],
+    plasma = Plasma(
+        elements=workflow["species_symbols"],
+        counts=workflow["species_counts"],
+        Te_ev=10.0,
+        rho_g_cc=1.0,
     )
+    continued = plasma.solve_from_electronic(workflow["electronic"])
     workflow["electronic"] = continued["electronic"]
     workflow["ion"] = ionic_species_axes(
         workflow["ion"], n_species=n_species,
@@ -392,7 +388,7 @@ def test_state_guide_save_and_numpy_read_examples_match(tmp_path, monkeypatch):
         workflow["saved_paths"] = {"state_npz": str(path)}
         return workflow
 
-    monkeypatch.setattr(otter, "solve_plasma_workflow", solve)
+    monkeypatch.setattr(otter.Plasma, "solve", solve)
     namespace = {}
     exec(compile(save_example, "state_exports:save", "exec"), namespace)
     exec(compile(read_example, "state_exports:numpy", "exec"), namespace)
@@ -773,22 +769,22 @@ def test_state_export_rejects_missing_or_unconverged_ion_stage() -> None:
 
 def test_workflow_state_save_requires_ion_temperature_only_for_ion_profiles() -> None:
     with pytest.raises(ValueError, match="save_state_npz requires"):
-        PlasmaWorkflowConfig(
+        Plasma(
             elements=["C"],
-            temperature_ev=10.0,
+            Te_ev=10.0,
             rho_g_cc=1.0,
             save_state_npz=True,
         )
 
-    config = PlasmaWorkflowConfig(
+    config = Plasma(
         elements=["C"],
-        temperature_ev=10.0,
+        Te_ev=10.0,
         rho_g_cc=1.0,
         run_mode="full",
         save_state_npz=True,
         state_export_profile="electronic_levels",
     )
-    assert config.ion_temperature_ev is None
+    assert config.Ti_ev is None
     assert config.state_export_profile == "electronic_levels"
 
 

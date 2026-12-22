@@ -24,3 +24,6 @@ for the potential barrier, continuum DOS and scattering phase.
 
 The partial DOS and cumulative electron count are saved in
 ``benchmarks/outputs/carbon_resonance_dos/resonance.npz``.
+
+Set ``WINDOW`` in Hartree. Both integration checks use the potential
+returned by ``solve_full_only``.

@@ -21,3 +21,6 @@ Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_starrett_et_al_2014_mixtures_fig3/results.rst
+
+The script uses ``formula="CH1.36"`` and converts ``TE_VALUES_KK`` and
+``TI_VALUES_KK`` to eV before calling :meth:`otter.Plasma.solve`.

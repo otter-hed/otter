@@ -26,3 +26,6 @@ Recorded results
 The recorded curves use ``RUN_WUNSCH_SAME_POTENTIAL_MD = False``.
 Optional Be MD calculations require LAMMPS and MPI.
 The average-atom calculations use the default radial resolution and SCF tolerances.
+
+States with the same composition, density and electron temperature share
+one electronic solution through :meth:`otter.Plasma.solve_from_electronic`.

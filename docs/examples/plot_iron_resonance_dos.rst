@@ -12,3 +12,6 @@ The NPZ in ``benchmarks/outputs/iron_resonance_dos/dos/`` contains the plotted
 spectra and phases. See :ref:`resonance-spectrum-npz` for the array names.
 The :doc:`carbon benchmark </benchmarks/gen_benchmarks/plot_carbon_resonance_dos>`
 checks the occupied area of a narrower resonance.
+
+The script passes ``FullExternalConfig`` to ``solve_resonance_spectrum``
+to obtain the energy grid, DOS and resonance data.

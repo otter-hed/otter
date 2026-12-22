@@ -10,11 +10,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
 
-from otter import (
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-    solve_plasma_workflow,
-)
+import otter
 from otter.io import save_npz_atomic
 from otter.ionic import decompose_effective_pair_potential_k
 from otter.plotting import grid_figsize, save_figure, style_context
@@ -61,16 +57,20 @@ CANDIDATE_DIR = OUTPUT_DIR / "gallery_recomputed"
 FIGURE_DIR = OUTPUT_DIR / "figures"
 
 
-def solve_temperature(temperature_ev: float, *, ion_temperature_ev=None) -> dict[str, np.ndarray]:
+def solve_temperature(
+    temperature_ev: float, *, ion_temperature_ev=None
+) -> dict[str, np.ndarray]:
     """Solve one KS state, then reuse it for every LFC/QOZ/HNC branch."""
     electronic_started = time.perf_counter()
     ti = temperature_ev if ion_temperature_ev is None else ion_temperature_ev
-    config = PlasmaWorkflowConfig(
-        elements=[ELEMENT], temperature_ev=temperature_ev, rho_g_cc=RHO_G_CC, **over_write,
+    plasma = otter.Plasma(
+        formula=ELEMENT,
+        rho_g_cc=RHO_G_CC,
+        Te_ev=temperature_ev,
+        **over_write,
     )
-    shared = solve_plasma_workflow(config)
+    shared = plasma.solve()
     electronic_elapsed_s = time.perf_counter() - electronic_started
-    electronic_kind = str(shared["electronic"]["kind"])
     electronic = shared["electronic"]["species"][0]["result"]
     _validate_electronic(electronic)
 
@@ -78,22 +78,19 @@ def solve_temperature(temperature_ev: float, *, ion_temperature_ev=None) -> dict
     ion_elapsed_s: list[float] = []
     for model in LFC_MODELS:
         ion_started = time.perf_counter()
-        workflow = continue_plasma_workflow_from_electronic_result(
-            replace(config, ion_temperature_ev=ti, qoz_response_lfc_model=model),
-            electronic_kind=electronic_kind,
-            electronic_result=electronic,
-        )
+        state = replace(plasma, Ti_ev=ti, qoz_response_lfc_model=model)
+        result = state.solve_from_electronic(shared["electronic"])
         ion_elapsed_s.append(time.perf_counter() - ion_started)
-        ion = dict(workflow["ion"])
+        ion = dict(result["ion"])
         if not ion["hnc_converged"]:
             raise RuntimeError(f"{model}: HNC did not converge.")
         ion_results.append(ion)
 
     electronic_r = np.asarray(electronic["r"], dtype=float)
-    electronic_mask = electronic_r <= config.state_r_max_bohr
+    electronic_mask = electronic_r <= plasma.state_r_max_bohr
     r, k = ion_results[0]["r"], ion_results[0]["k"]
-    r_mask = r <= config.state_r_max_bohr
-    k_mask = k <= config.state_k_max_bohr_inv
+    r_mask = r <= plasma.state_r_max_bohr
+    k_mask = k <= plasma.state_k_max_bohr_inv
 
     return {
         "schema_version": np.asarray("otter_gallery_carbon_lfc_v1"),

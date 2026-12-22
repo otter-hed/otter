@@ -44,3 +44,6 @@ Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_starrett_saumon_2013_electronic/results.rst
+
+For each state, :func:`otter.experimental.solve_sc_feedback` starts
+from the ion-sphere result returned by ``plasma.solve()``.

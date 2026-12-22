@@ -2,31 +2,32 @@ Citing Otter
 ============
 
 If you use Otter in a scientific publication, please cite Chongbing Qu,
-Julian Lütgert, and Dominik Kraus, *Otter*, version 0.4.5, computer software (2026),
+Julian Lütgert, and Dominik Kraus, *Otter*, version 0.4.6, computer software (2026),
 https://github.com/otter-hed/otter.
 
-The same metadata are provided in ``CITATION.cff`` and through GitHub's
-**Cite this repository** menu. Model references document scientific
-provenance; they are not additional software-citation requirements.
-
-The complete reference registry is kept in the repository root:
-:download:`CITATIONS.md <../../CITATIONS.md>`.
+You can also use ``CITATION.cff`` or GitHub's **Cite this repository** menu.
+For the papers behind each model, see the :doc:`bibliography` or download
+:download:`CITATIONS.md <../../CITATIONS.md>`. These references are optional
+when citing the software.
 
 Runtime citation API
 --------------------
 
-Electronic, ionic, workflow, and mixture configuration objects expose a
-three-style provenance API:
+Use :meth:`otter.Plasma.citation` to get the references for a model
+without running the solver.
 
 .. code-block:: python
 
-   config.citation(style="plain")   # readable references
-   config.citation(style="bibtex")  # copyable BibTeX entries
-   config.citation(style="cite")    # an unevaluated ``\\cite{...}``
+   import otter
 
-The keys are available as ``config.citation_keys``. They are resolved from
-the packaged ``otter/literature.bib`` file, so installed workflows do not
-need the documentation dependencies. The ``otter.literature`` module also
+   plasma = otter.Plasma(formula="Al", rho_g_cc=8.1, Te_ev=15.0, Ti_ev=15.0)
+   print(plasma.citation())                # readable references
+   print(plasma.citation(style="bibtex"))  # BibTeX entries
+   print(plasma.citation(style="cite"))    # LaTeX citation
+
+The keys are available as ``plasma.citation_keys``. Electronic and ionic
+configuration objects also provide this API. References come from the
+packaged ``otter/literature.bib`` file. The ``otter.literature`` module also
 provides ``bibliography_entries`` and the three formatting helpers for
 applications that need to build their own reports.
 
@@ -59,4 +60,4 @@ Reference rules for contributors
   choices separately; a paper describing a physical model does not validate
   every numerical implementation detail.
 
-Sphinx generates the bibliography below from the same BibTeX file.
+The :doc:`bibliography` uses the same BibTeX file.

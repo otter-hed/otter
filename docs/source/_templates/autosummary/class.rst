@@ -2,7 +2,11 @@
 
 .. currentmodule:: {{ module }}
 
+{% if fullname == "otter.Plasma" %}
+.. autoclass:: Plasma(*, formula=None, rho_g_cc, Te_ev, Ti_ev=None, ...)
+{% else %}
 .. autoclass:: {{ objname }}
+{% endif %}
 
    {% block methods %}
    {% if methods %}

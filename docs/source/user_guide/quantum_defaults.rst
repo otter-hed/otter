@@ -2,19 +2,19 @@ Quantum SCF defaults
 ====================
 
 For a fresh single-species calculation, set the element, electron temperature
-and mass density in :class:`otter.PlasmaWorkflowConfig`. Pass average-atom
+and mass density in :class:`otter.Plasma`. Pass average-atom
 options by their :class:`otter.electronic.FullExternalConfig` field names in
 ``aa_overrides``. For example, this selects the original three-column B3 fit:
 
 .. code-block:: python
 
-   from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+   import otter
 
-   config = PlasmaWorkflowConfig(
-       elements=["Al"], temperature_ev=1.0, rho_g_cc=8.1,
+   plasma = otter.Plasma(
+       formula="Al", rho_g_cc=8.1, Te_ev=1.0,
        aa_overrides={"b3_tail_model": "three_column"},
    )
-   result = solve_plasma_workflow(config)
+   result = plasma.solve()
    aa = result["electronic"]["species"][0]["result"]
    print(aa["meta"]["b3_tail_model"], aa["stage2_cont_e_max_final"])
 

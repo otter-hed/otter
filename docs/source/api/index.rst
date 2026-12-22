@@ -4,17 +4,16 @@ API reference
 Stable high-level interface
 ---------------------------
 
-Use the workflow functions below to calculate electronic and ionic structure.
+Pass all inputs to :class:`otter.Plasma` by keyword, then call
+:meth:`~otter.Plasma.solve`. Use ``formula`` for ``Al``, ``CH2`` or ``CH1.36``.
+See :doc:`../quickstart` for units and examples.
 
 .. currentmodule:: otter
 
 .. autosummary::
    :toctree: ../_autosummary
 
-   PlasmaWorkflowConfig
-   solve_plasma_workflow
-   continue_plasma_workflow_from_electronic_result
-   run_formula_workflow
+   Plasma
    parse_formula_composition
    resolve_plasma_composition
    StateExportOptions
@@ -26,23 +25,22 @@ Use the workflow functions below to calculate electronic and ionic structure.
 
 .. autofunction:: otter.io.save_npz_atomic
 
-For repeated ion-temperature calculations on one mixture electronic state:
-
-.. currentmodule:: otter.workflows
+Pass ``result["electronic"]`` to :meth:`Plasma.solve_from_electronic` to
+reuse an electronic state. For a mixture, :meth:`Plasma.prepare_qoz` takes
+the same input and prepares the QOZ channels once for an ion temperature scan.
 
 .. autosummary::
    :toctree: ../_autosummary
 
-   PreparedMulticomponentIonStructure
-   prepare_multicomponent_ion_structure_from_electronic_result
+   PreparedQOZ
 
-Workflow results and state files
---------------------------------
+Plasma results and state files
+------------------------------
 
-:doc:`Workflow results and portable NPZ files <../user_guide/state_exports>`
+:doc:`Plasma results and portable NPZ files <../user_guide/state_exports>`
 lists field names, units, array dimensions and species indices. It shows how
 to read electron densities, form factors, pair potentials and correlation
-functions from a workflow result or a saved state.
+functions from a plasma result or a saved state.
 
 The stable state-file interface offers selective electronic-summary,
 electronic-level, ion-structure, and complete profiles.  The complete profile
@@ -112,26 +110,18 @@ Use :func:`otter.plotting.style_context` to apply the figure style and
 
    Named figure dimensions in inches.
 
-Internal modules
-----------------
+.. _internal-modules:
 
-The ``otter.electronic``, ``otter.ionic``, ``otter.numerics``, and
-``otter.io`` packages contain lower-level model and diagnostic APIs.  They are
-documented progressively as their contracts stabilize.  Code outside Otter
-should not rely on private names or dictionary fields that are absent from the
-public result schema.
+Model and diagnostic tools
+--------------------------
 
-Experimental APIs are documented separately under
-:doc:`../experimental/index`; their presence does not imply the stability
-guarantees of this page.
+Use ``otter.electronic`` and ``otter.ionic`` for individual model calculations,
+``otter.numerics`` for numerical operations and ``otter.io`` for file access.
 
 API stability
 -------------
 
-Public additions require:
-
-* a NumPy-style docstring with units and array shapes;
-* a literature reference for physical models;
-* validation of accepted values and failure modes;
-* at least one focused test;
-* an example when the behavior is not evident from the signature.
+For scripts that you plan to reuse, choose the functions listed here and
+the :doc:`documented result fields <../user_guide/state_exports>`.
+Undocumented fields and :doc:`experimental models <../experimental/index>`
+may change between versions.

@@ -7,18 +7,14 @@ import numpy as np
 import pytest
 
 from otter.numerics.constants import EV_TO_HA
-from otter.workflows import (
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-    solve_plasma_workflow,
-)
+from otter import Plasma
 import otter.experimental.sc_feedback as sc_feedback_module
 from otter.experimental.sc_feedback import (
     SCFeedbackConfig,
     SCFeedbackConvergenceError,
     estimate_mixture_correlation_potentials,
     mixture_ionic_background_profiles,
-    solve_sc_feedback_workflow,
+    solve_sc_feedback,
 )
 from otter.numerics.transforms import (
     precompute_dst_lattice_transform_like,
@@ -158,11 +154,11 @@ def test_mixture_sc_feedback_keeps_is_mu_and_uses_full_gij_background(
         },
         "ion": ion,
     }
-    workflow_cfg = PlasmaWorkflowConfig(
+    workflow_cfg = Plasma(
         elements=["C", "H"],
         counts=[1.0, 1.0],
-        temperature_ev=10.0,
-        ion_temperature_ev=10.0,
+        Te_ev=10.0,
+        Ti_ev=10.0,
         rho_g_cc=3.0,
         electronic_model=electronic_model,
         xc_model="pbe", gga_core_zr=0.07,
@@ -184,11 +180,12 @@ def test_mixture_sc_feedback_keeps_is_mu_and_uses_full_gij_background(
             "meta": {},
         }
 
-    def fake_continue(cfg, *, electronic_kind, electronic_result):
+    assemble = Plasma.solve_from_electronic
+
+    def fake_continue(cfg, electronic):
         # Exercise the real result assembly; only the ionic calculation is fake.
-        continued = continue_plasma_workflow_from_electronic_result(
-            replace(cfg, ion_temperature_ev=None, save_state_npz=False),
-            electronic_kind=electronic_kind, electronic_result=electronic_result,
+        continued = assemble(
+            replace(cfg, Ti_ev=None, save_state_npz=False), electronic
         )
         return {
             **is_workflow,
@@ -198,12 +195,11 @@ def test_mixture_sc_feedback_keeps_is_mu_and_uses_full_gij_background(
 
     monkeypatch.setattr(sc_feedback_module, "solve_full_then_external", fake_solve)
     monkeypatch.setattr(
-        sc_feedback_module,
-        "continue_plasma_workflow_from_electronic_result",
+        Plasma, "solve_from_electronic",
         fake_continue,
     )
 
-    result = solve_sc_feedback_workflow(
+    result = solve_sc_feedback(
         workflow_cfg,
         is_workflow,
         feedback_cfg=SCFeedbackConfig(
@@ -246,18 +242,18 @@ def test_mixture_sc_feedback_keeps_is_mu_and_uses_full_gij_background(
 
 def test_single_component_tf_sc_outer_iteration_uses_tf_backend() -> None:
     """Integration guard against silently falling back from TF-SC to QM."""
-    cfg = PlasmaWorkflowConfig(
+    cfg = Plasma(
         formula="Al",
-        temperature_ev=15.0,
-        ion_temperature_ev=15.0,
+        Te_ev=15.0,
+        Ti_ev=15.0,
         rho_g_cc=8.1,
         electronic_model="tf",
         aa_overrides={"n_points": 128},
         qoz_linear_n_points=128,
         hnc_max_iter=300,
     )
-    is_result = solve_plasma_workflow(cfg)
-    sc_result = solve_sc_feedback_workflow(
+    is_result = cfg.solve()
+    sc_result = solve_sc_feedback(
         cfg,
         is_result,
         feedback_cfg=SCFeedbackConfig(
@@ -293,10 +289,10 @@ def constant_feedback(monkeypatch):
         seen.append(cfg)
         return dict(electronic)
 
-    def follow(cfg, *, electronic_kind, electronic_result):
+    def follow(cfg, electronic):
         return {
             **initial,
-            "electronic": dict(kind=electronic_kind, result=electronic_result),
+            "electronic": electronic,
             "ion": dict(ion),
         }
 
@@ -305,7 +301,7 @@ def constant_feedback(monkeypatch):
     ion.update(n_scr_k=np.ones((1, 4)), chi_ee_k=-np.ones(4))
     monkeypatch.setattr(sc_feedback_module, "solve_full_then_external", solve)
     monkeypatch.setattr(
-        sc_feedback_module, "continue_plasma_workflow_from_electronic_result", follow
+        Plasma, "solve_from_electronic", follow
     )
     monkeypatch.setattr(sc_feedback_module, "estimate_mixture_correlation_potentials",
                         lambda **kwargs: np.ones((1, 4)))
@@ -316,10 +312,10 @@ def test_damped_step_cannot_mask_residual_and_failure_survives_transport(
     constant_feedback,
 ):
     initial, _ = constant_feedback
-    cfg = PlasmaWorkflowConfig(formula="Al", temperature_ev=15.,
-                               ion_temperature_ev=15., rho_g_cc=8.1)
+    cfg = Plasma(formula="Al", Te_ev=15.,
+                               Ti_ev=15., rho_g_cc=8.1)
     with pytest.raises(SCFeedbackConvergenceError) as caught:
-        solve_sc_feedback_workflow(cfg, initial, feedback_cfg=SCFeedbackConfig(
+        solve_sc_feedback(cfg, initial, feedback_cfg=SCFeedbackConfig(
             max_outer=1, v_corr_mix=1e-6, v_corr_tol=1e-4,
             inner_full_tol_scale=None))
     error = pickle.loads(pickle.dumps(caught.value))
@@ -336,11 +332,11 @@ def test_qm_precision_confirmation_is_sc_only_and_preserves_stricter_input(
     constant_feedback, model, iterations,
 ):
     initial, seen = constant_feedback
-    cfg = PlasmaWorkflowConfig(
-        formula="Al", temperature_ev=15., ion_temperature_ev=15., rho_g_cc=8.1,
+    cfg = Plasma(
+        formula="Al", Te_ev=15., Ti_ev=15., rho_g_cc=8.1,
         electronic_model=model, aa_overrides={"scf_dn_tol": 1e-9},
     )
-    result = solve_sc_feedback_workflow(cfg, initial, feedback_cfg=SCFeedbackConfig(
+    result = solve_sc_feedback(cfg, initial, feedback_cfg=SCFeedbackConfig(
         max_outer=2, v_corr_mix=1., v_corr_tol=2.))
     assert result["sc_feedback"]["iterations"] == iterations
     assert all(aa.scf_dn_tol == 1e-9 for aa in seen)
@@ -388,12 +384,12 @@ def test_sc_zero_tail_default_preserves_explicit_policy_and_is_defaults(
         {} if species_override is None
         else {"Al": {"bound_zero_tail_refine": species_override}}
     )
-    cfg = PlasmaWorkflowConfig(
-        formula="Al", temperature_ev=10., ion_temperature_ev=10., rho_g_cc=2.7,
+    cfg = Plasma(
+        formula="Al", Te_ev=10., Ti_ev=10., rho_g_cc=2.7,
         electronic_model=model, aa_overrides=dict(aa_overrides),
         species_overrides=species_overrides,
     )
-    solve_sc_feedback_workflow(cfg, initial, feedback_cfg=SCFeedbackConfig(
+    solve_sc_feedback(cfg, initial, feedback_cfg=SCFeedbackConfig(
         max_outer=2, v_corr_mix=1., v_corr_tol=2.))
 
     # Every update, including the final tighter-precision QM solve, inherits

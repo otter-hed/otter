@@ -10,7 +10,6 @@ calculation inherits Otter's single-worker default.
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -40,11 +39,7 @@ from benchmarks.runners.gallery.plot_ion_structure_library import MD_SETTINGS, a
 from benchmarks.runners.ion_structure_validation import (
     validate_screening_charge,
 )
-from otter import (  # noqa: E402
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-    solve_plasma_workflow,
-)
+import otter
 
 
 # Parallelize independent states, not the energies within one AA.
@@ -143,15 +138,15 @@ def _configuration(
     state: dict[str, Any],
     *,
     bridge_model: str = "none",
-) -> PlasmaWorkflowConfig:
-    """Build the documented production configuration for one state."""
+) -> otter.Plasma:
+    """Set the plasma state and ionic closure."""
     model = str(state.get("electronic_model", "qm"))
     model_override = {} if model == "qm" else {"electronic_model": model}
-    return PlasmaWorkflowConfig(
-        elements=[str(state["element"])],
-        temperature_ev=float(state["te_ev"]),
-        ion_temperature_ev=float(state["ti_ev"]),
+    return otter.Plasma(
+        formula=str(state["element"]),
         rho_g_cc=float(state["rho_g_cc"]),
+        Te_ev=float(state["te_ev"]),
+        Ti_ev=float(state["ti_ev"]),
         **model_override,
         # Keep the nonlinear root strict while independently allowing the
         # measured ~2e-3 finite-DST g<->S mismatch of cold, strongly coupled
@@ -180,12 +175,7 @@ def _pack_result(
     signature = {
         "state": state,
         "structure_model": "IS",
-        # Store the complete resolved workflow configuration.  The producer
-        # code above only spells out non-default overrides, while this record
-        # remains reproducible if a future Otter release changes its defaults.
-        "resolved_configuration": result.get(
-            "configuration", asdict(_configuration(state))
-        ),
+        "resolved_configuration": result["configuration"],
     }
     if str(state["state_id"]).startswith("be_wunsch"):
         signature["ionic_comparison"] = {
@@ -370,22 +360,18 @@ def _solve_group(
     """Solve one electronic state and all requested ion temperatures."""
     first = states[0]
     start = time.perf_counter()
-    first_result = solve_plasma_workflow(_configuration(first))
+    first_result = _configuration(first).solve()
     first_id = str(first["state_id"])
     packed = {
         first_id: _pack_result(
             first_result, first, elapsed_s=time.perf_counter() - start
         )
     }
-    electronic_kind = str(first_result["electronic"]["kind"])
-    electronic_result = dict(first_result["electronic"]["result"])
+    electronic = first_result["electronic"]
     if group_name == "be_wunsch":
         vmhnc_started = time.perf_counter()
-        vmhnc_result = continue_plasma_workflow_from_electronic_result(
-            _configuration(first, bridge_model="rosenfeld_ashcroft"),
-            electronic_kind=electronic_kind,
-            electronic_result=electronic_result,
-        )
+        vmhnc = _configuration(first, bridge_model="rosenfeld_ashcroft")
+        vmhnc_result = vmhnc.solve_from_electronic(electronic)
         _add_wunsch_vmhnc(packed[first_id], first_result, vmhnc_result)
         packed[first_id]["vmhnc_elapsed_s"] = np.asarray(
             time.perf_counter() - vmhnc_started
@@ -403,11 +389,7 @@ def _solve_group(
 
     for state in states[1:]:
         ion_start = time.perf_counter()
-        result = continue_plasma_workflow_from_electronic_result(
-            _configuration(state),
-            electronic_kind=electronic_kind,
-            electronic_result=electronic_result,
-        )
+        result = _configuration(state).solve_from_electronic(electronic)
         payload = _pack_result(
             result,
             state,

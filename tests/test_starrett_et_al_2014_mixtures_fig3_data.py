@@ -184,7 +184,7 @@ def test_runner_recomputes_recorded_metrics_without_a_solver(
     monkeypatch.chdir(tmp_path)
     runner = _load_runner()
     runner_source = RUNNER_PATH.read_text(encoding="utf-8")
-    assert "solve_plasma_workflow" not in runner_source
+    assert ".solve()" not in runner_source
     assert "from otter" not in runner_source
     manifest = runner.load_manifest()
     actual_rows, _ = runner.evaluate_states(manifest)
@@ -239,10 +239,10 @@ def test_otter_recompute_configuration_is_strict_and_candidate_only() -> None:
     assert producer.MAX_STATE_WORKERS * producer.FullExternalConfig.cont_n_jobs <= 24
     state = producer.State(2.94, 20)
     cfg = producer.configuration(state)
-    assert cfg.elements == ["C", "H"]
-    assert cfg.counts == [1.0, 1.36]
+    assert cfg.formula == "CH1.36"
+    assert list(producer.COUNTS) == [1.0, 1.36]
     assert cfg.electronic_model == "qm"
-    assert cfg.ion_temperature_ev == cfg.temperature_ev
+    assert cfg.Ti_ev == cfg.Te_ev
     assert cfg.allow_unconverged_root is False
     assert cfg.allow_unconverged_aa is False
     assert cfg.mu_e_tol == producer.MU_E_TOL_HA

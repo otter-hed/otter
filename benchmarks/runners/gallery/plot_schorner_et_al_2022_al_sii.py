@@ -16,11 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.constants import physical_constants
 
-from otter import (
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-    solve_plasma_workflow,
-)
+import otter
 from otter.data import REFERENCE_DATA
 from otter.io import save_npz_atomic
 from otter.io.files import sha256_file
@@ -121,21 +117,27 @@ def solve_case(
 ) -> tuple[dict, dict, float, float]:
     """Calculate one IS state, then solve both closures on that state."""
     started = time.perf_counter()
-    config = PlasmaWorkflowConfig(
-        elements=["Al"], temperature_ev=state["te_ev"], ion_temperature_ev=state["ti_ev"],
-        rho_g_cc=state["rho_g_cc"], xc_model=xc["xc_model"], **over_write,
+    plasma = otter.Plasma(
+        formula="Al",
+        rho_g_cc=state["rho_g_cc"],
+        Te_ev=state["te_ev"],
+        Ti_ev=state["ti_ev"],
+        xc_model=xc["xc_model"],
+        **over_write,
     )
-    hnc_workflow = solve_plasma_workflow(config)
+    hnc_result = plasma.solve()
     hnc_elapsed_s = time.perf_counter() - started
-    electronic = dict(hnc_workflow["electronic"])
+    electronic = hnc_result["electronic"]
     started = time.perf_counter()
-    vmhnc_workflow = continue_plasma_workflow_from_electronic_result(
-        replace(config, hnc_bridge_model="rosenfeld_ashcroft",
-                vmhnc_eta_tol=over_write.get("vmhnc_eta_tol", vmhnc_over_write["vmhnc_eta_tol"])),
-        electronic_kind=str(electronic["kind"]),
-        electronic_result=electronic["species"][0]["result"],
+    vmhnc = replace(
+        plasma,
+        hnc_bridge_model="rosenfeld_ashcroft",
+        vmhnc_eta_tol=over_write.get(
+            "vmhnc_eta_tol", vmhnc_over_write["vmhnc_eta_tol"]
+        ),
     )
-    return hnc_workflow, vmhnc_workflow, hnc_elapsed_s, time.perf_counter() - started
+    vmhnc_result = vmhnc.solve_from_electronic(electronic)
+    return hnc_result, vmhnc_result, hnc_elapsed_s, time.perf_counter() - started
 
 
 def solve_all_states() -> dict[str, dict[str, np.ndarray]]:
@@ -342,14 +344,14 @@ def load_reference_curves(
 
 
 def _pack_structure_result(
-    workflow: dict[str, Any],
+    result: dict[str, Any],
 ) -> dict[str, np.ndarray]:
     """Validate and retain one electronic/QOZ closure result."""
-    electronic, ion = validated_single_species(workflow)
+    electronic, ion = validated_single_species(result)
     r = np.asarray(ion["r"], dtype=float)
     k = np.asarray(ion["k"], dtype=float)
-    r_mask = r <= workflow["configuration"]["state_r_max_bohr"]
-    k_mask = k <= workflow["configuration"]["state_k_max_bohr_inv"]
+    r_mask = r <= result["configuration"]["state_r_max_bohr"]
+    k_mask = k <= result["configuration"]["state_k_max_bohr_inv"]
     return {
         "r_bohr": r[r_mask],
         "gii_r": np.asarray(ion["gij_r"][0, 0], dtype=float)[r_mask],
@@ -373,16 +375,16 @@ def _pack_structure_result(
 
 
 def structure_curves(
-    hnc_workflow: dict[str, Any],
-    vmhnc_workflow: dict[str, Any],
+    hnc_result: dict[str, Any],
+    vmhnc_result: dict[str, Any],
     state: dict[str, Any],
     xc: dict[str, str],
 ) -> dict[str, np.ndarray]:
     """Store HNC and VMHNC from one shared IS electronic/QOZ potential."""
-    hnc = _pack_structure_result(hnc_workflow)
-    vmhnc = _pack_structure_result(vmhnc_workflow)
-    electronic = hnc_workflow["electronic"]["species"][0]["result"]
-    vmhnc_ion = dict(vmhnc_workflow["ion"])
+    hnc = _pack_structure_result(hnc_result)
+    vmhnc = _pack_structure_result(vmhnc_result)
+    electronic = hnc_result["electronic"]["species"][0]["result"]
+    vmhnc_ion = dict(vmhnc_result["ion"])
     xc_model = str(xc["xc_model"])
     xc_provenance = dict(electronic["xc_provenance"])
     if str(xc_provenance.get("model")) != xc_model:

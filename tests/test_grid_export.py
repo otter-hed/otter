@@ -327,7 +327,9 @@ def test_invalid_grid_inputs(key, value):
 
 
 @pytest.mark.parametrize("change", [
-    {"temperature_ev": 10.}, {"save_state_npz": True}, {"allow_unconverged_aa": True},
+    {"Te_ev": 10.}, {"Ti_ev": 10.}, {"temperature_ev": 10.},
+    {"ion_temperature_ev": 10.}, {"save_state_npz": True},
+    {"allow_unconverged_aa": True},
     {"allow_unconverged_root": True}, {"run_mode": "full"}, {"species_parallel_jobs": 2},
     {"aa_overrides": {"n_jobs": 2}}, {"species_overrides": {"C": {"n_jobs": 2}}},
 ])
@@ -341,7 +343,7 @@ def test_tf_selection_and_non_equilibrium(transform):
         replace(config(), workflow={"formula": "CH2", "electronic_model": "tf"})
     cfg = replace(config(), workflow={"formula": "CH2", "electronic_model": "tf"},
                   alpha=(1.2,), outputs=("Sii", "q", "f", "Zbar", "Zstar"))
-    assert cfg.configuration((0, 0, 0)).ion_temperature_ev == 12.
+    assert cfg.configuration((0, 0, 0)).Ti_ev == 12.
     assert cfg.composition() == (["C", "H"], [1., 2.])
 
 
@@ -479,7 +481,7 @@ def test_worker_log_contains_solver_progress_and_elapsed(tmp_path, monkeypatch, 
     def solve(cfg):
         print("SCF iter 1")
         return result()
-    monkeypatch.setattr(grid, "solve_plasma_workflow", solve)
+    monkeypatch.setattr(grid.Plasma, "solve", solve)
     log = tmp_path / "state.log"
     payload = grid._calculate_point(config(), (0, 0, 0), str(log))
     assert payload[-1] >= 0
@@ -686,7 +688,7 @@ def test_workflow_overrides_are_forwarded_and_recorded(tmp_path):
         assert resolved.aa_overrides == workflow["aa_overrides"]
         assert resolved.species_overrides == workflow["species_overrides"]
         assert resolved.qoz_linear_n_points == 8192
-        assert resolved.ion_temperature_ev == cfg.temperature_ev[index[0]] * cfg.alpha[index[2]]
+        assert resolved.Ti_ev == cfg.temperature_ev[index[0]] * cfg.alpha[index[2]]
     writer = grid._GridFile(tmp_path / "overrides.h5", cfg, resume=False)
     try:
         effective = json.loads(writer.file.attrs["manifest_json"])["effective_workflow"]

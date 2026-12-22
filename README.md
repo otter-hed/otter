@@ -76,25 +76,43 @@ poetry run python -c "import otter; print(otter.__version__)"
 
 ## Quick start
 
-Run an introductory calculation in Google Colab:
+For aluminium at 8.1 g/cm³ and `Te = Ti = 15 eV`, pass all inputs by keyword.
+
+```python
+import otter
+
+plasma = otter.Plasma(
+    formula="Al",
+    rho_g_cc=8.1,
+    Te_ev=15.0,
+    Ti_ev=15.0,
+)
+result = plasma.solve()
+```
+
+For a carbon–hydrogen mixture at the same conditions, change only
+`formula` to `"CH1.36"`. Omit `Ti_ev` for electronic structure alone
+(`result["ion"] is None`).
+
+Run the aluminium example in Google Colab with Otter 0.4.5.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/otter-hed/otter/blob/main/notebooks/00-otter_intro.ipynb)
 
-Run the complete [single-species workflow](examples/single_species_workflow.py)
+Run the [aluminium example](examples/single_species_workflow.py)
 from the repository root:
 
 ```bash
 poetry run python examples/single_species_workflow.py
 ```
 
-The default state is Al at `rho=8.1 g/cm^3` and `Te=Ti=15 eV`. Edit the input
-block to change the state or output controls. The script plots the electronic
+The script uses the same aluminium state. Edit **User input** to change the
+state or output controls. The script plots the electronic
 density, effective potential, `g_ii(r)`, `S_ii(k)`, and `V_ii`/`V_ei` in both
 r and k space, and saves PNG, PDF, and NPZ files.
 
-For mixtures, run [mixture_workflow.py](examples/mixture_workflow.py).
+For mixtures, edit `FORMULA` in [mixture_workflow.py](examples/mixture_workflow.py).
 
-### Saved workflow state
+### Saved plasma state
 
 NPZ files store selected quantities with their units, input parameters and
 convergence records. The default `complete` profile includes electronic
@@ -121,7 +139,7 @@ and coordinate paths. See the
 for common and per-state grids.
 
 Quantum continuum calculations can be slow near pressure ionization.
-`continue_plasma_workflow_from_electronic_result` reuses a validated
+`plasma.solve_from_electronic(result["electronic"])` reuses a validated
 electronic result for subsequent QOZ/HNC calculations.
 
 ## Validation and documentation
@@ -168,10 +186,9 @@ Read the [reference-data notice](src/otter/data/reference_data/README.md) before
 
 ## Development
 
-Otter 0.4.5 uses a uniform species-axis layout for single-species and mixture results.
-See the [migration guide](https://otter-hed.github.io/otter/user_guide/state_exports.html)
-before updating scripts written for 0.3.1. Parameter-grid calculations use
-the optional HDF5 dependency: `poetry install -E grid`.
+When updating scripts to Otter 0.4.6, use [`otter.Plasma`](#quick-start)
+with `Te_ev` and `Ti_ev`. The [saved temperature keys and species axes](docs/source/user_guide/state_exports.rst)
+are unchanged. Parameter grids require `poetry install -E grid`.
 The [repository tools](tools/README.md) cover batch recalculation,
 documentation assets and release checks.
 
@@ -191,7 +208,7 @@ requirements and [CHANGELOG.md](CHANGELOG.md) for user-visible changes.
 
 If you use Otter in a scientific publication, please cite:
 
-> Chongbing Qu, Julian Lütgert, and Dominik Kraus, *Otter*, version 0.4.5, computer software (2026),
+> Chongbing Qu, Julian Lütgert, and Dominik Kraus, *Otter*, version 0.4.6, computer software (2026),
 > [https://github.com/otter-hed/otter](https://github.com/otter-hed/otter).
 
 ```bibtex
@@ -199,13 +216,13 @@ If you use Otter in a scientific publication, please cite:
   author  = {Qu, Chongbing and Lütgert, Julian and Kraus, Dominik},
   title   = {Otter},
   year    = {2026},
-  note    = {Computer software, version 0.4.5},
+  note    = {Computer software, version 0.4.6},
   url     = {https://github.com/otter-hed/otter}
 }
 ```
 
 The same metadata are available in [CITATION.cff](CITATION.cff) and GitHub's
-**Cite this repository** menu. `config.citation()` returns the references for
+**Cite this repository** menu. `plasma.citation()` returns the references for
 the selected physical models; see [CITATIONS.md](CITATIONS.md).
 
 ## Acknowledgements

@@ -41,10 +41,10 @@ if str(SRC) not in sys.path:
 from otter.electronic.orbitals import finite_bound_levels as _finite_bound_levels
 from otter.io.files import sha256_file as _sha256
 from otter.electronic.full_external import FullExternalConfig
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow  # noqa: E402
+import otter  # noqa: E402
 from otter.experimental import (  # noqa: E402
     SCFeedbackConfig,
-    solve_sc_feedback_workflow,
+    solve_sc_feedback,
 )
 
 
@@ -81,17 +81,17 @@ MANIFEST_PATH = OUTPUT_DIR / "manifest.json"
 SCHEMA = "otter_al_is_sc_comparison_v1"
 
 
-def configuration(model: str) -> PlasmaWorkflowConfig:
+def configuration(model: str) -> otter.Plasma:
     """Return the documented IS workflow used as the SC starting point."""
     model_key = str(model).strip().lower()
     if model_key not in MODELS:
         raise ValueError(f"model must be one of {MODELS}, got {model!r}.")
     model_override = {} if model_key == "qm" else {"electronic_model": model_key}
-    return PlasmaWorkflowConfig(
-        elements=[ELEMENT],
-        temperature_ev=TE_EV,
-        ion_temperature_ev=TI_EV,
+    return otter.Plasma(
+        formula=ELEMENT,
         rho_g_cc=RHO_G_CC,
+        Te_ev=TE_EV,
+        Ti_ev=TI_EV,
         **model_override,
         hnc_closure_transform_tol=HNC_CLOSURE_TOL,
     )
@@ -117,24 +117,24 @@ def _extract_path(workflow: dict[str, Any]) -> dict[str, Any]:
 
 
 def _solve_model(model: str) -> dict[str, Any]:
-    cfg = configuration(model)
+    plasma = configuration(model)
     started = time.perf_counter()
-    is_workflow = solve_plasma_workflow(cfg)
+    is_result = plasma.solve()
     is_elapsed_s = time.perf_counter() - started
 
     started = time.perf_counter()
-    sc_workflow = solve_sc_feedback_workflow(
-        cfg,
-        is_workflow,
+    sc_result = solve_sc_feedback(
+        plasma,
+        is_result,
         feedback_cfg=SC_CONTROLS,
     )
     sc_extension_elapsed_s = time.perf_counter() - started
-    feedback = dict(sc_workflow["sc_feedback"])
+    feedback = dict(sc_result["sc_feedback"])
     history = list(feedback["history"])
     return {
         "model": str(model),
-        "is": _extract_path(is_workflow),
-        "sc": _extract_path(sc_workflow),
+        "is": _extract_path(is_result),
+        "sc": _extract_path(sc_result),
         "is_elapsed_s": float(is_elapsed_s),
         "sc_extension_elapsed_s": float(sc_extension_elapsed_s),
         "sc_total_elapsed_s": float(is_elapsed_s + sc_extension_elapsed_s),

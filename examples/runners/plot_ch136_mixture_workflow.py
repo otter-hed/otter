@@ -5,15 +5,15 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
-from otter import PlasmaWorkflowConfig, save_plasma_state, solve_plasma_workflow
+import otter
+from otter import save_plasma_state
 from otter.numerics.constants import KELVIN_TO_EV
 from otter.plotting import PAIR_COLORS, grid_figsize, save_figure, style_context
 
 # =============================================================================
 # User input
 # =============================================================================
-ELEMENTS = ("C", "H")
-STOICHIOMETRIC_COUNTS = (1.0, 1.36)
+FORMULA = "CH1.36"
 RHO_G_CC = 5.0
 TE_EV = 100_000 * KELVIN_TO_EV
 TI_EV = TE_EV
@@ -22,21 +22,21 @@ over_write = {}
 
 
 def main(**overrides):
-    overrides = over_write | overrides
-    config = PlasmaWorkflowConfig(
-        elements=list(ELEMENTS), counts=list(STOICHIOMETRIC_COUNTS), rho_g_cc=RHO_G_CC,
-        temperature_ev=TE_EV, ion_temperature_ev=TI_EV, **overrides,
+    plasma = otter.Plasma(
+        formula=FORMULA,
+        rho_g_cc=RHO_G_CC,
+        Te_ev=TE_EV,
+        Ti_ev=TI_EV,
+        **(over_write | overrides),
     )
-    workflow = solve_plasma_workflow(config)
-    ion = workflow["ion"]
-    symbols = workflow["species_symbols"]
-    formula = "".join(s + (f"{n:g}" if n != 1 else "")
-                      for s, n in zip(symbols, workflow["species_counts"], strict=True))
+    result = plasma.solve()
+    ion = result["ion"]
+    symbols = result["species_symbols"]
     output = Path.cwd() / "benchmarks/outputs/mixtures"
-    name = f"{formula}_rho{config.rho_g_cc:g}_Te{config.temperature_ev:g}_Ti{config.ion_temperature_ev:g}"
-    save_plasma_state(output / f"{name}.npz", workflow)
-    title = (f"{formula}, {config.rho_g_cc:g} g/cm³, "
-             f"Te={config.temperature_ev:g} eV, Ti={config.ion_temperature_ev:g} eV")
+    name = f"{FORMULA}_rho{plasma.rho_g_cc:g}_Te{plasma.Te_ev:g}_Ti{plasma.Ti_ev:g}"
+    save_plasma_state(output / f"{name}.npz", result)
+    title = (f"{FORMULA}, {plasma.rho_g_cc:g} g/cm³, "
+             f"Te={plasma.Te_ev:g} eV, Ti={plasma.Ti_ev:g} eV")
 
     r, k = ion["r"], ion["k"]
     with style_context("thesis", palette="bing"):

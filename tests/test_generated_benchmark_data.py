@@ -428,7 +428,7 @@ def test_offline_runner_evaluates_reviewed_v2_data_from_arbitrary_cwd(
     package = PACKAGES[name]
     monkeypatch.chdir(tmp_path)
     runner_source = package["runner"].read_text(encoding="utf-8")
-    assert "solve_plasma_workflow" not in runner_source
+    assert ".solve()" not in runner_source
     assert "from otter" not in runner_source
     runner = _load_runner(name, package)
     manifest = runner.load_manifest(package["directory"] / "manifest.json")

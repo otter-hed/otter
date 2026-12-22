@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import otter.electronic.xc as xc
-import otter.workflows as workflows
+import otter.plasma as plasma
 from otter.electronic.full_external import FullExternalConfig, _build_ks_config
 
 
@@ -353,7 +353,7 @@ def test_plasma_workflow_forwards_xc_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        workflows,
+        plasma,
         "solve_full_then_external",
         lambda cfg: {
             "xc_model": cfg.xc_model,
@@ -361,16 +361,16 @@ def test_plasma_workflow_forwards_xc_model(
             "gga_core_zr": cfg.gga_core_zr,
         },
     )
-    cfg = workflows.PlasmaWorkflowConfig(
+    cfg = plasma.Plasma(
         elements=["C"],
-        temperature_ev=100.0,
+        Te_ev=100.0,
         rho_g_cc=2.0,
         xc_model="pbe",
         gga_core_mode="finite",
         gga_core_zr=0.04,
     )
 
-    kind, result = workflows._solve_electronic_structure(
+    kind, result = plasma._solve_electronic_structure(
         cfg,
         symbols=["C"],
         counts=[1.0],
@@ -383,16 +383,16 @@ def test_plasma_workflow_forwards_xc_model(
 
 
 def test_plasma_workflow_rejects_conflicting_xc_override() -> None:
-    cfg = workflows.PlasmaWorkflowConfig(
+    cfg = plasma.Plasma(
         elements=["C"],
-        temperature_ev=100.0,
+        Te_ev=100.0,
         rho_g_cc=2.0,
         xc_model="dirac",
         aa_overrides={"xc_model": "pbe"},
     )
 
     with pytest.raises(ValueError, match="Conflicting xc_model"):
-        workflows._solve_electronic_structure(
+        plasma._solve_electronic_structure(
             cfg,
             symbols=["C"],
             counts=[1.0],
@@ -400,9 +400,9 @@ def test_plasma_workflow_rejects_conflicting_xc_override() -> None:
 
 
 def test_plasma_workflow_rejects_conflicting_gga_core_override() -> None:
-    cfg = workflows.PlasmaWorkflowConfig(
+    cfg = plasma.Plasma(
         elements=["C"],
-        temperature_ev=100.0,
+        Te_ev=100.0,
         rho_g_cc=2.0,
         xc_model="pbe",
         gga_core_mode="finite",
@@ -410,7 +410,7 @@ def test_plasma_workflow_rejects_conflicting_gga_core_override() -> None:
     )
 
     with pytest.raises(ValueError, match="Conflicting gga_core_mode"):
-        workflows._solve_electronic_structure(
+        plasma._solve_electronic_structure(
             cfg,
             symbols=["C"],
             counts=[1.0],
@@ -426,9 +426,9 @@ def test_public_configs_validate_gga_core_controls() -> None:
             gga_core_mode="clip",
         )
     with pytest.raises(ValueError, match="gga_core_zr"):
-        workflows.PlasmaWorkflowConfig(
+        plasma.Plasma(
             elements=["C"],
-            temperature_ev=2.0,
+            Te_ev=2.0,
             rho_g_cc=1.0,
             gga_core_zr=0.0,
         )

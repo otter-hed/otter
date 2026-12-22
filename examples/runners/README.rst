@@ -1,10 +1,12 @@
 Example gallery
 ===============
 
-These examples calculate electronic structure, continuum resonances and ion
-correlations from physical inputs. Each page presents the results and links to the Python script that calculates them.
+Start with the :doc:`aluminium <plot_al_full_workflow>` or
+:doc:`CH1.36 <plot_ch136_mixture_workflow>` example. Both use
+:class:`otter.Plasma` and :meth:`~otter.Plasma.solve`.
 
-See :doc:`/user_guide/reproducing_galleries` to run a script or notebook.
+Each page links to the script that calculates the results.
+See :doc:`/user_guide/reproducing_galleries` for scripts and notebooks.
 Comparisons with published data are in the
 :doc:`scientific benchmark gallery </benchmarks/gen_benchmarks/index>`.
 

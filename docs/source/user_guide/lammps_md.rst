@@ -30,7 +30,7 @@ channel ``v_ie_r``.  Otter stores ``vij_r`` in Hartree on a radius grid in
 Bohr.  The helper ``pair_potentials_from_otter`` accepts any of these
 sources:
 
-* a complete workflow result;
+* a complete ``plasma.solve()`` result;
 * its ``result["ion"]`` dictionary;
 * a portable NPZ state produced by :func:`otter.save_plasma_state`;
 * a prepared multicomponent QOZ object, before an HNC solve.
@@ -51,7 +51,7 @@ then samples the resulting ion distribution with LAMMPS.
 
    import numpy as np
 
-   from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+   import otter
    from otter.data.elements import element
 
    from otter.ionic.md import (
@@ -80,17 +80,17 @@ then samples the resulting ion distribution with LAMMPS.
    # -----------------------------------------------------------------
 
 
-   workflow = solve_plasma_workflow(PlasmaWorkflowConfig(
-       elements=["C", "H"], counts=[1, 2], rho_g_cc=RHO_G_CC,
-       temperature_ev=TE_EV, ion_temperature_ev=TI_EV,
-   ))
-   ion = workflow["ion"]
+   plasma = otter.Plasma(
+       formula="CH2", rho_g_cc=RHO_G_CC, Te_ev=TE_EV, Ti_ev=TI_EV,
+   )
+   result = plasma.solve()
+   ion = result["ion"]
    zbar = np.asarray(ion["zbar"], dtype=float)
    total_ion_density = float(np.sum(ion["n_i"]))
-   potentials = pair_potentials_from_otter(workflow)
+   potentials = pair_potentials_from_otter(result)
 
 
-   config = MDConfig(
+   md_config = MDConfig(
        output_dir=OUTPUT_DIR,
        species=(
            MDSpecies("C", element("C").atomic_mass, PARTICLE_COUNTS[0], charge_e=float(zbar[0])),
@@ -117,10 +117,10 @@ then samples the resulting ion distribution with LAMMPS.
        reuse_completed=True,
    )
 
-   result = run_otter_lammps_md(config, potentials)
+   md_result = run_otter_lammps_md(md_config, potentials)
 
-   print("pairs:", result["md_pair_labels"])
-   print("NVE relative energy drift:", result["md_nve_relative_energy_drift"])
+   print("pairs:", md_result["md_pair_labels"])
+   print("NVE relative energy drift:", md_result["md_nve_relative_energy_drift"])
    print("saved:", OUTPUT_DIR / "md_results.npz")
 
 
@@ -152,20 +152,20 @@ the Otter state if necessary.
 In-memory and single-species inputs
 -----------------------------------
 
-No intermediate NPZ is required.  A finished workflow result can be passed
-directly:
+Pass the in-memory result directly to ``pair_potentials_from_otter``:
 
 .. code-block:: python
 
-   workflow = solve_plasma_workflow(otter_config)
-   potentials = pair_potentials_from_otter(workflow)
+   plasma = otter.Plasma(formula="Al", rho_g_cc=8.1, Te_ev=15.0, Ti_ev=15.0)
+   result = plasma.solve()
+   potentials = pair_potentials_from_otter(result)
 
 For one species, use one ``MDSpecies`` and its total ion density:
 
 .. code-block:: python
 
-   ion = workflow["ion"]
-   config = MDConfig(
+   ion = result["ion"]
+   md_config = MDConfig(
        output_dir=Path("outputs/al_md"),
        species=(
            MDSpecies(
@@ -180,18 +180,16 @@ For one species, use one ``MDSpecies`` and its total ion density:
        timestep_ps=1.0e-5,
        thermostat_damp_ps=1.0e-3,
    )
-   result = run_otter_lammps_md(config, potentials)
+   md_result = run_otter_lammps_md(md_config, potentials)
 
-For a mixture study that should not spend time solving HNC first, extract the
-potential from the reusable QOZ preparation:
+To obtain mixture potentials without an HNC solve, pass the electronic
+part of the result to :meth:`otter.Plasma.prepare_qoz`:
 
 .. code-block:: python
 
-   prepared = prepare_multicomponent_ion_structure_from_electronic_result(
-       config,
-       electronic_kind=electronic_kind,
-       electronic_result=electronic_result,
-   )
+   plasma = otter.Plasma(formula="CH2", rho_g_cc=RHO_G_CC, Te_ev=TE_EV)
+   electronic = plasma.solve()["electronic"]
+   prepared = plasma.prepare_qoz(electronic)
    potentials = pair_potentials_from_otter(prepared)
 
 The masses, integer MD particle counts, ion temperature, and LAMMPS controls
@@ -443,16 +441,16 @@ The relevant output fields are:
 
 .. code-block:: python
 
-   labels = result["md_pair_labels"]
+   labels = md_result["md_pair_labels"]
 
-   r = result["md_r_bohr"]
-   gab = result["md_gij_r"]
-   gab_sem = result["md_gij_block_sem"]
+   r = md_result["md_r_bohr"]
+   gab = md_result["md_gij_r"]
+   gab_sem = md_result["md_gij_block_sem"]
 
-   k = result["md_k_bohr_inv"]
-   Sab = result["md_sij_k"]
-   Sab_sem = result["md_sij_frame_sem"]
-   vectors_per_bin = result["md_vectors_per_k_bin"]
+   k = md_result["md_k_bohr_inv"]
+   Sab = md_result["md_sij_k"]
+   Sab_sem = md_result["md_sij_frame_sem"]
+   vectors_per_bin = md_result["md_vectors_per_k_bin"]
 
 The reported :math:`S_{ab}` SEM is the standard deviation of the per-frame
 shell averages divided by the square root of the saved-frame count.  It does

@@ -108,7 +108,7 @@
   "producer": {
     "git_commit": "10e1856e25823b7266ba6355b9c14050455429eb",
     "script_relative_path": "benchmarks/runners/starrett_saumon_2013_electronic_records.py",
-    "script_sha256_current": "72d5d72634ccf74b63f0c88e652f6324deae9ae811a93a052e4c47f7c49322c6",
+    "script_sha256_current": "d53b0aeab493e9a60b829f9243c557e129664a90dcac55f5f6dccf93ad1e30c4",
     "script_sha256_at_generation": "72d5d72634ccf74b63f0c88e652f6324deae9ae811a93a052e4c47f7c49322c6",
     "gallery_source_sha256": "d8c77c47e3ea62c84e46c79d91764c7b7f5a0c75492161f0f86942d8849be043",
     "worktree_dirty": false

@@ -235,7 +235,19 @@ def test_selective_ion_library_producer_keeps_only_analysis_fields() -> None:
         "te_ev": 5.0,
         "ti_ev": 5.0,
     }
+    with pytest.raises(KeyError, match="configuration"):
+        producer._pack_result(workflow, state, elapsed_s=1.0)
+
+    workflow["configuration"] = {
+        "formula": "Al",
+        "rho_g_cc": 2.7,
+        "temperature_ev": 5.0,
+        "ion_temperature_ev": 5.0,
+        "hnc_max_iter": 210,
+    }
     payload = producer._pack_result(workflow, state, elapsed_s=1.0)
+    signature = json.loads(payload["producer_signature_json"].item())
+    assert signature["resolved_configuration"] == workflow["configuration"]
     assert payload["schema_version"].item() == ("otter_ion_structure_library_state_v2")
     assert payload["storage_profile"].item() == "benchmark_analysis"
     assert {"gii_r", "sii_k"}.issubset(payload)
@@ -319,7 +331,7 @@ def test_reference_manifest_hashes_and_release_decision() -> None:
 def test_offline_library_runner_recomputes_metrics() -> None:
     runner_path = ROOT / "benchmarks" / "runners" / "plot_ion_structure_library.py"
     source = runner_path.read_text(encoding="utf-8")
-    assert "solve_plasma_workflow" not in source
+    assert ".solve()" not in source
     assert "from otter" not in source
     runner = _load_module("otter_library_offline_test", runner_path)
     states = runner.load_states(runner.load_manifest())

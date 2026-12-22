@@ -5,7 +5,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
-from otter import run_formula_workflow
+import otter
 from otter.numerics.constants import EV_TO_HA
 from otter.plotting import grid_figsize, save_figure, style_context
 
@@ -30,9 +30,14 @@ def main() -> None:
         "save_state_npz": SAVE_NPZ,
         "save_state_path": Path("outputs/mixture_state.npz"),
     }
-    result = run_formula_workflow(
-        FORMULA, TE_EV, RHO_G_CC, ion_temperature_ev=TI_EV, **(options | over_write)
+    plasma = otter.Plasma(
+        formula=FORMULA,
+        rho_g_cc=RHO_G_CC,
+        Te_ev=TE_EV,
+        Ti_ev=TI_EV,
+        **(options | over_write),
     )
+    result = plasma.solve()
 
     with style_context("thesis", palette="bing"):
         fig = plot_ionic_structure(result)

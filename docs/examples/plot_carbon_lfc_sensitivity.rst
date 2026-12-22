@@ -22,3 +22,6 @@ Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_carbon_lfc_sensitivity/results.rst
+
+The script passes ``result["electronic"]`` to
+:meth:`otter.Plasma.solve_from_electronic` for each LFC model.

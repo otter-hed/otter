@@ -18,8 +18,8 @@ import traceback
 
 import numpy as np
 
-from otter import PlasmaWorkflowConfig, __version__, ion_orbital_form_factors, solve_plasma_workflow
-from otter.workflows import resolve_plasma_composition
+from otter import Plasma, __version__, ion_orbital_form_factors
+from otter.plasma import resolve_plasma_composition
 
 SCHEMA = "otter_grid_v2"
 OUTPUTS = ("Sii", "q", "f", "Zbar", "Zstar", "f_nl", "E_nl", "v_ei_k", "v_ei_r")
@@ -56,7 +56,7 @@ class GridConfig:
     Parameters
     ----------
     workflow : dict
-        Unscanned PlasmaWorkflowConfig options, including the composition.
+        Unscanned Plasma options, including the composition.
         Unconverged-state continuation and parallelism within a state are
         not supported.
     temperature_ev : collections.abc.Sequence[float]
@@ -104,7 +104,9 @@ class GridConfig:
             raise ValueError(f"outputs must be a nonempty subset of {OUTPUTS} without duplicates.")
         object.__setattr__(self, "outputs", outputs)
         workflow = json.loads(json.dumps(self.workflow, allow_nan=False))
-        forbidden = {"temperature_ev", "rho_g_cc", "ion_temperature_ev"} & workflow.keys()
+        forbidden = {
+            "Te_ev", "Ti_ev", "rho_g_cc", "temperature_ev", "ion_temperature_ev"
+        } & workflow.keys()
         if forbidden:
             raise ValueError(f"Set scanned parameters on GridConfig: {sorted(forbidden)}")
         for key in ("allow_unconverged_aa", "allow_unconverged_root", "save_state_npz", "save_data"):
@@ -130,9 +132,12 @@ class GridConfig:
 
     def configuration(self, index):
         t, r, a = index
-        return PlasmaWorkflowConfig(
-            **self.workflow, temperature_ev=self.temperature_ev[t],
-            rho_g_cc=self.rho_g_cc[r], ion_temperature_ev=self.temperature_ev[t] * self.alpha[a])
+        return Plasma(
+            **self.workflow,
+            Te_ev=self.temperature_ev[t],
+            rho_g_cc=self.rho_g_cc[r],
+            Ti_ev=self.temperature_ev[t] * self.alpha[a],
+        )
 
     def composition(self):
         return resolve_plasma_composition(**{
@@ -247,7 +252,7 @@ def _calculate_point(config, index, log_path):
     with open(log_path, "a", buffering=1) as log, redirect_stdout(log), redirect_stderr(log):
         print(f"\nState {index}; Otter {__version__}", flush=True)
         try:
-            result = solve_plasma_workflow(config.configuration(index))
+            result = config.configuration(index).solve()
             data, orbitals, diagnostics = _pack_result(result, config)
         except Exception:
             traceback.print_exc()
@@ -265,7 +270,7 @@ def _provenance(config):
         digest.update(path.relative_to(root).as_posix().encode())
         digest.update(path.read_bytes())
     effective = asdict(config.configuration((0, 0, 0)))
-    for key in ("temperature_ev", "rho_g_cc", "ion_temperature_ev"):
+    for key in ("Te_ev", "rho_g_cc", "Ti_ev"):
         effective.pop(key)
     return dict(schema=SCHEMA, otter_version=__version__, source_sha256=digest.hexdigest(),
                 config=asdict(config), effective_workflow=effective,

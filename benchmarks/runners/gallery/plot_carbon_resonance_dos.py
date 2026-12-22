@@ -26,7 +26,9 @@ over_write = {}
 
 def main(**overrides):
     overrides = over_write | overrides
-    config = FullExternalConfig(ELEMENT, TE_EV, RHO_G_CC, **overrides)
+    config = FullExternalConfig(
+        element=ELEMENT, rho_g_cc=RHO_G_CC, temperature_ev=TE_EV, **overrides
+    )
     data, record = check_peak(config, WINDOW)
     print(f"Peak {data['peak_ha']:.8f} Ha, FWHM {data['fwhm_ha']:.3e} Ha")
     print(

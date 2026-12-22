@@ -11,7 +11,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from otter import bound_wavefunctions, ion_orbital_form_factors, run_formula_workflow
+import otter
 from otter.plotting import grid_figsize, save_figure, style_context
 
 # =============================================================================
@@ -27,10 +27,16 @@ MULTIPLY_WAVEFUNCTION_BY_FD = False
 SAVE_FIGURES = False
 # =============================================================================
 
+
 def main():
-    result = run_formula_workflow(
-        ELEMENT, TE_EV, RHO_G_CC, ion_temperature_ev=TI_EV, **over_write
+    plasma = otter.Plasma(
+        formula=ELEMENT,
+        rho_g_cc=RHO_G_CC,
+        Te_ev=TE_EV,
+        Ti_ev=TI_EV,
+        **over_write,
     )
+    result = plasma.solve()
     aa = result["electronic"]["species"][0]["result"]
     fig = plot_orbitals(aa, result["ion"], multiply_fd=MULTIPLY_WAVEFUNCTION_BY_FD)
     if SAVE_FIGURES:
@@ -46,9 +52,9 @@ def plot_orbitals(aa, ion, *, multiply_fd=False, r_max=5.0, k_max=10.0):
     angular = np.asarray(aa["bound_l_list"], dtype=int)[li]
     principal = ni + angular + 1
     r_wave, r, k = np.asarray(aa["r_bound"]), np.asarray(aa["r"]), np.asarray(ion["k"])
-    wave = bound_wavefunctions(aa, multiply_fd=multiply_fd)[valid]
+    wave = otter.bound_wavefunctions(aa, multiply_fd=multiply_fd)[valid]
     density = np.asarray(aa["ion_orbital_density_r"])[valid]
-    factors = ion_orbital_form_factors(aa, r=ion["r"], k=ion["k"])[valid]
+    factors = otter.ion_orbital_form_factors(aa, r=ion["r"], k=ion["k"])[valid]
     total_density, r_ws = np.asarray(aa["n_ion"]), float(aa["r_ws"])
     wave_mask, r_mask, k_mask = r_wave <= r_max, r <= r_max, k <= k_max
     wave_shell, density_shell = 4 * np.pi * r_wave**2, 4 * np.pi * r**2

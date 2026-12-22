@@ -40,3 +40,6 @@ Results
 -------
 
 .. include:: /_static/gallery_results/plot_al_full_workflow/results.rst
+
+The script sets ``formula="Al"`` and calls :meth:`otter.Plasma.solve` once.
+All five figures use the same result.

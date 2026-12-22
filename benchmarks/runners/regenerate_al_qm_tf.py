@@ -37,7 +37,7 @@ if str(SRC) not in sys.path:
 
 from otter.io.files import sha256_file as _sha256
 from otter.electronic.full_external import FullExternalConfig
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow  # noqa: E402
+import otter  # noqa: E402
 
 
 # Four independent states; each AA inherits the single-worker default.
@@ -75,14 +75,14 @@ def _producer_metadata() -> dict[str, Any]:
     }
 
 
-def _configuration(temperature_ev: float, model: str) -> PlasmaWorkflowConfig:
-    """Return one fully specified, reproducible Otter workflow."""
+def _configuration(temperature_ev: float, model: str) -> otter.Plasma:
+    """Set the temperature and electronic model for aluminium."""
     model_override = {} if model == "qm" else {"electronic_model": model}
-    return PlasmaWorkflowConfig(
-        elements=["Al"],
-        temperature_ev=float(temperature_ev),
-        ion_temperature_ev=float(temperature_ev),
+    return otter.Plasma(
+        formula="Al",
         rho_g_cc=float(RHO_G_CC),
+        Te_ev=float(temperature_ev),
+        Ti_ev=float(temperature_ev),
         **model_override,
         hnc_tol=HNC_TOL,
         hnc_closure_transform_tol=HNC_CLOSURE_TOL,
@@ -108,7 +108,7 @@ def _validate_production_result(
 ) -> dict[str, Any]:
     """Recheck every production convergence gate before archiving a state.
 
-    ``solve_plasma_workflow`` already enforces these conditions at the
+    ``otter.Plasma.solve`` already enforces these conditions at the
     electronic-to-QOZ boundary and in the HNC solver.  Rechecking them here is
     intentional: the generated NPZ then carries an auditable record of the
     exact AA, external-AA, pressure-ionization-threshold, and HNC conditions
@@ -199,15 +199,15 @@ def _validate_production_result(
 
 def _solve_one(temperature_ev: float, model: str) -> dict[str, Any]:
     started = time.perf_counter()
-    workflow = solve_plasma_workflow(_configuration(temperature_ev, model))
+    result = _configuration(temperature_ev, model).solve()
     elapsed_s = time.perf_counter() - started
     convergence = _validate_production_result(
-        workflow,
+        result,
         temperature_ev=temperature_ev,
         model=model,
     )
-    electronic = dict(workflow["electronic"]["result"])
-    ion = dict(workflow["ion"])
+    electronic = dict(result["electronic"]["result"])
+    ion = dict(result["ion"])
     r_e, n_full = _trim(
         electronic["r"],
         electronic["n_full"],

@@ -19,3 +19,6 @@ Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_al_rayleigh_weight/results.rst
+
+Edit ``RHO_VALUES_G_CC`` to change the density scan. Each call to
+``plasma.solve()`` saves an ``ion_structure`` state.

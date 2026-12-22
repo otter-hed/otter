@@ -5,9 +5,9 @@ import time
 
 import numpy as np
 
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+import otter
 from otter.data import REFERENCE_DATA
-from otter.experimental import SCFeedbackConfig, solve_sc_feedback_workflow
+from otter.experimental import SCFeedbackConfig, solve_sc_feedback
 from otter.io.files import sha256_file
 
 # =============================================================================
@@ -28,18 +28,22 @@ over_write = {"hnc_closure_transform_tol": 0.0025}
 def main():
     paper = load_reference_tables()
     for state in state_definitions():
-        config = workflow_config(state)
-        is_result, sc_result, _, _ = solve_pair(config)
-        print(f"\n{state['element']}, {config.rho_g_cc:g} g/cm³, Te={config.temperature_ev:g}, Ti={config.ion_temperature_ev:g} eV")
+        plasma = make_plasma(state)
+        is_result, sc_result, _, _ = solve_pair(plasma)
+        print(
+            f"\n{state['element']}, {plasma.rho_g_cc:g} g/cm³, "
+            f"Te={plasma.Te_ev:g}, Ti={plasma.Ti_ev:g} eV"
+        )
         table = paper["Table II"] if state["element"] == "Al" else paper["Table III"]
-        match = (table["temperature_ev"] == config.temperature_ev) & (config.ion_temperature_ev == config.temperature_ev)
-        match &= (config.rho_g_cc == 2.7 if state["element"] == "Al"
-                  else table["rho_g_cc"] == config.rho_g_cc)
+        equilibrium = plasma.Ti_ev == plasma.Te_ev
+        match = (table["temperature_ev"] == plasma.Te_ev) & equilibrium
+        match &= (plasma.rho_g_cc == 2.7 if state["element"] == "Al"
+                  else table["rho_g_cc"] == plasma.rho_g_cc)
         for ref in table[match]:
             print(f"Paper  Z* = {ref['zstar']:g}  Zbar = {ref['zbar']:g}")
-        if state["element"] == "Al" and config.rho_g_cc == 2.7 and config.ion_temperature_ev == config.temperature_ev:
+        if state["element"] == "Al" and plasma.rho_g_cc == 2.7 and equilibrium:
             levels = paper["Table I"]
-            for row in levels[levels["temperature_ev"] == config.temperature_ev]:
+            for row in levels[levels["temperature_ev"] == plasma.Te_ev]:
                 if row["is_bound"]:
                     print(f"Paper {row['shell']:>3}  E = {row['energy_ha']:g} Ha"
                           f"  M(E) = {row['m_weight']:g}  gamma = {row['gamma_ha']:g} Ha")
@@ -73,26 +77,28 @@ def state_definitions():
     ]
 
 
-def workflow_config(state):
+def make_plasma(state):
     options = dict(over_write)
     if state["electronic_model"] == "tf":
         # The hot Fe sequence extends below the usual chemical-potential bracket.
         options["electronic_model"] = "tf"
         options["aa_overrides"] = TF_AA_OVERRIDES | options.get("aa_overrides", {})
-    return PlasmaWorkflowConfig(
-        elements=[state["element"]], rho_g_cc=state["rho_g_cc"],
-        temperature_ev=state["temperature_ev"], ion_temperature_ev=state.get("ion_temperature_ev", state["temperature_ev"]),
+    return otter.Plasma(
+        formula=state["element"],
+        rho_g_cc=state["rho_g_cc"],
+        Te_ev=state["temperature_ev"],
+        Ti_ev=state.get("ion_temperature_ev", state["temperature_ev"]),
         **options,
     )
 
 
-def solve_pair(config):
+def solve_pair(plasma):
     started = time.perf_counter()
-    ion_sphere = solve_plasma_workflow(config)
+    ion_sphere = plasma.solve()
     is_done = time.perf_counter()
-    feedback = solve_sc_feedback_workflow(config, ion_sphere, feedback_cfg=SC_CONTROLS)
+    feedback = solve_sc_feedback(plasma, ion_sphere, feedback_cfg=SC_CONTROLS)
     if not feedback["sc_feedback"]["converged"]:
-        raise RuntimeError(f"SC feedback did not converge at {config.temperature_ev:g} eV.")
+        raise RuntimeError(f"SC feedback did not converge at {plasma.Te_ev:g} eV.")
     return ion_sphere, feedback, is_done - started, time.perf_counter() - is_done
 
 

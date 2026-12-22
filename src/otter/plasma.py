@@ -1,17 +1,15 @@
 """Electronic and ionic structure from composition, temperature, and density.
 
-Single-species calculations use `solve_full_then_external`; mixtures use
-`solve_mixture_full_then_ext`. Supplying `T_i` adds QOZ/HNC ionic structure
-from the electronic screening densities. Composition accepts a chemical
-`formula`, `elements + counts`, or `elements + number_fraction`.
+Use ``Plasma.solve()`` for a pure element or a mixture. Specify ``Ti_ev``
+to calculate ion structure from the electronic screening densities using
+QOZ/HNC. Set the composition with ``formula`` or supply ``elements`` with
+``counts`` or ``number_fraction``.
 
 The single-component pseudoatom/QOZ construction follows C. E. Starrett and
 D. Saumon, High Energy Density Physics 10, 35--42 (2014),
 DOI 10.1016/j.hedp.2013.12.001.  The shared-chemical-potential mixture and
 effective-potential construction follows C. E. Starrett et al., Physical
-Review E 90, 033110 (2014), DOI 10.1103/PhysRevE.90.033110.  Workflow
-dispatch, validation gates, caching, and portable state export are Otter
-software conventions.
+Review E 90, 033110 (2014), DOI 10.1103/PhysRevE.90.033110.
 """
 
 from __future__ import annotations
@@ -19,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -66,7 +65,7 @@ from otter.electronic.mixture import (
 )
 
 
-_FORMULA_TOKEN_RE = re.compile(r"([A-Z][a-z]?)([0-9]*)")
+_FORMULA_TOKEN_RE = re.compile(r"([A-Z][a-z]?)([0-9]+(?:\.[0-9]+)?)?")
 
 
 def parse_formula_composition(formula: str) -> tuple[list[str], list[float]]:
@@ -83,10 +82,15 @@ def parse_formula_composition(formula: str) -> tuple[list[str], list[float]]:
     list[str], list[float]
         Distinct species symbols and their stoichiometric counts.
 
+    Raises
+    ------
+    ValueError
+        If the formula is malformed or a count is nonpositive or nonfinite.
+
     Notes
     -----
-    This parser intentionally targets the compact formulas used by the current
-    AA/mixture workflows. Parentheses and charge annotations are rejected.
+    Counts are positive integers or decimals, as in ``CH1.36``. An omitted
+    count means one. Parentheses and charge annotations are rejected.
     Repeated symbols are accumulated while preserving first appearance order,
     so structural formulas such as `CH3COOH` become `C2H4O2`.
     """
@@ -96,30 +100,21 @@ def parse_formula_composition(formula: str) -> tuple[list[str], list[float]]:
     if "(" in text or ")" in text:
         raise ValueError("formula parser does not support parentheses yet.")
 
-    symbols: list[str] = []
-    counts: list[float] = []
-    counts_by_symbol: dict[str, float] = {}
+    counts: dict[str, float] = {}
     pos = 0
     while pos < len(text):
         match = _FORMULA_TOKEN_RE.match(text, pos)
         if match is None:
             raise ValueError(f"Could not parse formula near position {pos}: {text!r}")
         symbol = str(element_info(match.group(1)).symbol)
-        count_txt = str(match.group(2))
-        count_val = 1.0 if count_txt == "" else float(int(count_txt))
-        if count_val <= 0.0:
+        count = float(match.group(2) or 1)
+        if count <= 0.0:
             raise ValueError("Formula stoichiometric counts must be positive.")
-        if symbol not in counts_by_symbol:
-            symbols.append(symbol)
-            counts.append(0.0)
-            counts_by_symbol[symbol] = 0.0
-        counts_by_symbol[symbol] += count_val
-        counts[symbols.index(symbol)] = counts_by_symbol[symbol]
+        counts[symbol] = counts.get(symbol, 0.0) + count
         pos = match.end()
-
-    if pos != len(text):
-        raise ValueError(f"Failed to consume the full chemical formula: {text!r}")
-    return symbols, [float(val) for val in counts]
+    if not np.isfinite(sum(counts.values())):
+        raise ValueError("Formula stoichiometric counts must be finite.")
+    return list(counts), list(counts.values())
 
 
 def _resolve_explicit_composition(
@@ -139,7 +134,7 @@ def _resolve_explicit_composition(
     it mirrors the chemical formula directly.
     """
     if elements is None:
-        raise ValueError("Explicit composition requires elements=[...].")
+        raise ValueError("Specify the composition with formula=... or elements=[...].")
     symbols = [str(element_info(spec).symbol) for spec in list(elements)]
     if len(set(symbols)) != len(symbols):
         raise ValueError("Mixture species must be distinct.")
@@ -179,18 +174,16 @@ def resolve_plasma_composition(
 
     Exactly one composition style must be used:
 
-    - `formula="C10H8O4"`
+    - `formula="C10H8O4"` or `formula="CH1.36"`
     - `elements=["C", "H", "O"], counts=[10, 8, 4]`
     - `elements=["C", "H", "O"], number_fraction=[10/22, 8/22, 4/22]`
     """
-    has_formula = formula is not None and str(formula).strip() != ""
-    has_explicit = any(v is not None for v in (elements, counts, number_fraction))
-    if has_formula and has_explicit:
-        raise ValueError(
-            "Specify either formula or elements-based composition, not both."
-        )
-    if has_formula:
-        return parse_formula_composition(str(formula))
+    if formula is not None:
+        if any(v is not None for v in (elements, counts, number_fraction)):
+            raise ValueError(
+                "Specify either formula or elements-based composition, not both."
+            )
+        return parse_formula_composition(formula)
     return _resolve_explicit_composition(
         elements=elements,
         counts=counts,
@@ -240,7 +233,7 @@ def _build_qoz_linear_grid(
     return dr * np.arange(1, n_pad + 1, dtype=float)
 
 
-def _species_parallel_jobs_default(cfg: "PlasmaWorkflowConfig", n_species: int) -> int:
+def _species_parallel_jobs_default(cfg: "Plasma", n_species: int) -> int:
     """Use one worker per species unless the caller requests another count."""
     if cfg.species_parallel_jobs is not None:
         return int(cfg.species_parallel_jobs)
@@ -280,7 +273,7 @@ def _single_species_entry(
     count: float,
     result: dict[str, Any],
 ) -> dict[str, Any]:
-    """Wrap one single-species full+ext result in the mixture-like payload shape."""
+    """Give a pure element the same species axis as a mixture."""
     elem = element_info(symbol)
     r_ws_bohr = float(result.get("r_ws", result.get("meta", {}).get("r_ws", np.nan)))
     if not np.isfinite(r_ws_bohr) or r_ws_bohr <= 0.0:
@@ -300,7 +293,7 @@ def _single_species_entry(
 
 
 def _species_entries_from_electronic(
-    cfg: PlasmaWorkflowConfig,
+    cfg: Plasma,
     *,
     symbols: list[str],
     counts: list[float],
@@ -319,7 +312,7 @@ def _species_entries_from_electronic(
         entries = electronic_result["species"]
     validate_electronic_state_identity(
         symbols, counts, entries, electronic_result,
-        temperature_ev=cfg.temperature_ev, rho_g_cc=cfg.rho_g_cc,
+        temperature_ev=cfg.Te_ev, rho_g_cc=cfg.rho_g_cc,
     )
     for entry in entries:
         aa = entry["result"]
@@ -334,7 +327,7 @@ def _species_entries_from_electronic(
                 key == "electronic_model" and actual is None
                 and "cont_stage2_e_max_final" in aa_meta
             ):
-                # Earlier orbital payloads predate the explicit backend tag.
+                # Older orbital results identify QM by the continuum energy cutoff.
                 actual = "qm"
             if actual is None:
                 continue
@@ -357,7 +350,7 @@ def _electronic_result_with_qoz_safe_threshold_tails(
     electronic_kind: str,
     electronic_result: dict[str, Any],
 ) -> dict[str, Any]:
-    """Return a shallow payload copy with legacy diffuse tails upgraded."""
+    """Prepare diffuse threshold tails for QOZ without changing the saved state."""
     if electronic_kind not in {"single_species", "mixture"}:
         raise ValueError(f"Unknown electronic kind {electronic_kind!r}.")
     if electronic_kind == "single_species" and "species" in electronic_result:
@@ -387,7 +380,7 @@ def _source_charge_issues(entry, rel_tol):
     Use the analytic cavity or sampled background of the AA Poisson solve
     (Starrett & Saumon 2014, Eqs. 4 and 7). The error scale for the
     nucleus-free external branch is also Z, since its target is zero.
-    Older profile-free payloads support only the recorded screening audit.
+    Without radial profiles, only the recorded screening charge is available.
     """
     aa = entry["result"]
     meta = aa.get("meta", {})
@@ -523,9 +516,8 @@ def _electronic_convergence_issues(
         # QOZ renormalizes the finite-box screening charge to the pseudoatom
         # partition, but that scalar correction cannot repair a badly shaped
         # screening cloud.  Reject a large raw mismatch before it can create a
-        # spurious low-k concentration instability in a mixture.  Missing
-        # diagnostics remain accepted for compatibility with older payloads
-        # and lightweight analytic test fixtures.
+        # spurious low-k concentration instability in a mixture. Older files
+        # may lack one or both recorded charges.
         if (
             require_external
             and screening_charge_rel_tol is not None
@@ -553,29 +545,51 @@ def _electronic_convergence_issues(
     return issues
 
 
-@dataclass
-class PlasmaWorkflowConfig(CitationMixin):
-    """
-    Unified high-level plasma workflow configuration.
+# Keep temperature keys stable in result dictionaries and portable state files.
+_STATE_KEYS = {"Te_ev": "temperature_ev", "Ti_ev": "ion_temperature_ev"}
+
+
+@dataclass(kw_only=True)
+class Plasma(CitationMixin):
+    """A pure element or mixture at a given density and electron temperature.
+
+    Pass all inputs by keyword. Call :meth:`solve` for electronic structure.
+    Specify ``Ti_ev`` to include ion structure.
+
+    .. code-block:: python
+
+        import otter
+
+        plasma = otter.Plasma(formula="CH1.36", rho_g_cc=5.0, Te_ev=10.0, Ti_ev=5.0)
+        result = plasma.solve()
+
+    Supply either ``formula`` or an explicit composition. See
+    :meth:`~otter.Plasma.__init__` for all options and defaults.
 
     Parameters
     ----------
     formula
-        Optional chemical formula such as `Al`, `CH2`, or `C10H8O4`.
-    elements, counts
-        Preferred explicit composition input. For example,
-        `elements=["C", "H"]`, `counts=[1, 2]` represents `CH2`.
-        When `elements` contains exactly one species, `counts` may be omitted.
+        Chemical formula such as ``Al``, ``CH1.36`` or ``C10H8O4``.
+    elements
+        Element symbols or atomic numbers in the desired species order.
+    counts
+        Positive stoichiometric counts in element order. Optional for one element.
     number_fraction
-        Optional alternative explicit composition input for non-integer
-        mixtures. Only one of `counts` or `number_fraction` may be provided.
-    temperature_ev
-        Electron temperature in eV.
+        Relative number fractions in element order. Supply only one of
+        ``counts`` or ``number_fraction``.
     rho_g_cc
         Mass density in g/cm³.
-    ion_temperature_ev
-        Optional ion temperature in eV. When provided, the workflow continues
-        from AA/full+ext to the QOZ/HNC ion-structure stage.
+    Te_ev
+        Electron temperature in eV.
+    Ti_ev
+        Ion temperature in eV. Omit for electronic structure only.
+    run_mode
+        ``"full+ext"`` (default) or ``"full"``. Ion structure requires both
+        the full and external solutions.
+    electronic_model
+        ``"qm"`` (default) or ``"tf"``.
+    xc_model
+        Exchange-correlation model. The default ``"dirac"`` uses Dirac exchange.
     aa_overrides
         Average-atom options, for example ``{"ext_initial_potential": "tf"}``.
         See :class:`otter.electronic.FullExternalConfig` and
@@ -586,12 +600,12 @@ class PlasmaWorkflowConfig(CitationMixin):
         Number of species AA solves evaluated concurrently. ``None`` selects
         one worker per species; use ``1`` for ordered diagnostic output.
     allow_unconverged_root
-        Permit explicit diagnostic best-effort mixture output. By default an
-        unconverged common-mu state is rejected before QOZ/HNC.
+        Return mixture results for diagnosis even if the chemical potentials
+        have not converged. By default, Otter stops before QOZ/HNC.
     allow_unconverged_aa
-        Permit explicit diagnostic ion-structure continuation from a failed
-        final full/external stage or a failed matching/capacity check.
-        The production default rejects these inputs.
+        For diagnosis only, continue to ion structure if the full or external
+        solution fails to converge, or a matching or capacity check fails.
+        By default, Otter stops in these cases.
     qoz_screening_charge_rel_tol
         Relative screening-charge error allowed before QOZ/HNC. For mixtures
         the same fractional limit, scaled by the nuclear charge Z, applies to
@@ -601,26 +615,31 @@ class PlasmaWorkflowConfig(CitationMixin):
         ``"rosenfeld_ashcroft"`` selects variational modified HNC with a
         hard-sphere Percus--Yevick bridge.
     show_progress
-        Print the workflow report, including SCF ``d_n``/``d_v`` for a single
-        species or common-chemical-potential trials and full spectra for a mixture.
+        Show the SCF changes ``d_n`` and ``d_v`` for a pure element. For a
+        mixture, show the chemical potential trials and full spectra.
     show_mu_progress
         Show mixture common-chemical-potential trials when the full report is off.
     debug
         Add charge, continuum, tail, mixer, and timing diagnostics to the
         compact report.
     save_state_npz
-        Save a profile-selected portable NPZ state.  ``complete`` preserves
-        the historical electronic/pseudoatom/QOZ/HNC payload; electronic-only
-        summary and level profiles do not require an ion temperature.
+        Save a portable NPZ file. The ``complete`` profile includes the
+        electronic, pseudoatom, QOZ and HNC results. Electronic summaries
+        and level profiles do not require an ion temperature.
+
+    Raises
+    ------
+    ValueError
+        If the composition, thermodynamic state or solver settings are invalid.
     """
 
-    temperature_ev: float
-    rho_g_cc: float
     formula: str | None = None
     elements: list[int | str] | tuple[int | str, ...] | None = None
     counts: list[float] | tuple[float, ...] | None = None
     number_fraction: list[float] | tuple[float, ...] | None = None
-    ion_temperature_ev: float | None = None
+    rho_g_cc: float
+    Te_ev: float
+    Ti_ev: float | None = None
     electronic_model: str = "qm"
     # ``qm``: orbital KS average atom; ``tf``: finite-temperature
     # Thomas--Fermi full/external pseudoatom (Starrett--Saumon 2014).
@@ -698,13 +717,12 @@ class PlasmaWorkflowConfig(CitationMixin):
     # nonlinear fixed-point residual without stopping early merely to widen
     # the transform-consistency allowance.
     hnc_max_iter: int = 160
-    # "auto" first uses the mature direct Anderson one-component solver and
-    # falls back to raw potential-strength continuation/Newton only if its
-    # strict physical audit fails. Mixtures use matrix-free Newton directly.
+    # For one species, "auto" tries Anderson mixing first and uses potential
+    # continuation with Newton if the result fails the physical checks.
+    # Mixtures use matrix-free Newton directly.
     hnc_mixing_scheme: str = "auto"
     hnc_tail_points: int = 32
-    # A hard clip on N=h-c changes the closure fixed point.  Keep the low-level
-    # legacy guard available, but solve the unmodified equations in production.
+    # Clipping N=h-c changes the closure fixed point and is off by default.
     hnc_nodal_clip: float = 0.0
     # Production multicomponent calculations must solve the original OZ/HNC
     # equations.  Eigenvalue clipping is retained only as an explicitly
@@ -731,13 +749,16 @@ class PlasmaWorkflowConfig(CitationMixin):
     vmhnc_eta_bounds: tuple[float, float] = (0.05, 0.49)
     vmhnc_eta_tol: float = 1.0e-4
 
-    def __post_init__(self) -> None:
-        symbols, _ = resolve_plasma_composition(
+    def _composition(self) -> tuple[list[str], list[float]]:
+        return resolve_plasma_composition(
             formula=self.formula,
             elements=self.elements,
             counts=self.counts,
             number_fraction=self.number_fraction,
         )
+
+    def __post_init__(self) -> None:
+        symbols, _ = self._composition()
         self.species_overrides = _canonical_species_overrides(
             self.species_overrides, symbols
         )
@@ -745,8 +766,8 @@ class PlasmaWorkflowConfig(CitationMixin):
             _validate_species_overrides(self.aa_overrides, label="Common AA")
             for symbol, options in self.species_overrides.items():
                 _validate_species_overrides(options, label=f"Species {symbol}")
-        if not 0.0 <= float(self.temperature_ev) < np.inf:
-            raise ValueError("temperature_ev must be non-negative.")
+        if not 0.0 <= float(self.Te_ev) < np.inf:
+            raise ValueError("Te_ev must be non-negative.")
         if not 0.0 < float(self.rho_g_cc) < np.inf:
             raise ValueError("rho_g_cc must be positive.")
         self.electronic_model = _normalize_electronic_model(self.electronic_model)
@@ -774,10 +795,10 @@ class PlasmaWorkflowConfig(CitationMixin):
                 "root_threshold_b3_surrogate_mode must be 'off' or "
                 "'a_only_when_full_unresolved'."
             )
-        if self.ion_temperature_ev is not None and not (
-            0.0 <= float(self.ion_temperature_ev) < np.inf
+        if self.Ti_ev is not None and not (
+            0.0 <= float(self.Ti_ev) < np.inf
         ):
-            raise ValueError("ion_temperature_ev must be non-negative when provided.")
+            raise ValueError("Ti_ev must be non-negative when provided.")
         if bool(self.save_state_npz):
             from otter.io.state import StateExportOptions
 
@@ -789,9 +810,9 @@ class PlasmaWorkflowConfig(CitationMixin):
             )
             self.state_export_profile = state_options.profile
             self.state_include_groups = tuple(state_options.include_groups)
-            if state_options.requires_ion_stage and self.ion_temperature_ev is None:
+            if state_options.requires_ion_stage and self.Ti_ev is None:
                 raise ValueError(
-                    "save_state_npz requires ion_temperature_ev for profile "
+                    "save_state_npz requires Ti_ev for profile "
                     f"{state_options.profile!r} and its QOZ/HNC data groups."
                 )
         if float(self.state_r_max_bohr) <= 0.0:
@@ -899,24 +920,24 @@ class PlasmaWorkflowConfig(CitationMixin):
         self.vmhnc_eta_bounds = (eta_low, eta_high)
         if float(self.vmhnc_eta_tol) <= 0.0:
             raise ValueError("vmhnc_eta_tol must be positive.")
-        if bridge_key != "none" and self.ion_temperature_ev is not None:
+        if bridge_key != "none" and self.Ti_ev is not None:
             if len(symbols) != 1:
                 raise ValueError(
                     "Rosenfeld--Ashcroft VMHNC is currently implemented only "
                     "for one-component ion fluids."
                 )
-            if float(self.ion_temperature_ev) <= 0.0:
+            if float(self.Ti_ev) <= 0.0:
                 raise ValueError(
                     "Rosenfeld--Ashcroft VMHNC requires a positive ion temperature."
                 )
         if str(self.run_mode).strip().lower() not in ("full", "full+ext", "full_ext"):
             raise ValueError("run_mode must be 'full' or 'full+ext'.")
         if (
-            self.ion_temperature_ev is not None
+            self.Ti_ev is not None
             and str(self.run_mode).strip().lower() == "full"
         ):
             raise ValueError(
-                "Ion-structure workflow requires run_mode='full+ext' to provide n_scr."
+                "Ion structure requires run_mode='full+ext' to provide n_scr."
             )
 
     @property
@@ -929,12 +950,9 @@ class PlasmaWorkflowConfig(CitationMixin):
     @property
     def citation_keys(self) -> tuple[str, ...]:
         """Primary papers for the selected electronic and QOZ models."""
-        symbols, counts = resolve_plasma_composition(
-            formula=self.formula, elements=self.elements, counts=self.counts,
-            number_fraction=self.number_fraction,
-        )
+        symbols, counts = self._composition()
         electronic = _electronic_config(self, symbols=symbols, counts=counts)
-        if self.ion_temperature_ev is None:
+        if self.Ti_ev is None:
             return electronic.citation_keys
         response = QOZResponseOptions(
             chi0_model=self.qoz_response_chi0_model,
@@ -958,11 +976,289 @@ class PlasmaWorkflowConfig(CitationMixin):
         return tuple(dict.fromkeys(keys))
 
     def solve(self) -> dict[str, Any]:
-        """Run this configuration through :func:`solve_plasma_workflow`."""
-        return solve_plasma_workflow(self)
+        """Solve the electronic structure and, if requested, QOZ/HNC.
+
+        Returns
+        -------
+        dict
+            Composition, electronic structure and optional ion structure.
+            ``result["electronic"]["species"]`` lists the species in
+            ``result["species_symbols"]`` order. Each entry contains the
+            average-atom result for one element under ``"result"``.
+            ``result["electronic"]["result"]`` holds the full electronic solution.
+
+            Without ``Ti_ev``, ``result["ion"]`` is ``None``. Charges and
+            average-atom cell densities are available in ``result["electronic"]``
+            with shape ``(Ns,)``, where ``Ns`` is the number of species.
+
+            With ``Ti_ev``, ``result["ion"]`` includes ``v_ie_k`` (also called
+            ``v_ei_k``), ``v_ee_k``, ``c_ie_k`` and ``c_ee_k`` on the ``k`` grid.
+            Species profiles have shape ``(Ns, Nk)`` and the common electron
+            response has shape ``(Nk,)``. Pair functions have shape
+            ``(Ns, Ns, Ngrid)``. A pure element keeps both species axes
+            in pair functions, with ``Ns = 1``.
+
+        Raises
+        ------
+        ValueError
+            If the selected model or controls are inconsistent.
+        RuntimeError
+            If the requested calculation fails its convergence checks.
+        """
+        started = time.perf_counter()
+        symbols, counts = self._composition()
+        report = bool(
+            self.show_progress or self.show_mu_progress or self.debug or self.verbose
+        )
+        if report:
+            composition = (
+                symbols[0]
+                if len(symbols) == 1
+                else " ".join(
+                    f"{symbol}:{float(count):g}"
+                    for symbol, count in zip(symbols, counts)
+                )
+            )
+            ti = "--" if self.Ti_ev is None else f"{float(self.Ti_ev):g} eV"
+            electronic_label = str(self.electronic_model).upper()
+            calculation = (
+                f"{electronic_label} electronic structure"
+                if self.Ti_ev is None
+                else f"{electronic_label} -> QOZ/HNC"
+            )
+            print(f"Otter {__version__}")
+            print(
+                f"[run] {composition} | rho={float(self.rho_g_cc):g} g/cm^3 | "
+                f"Te={float(self.Te_ev):g} eV | Ti={ti} | {calculation}"
+            )
+
+        electronic_kind, electronic_result = _solve_electronic_structure(
+            self,
+            symbols=symbols,
+            counts=counts,
+        )
+        mixture_ion = electronic_kind == "mixture" and self.Ti_ev is not None
+        if report and mixture_ion:
+            print("\n[ion] QOZ/HNC", flush=True)
+        result = self.solve_from_electronic(
+            {"kind": electronic_kind, "result": electronic_result}
+        )
+        elapsed = time.perf_counter() - started
+        result["runtime_s"] = float(elapsed)
+        if report:
+            ion = result.get("ion")
+            if isinstance(ion, dict):
+                hnc_status = ""
+                if mixture_ion:
+                    status = "converged" if ion["hnc_converged"] else "unconverged"
+                    residual = ion["hnc_output_residual"]
+                    hnc_status = f"{status} | residual={residual:.3e} | "
+                print(
+                    f"[ion] HNC {hnc_status}iterations={int(ion.get('hnc_iters', 0))}  "
+                    f"QOZ={float(ion.get('qoz_build_s', 0.0)):.3f} s  "
+                    f"HNC={float(ion.get('hnc_solve_s', 0.0)):.3f} s"
+                )
+            print(f"[done] total time={elapsed:.3f} s")
+        return result
+
+    def _electronic_state(
+        self, electronic: Mapping[str, Any], symbols: list[str], counts: list[float]
+    ) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
+        """Read the electronic solution and its species in composition order."""
+        if (
+            not isinstance(electronic, Mapping)
+            or not isinstance(electronic.get("kind"), str)
+            or not isinstance(electronic.get("result"), Mapping)
+        ):
+            raise ValueError(
+                'Pass result["electronic"] with its "kind" and "result" fields.'
+            )
+        kind = electronic["kind"]
+        payload = _electronic_result_with_qoz_safe_threshold_tails(
+            kind, electronic["result"]
+        )
+        entries = _species_entries_from_electronic(
+            self,
+            symbols=symbols,
+            counts=counts,
+            electronic_kind=kind,
+            electronic_result=payload,
+        )
+        return kind, payload, entries
+
+    def prepare_qoz(self, electronic: dict[str, Any]) -> PreparedQOZ:
+        """Prepare a mixture's QOZ channels for a scan over ion temperature.
+
+        Parameters
+        ----------
+        electronic
+            ``result["electronic"]`` for this composition, density and ``Te_ev``.
+
+        Returns
+        -------
+        PreparedQOZ
+            Channels independent of ``Ti_ev`` for :meth:`solve_from_electronic`.
+            Each ion temperature still requires a separate HNC solve.
+
+        Raises
+        ------
+        ValueError
+            If the input is malformed or does not match this mixture.
+        RuntimeError
+            If the electronic state fails the ion-structure checks.
+        """
+        symbols, counts = self._composition()
+        electronic_kind, electronic_result, species_entries = self._electronic_state(
+            electronic, symbols, counts
+        )
+        if str(electronic_kind) != "mixture" or len(species_entries) < 2:
+            raise ValueError(
+                "Multicomponent QOZ preparation requires a mixture "
+                "with at least two species."
+            )
+        _validate_electronic_for_ion_structure(
+            self,
+            electronic_kind=electronic_kind,
+            electronic_result=electronic_result,
+            species_entries=species_entries,
+        )
+        return _prepare_multicomponent_ion_structure(
+            self,
+            species_entries=[dict(sp) for sp in species_entries],
+        )
+
+    def solve_from_electronic(
+        self,
+        electronic: dict[str, Any],
+        *,
+        preparation: PreparedQOZ | None = None,
+    ) -> dict[str, Any]:
+        """Reuse a solved electronic state with the current ionic settings.
+
+        Parameters
+        ----------
+        electronic
+            ``result["electronic"]`` for this composition, density and ``Te_ev``.
+        preparation
+            Optional mixture QOZ channels from :meth:`prepare_qoz`.
+
+        Returns
+        -------
+        dict
+            The same electronic and ionic fields as :meth:`solve`. Without
+            ``Ti_ev`` this rebuilds the electronic view and returns ``ion=None``.
+
+        Raises
+        ------
+        ValueError
+            If the electronic input is malformed or the state or preparation
+            does not match the requested calculation.
+        RuntimeError
+            If the electronic or ionic convergence checks fail.
+        """
+        symbols, counts = self._composition()
+        electronic_kind, electronic_result, species_entries = self._electronic_state(
+            electronic, symbols, counts
+        )
+
+        if self.Ti_ev is not None:
+            _validate_electronic_for_ion_structure(
+                self,
+                electronic_kind=electronic_kind,
+                electronic_result=electronic_result,
+                species_entries=species_entries,
+            )
+        elif preparation is not None:
+            raise ValueError("A QOZ preparation requires Ti_ev.")
+        elif electronic_kind == "mixture":
+            _validate_common_mu(self, electronic_result, species_entries)
+
+        ion_result: dict[str, Any] | None = None
+        if self.Ti_ev is not None:
+            if len(species_entries) == 1:
+                if preparation is not None:
+                    raise ValueError(
+                        "preparation cannot be used for a single species."
+                    )
+                ion_result = _one_component_ion_structure(
+                    self,
+                    species_entry=dict(species_entries[0]),
+                )
+            else:
+                ion_result = _multicomponent_ion_structure(
+                    self,
+                    species_entries=[dict(sp) for sp in species_entries],
+                    preparation=preparation,
+                )
+
+        # Share the final AA arrays. Keeping the species list outside the
+        # single-element result avoids a circular reference.
+        if str(electronic_kind) == "single_species":
+            species_entries[0]["result"] = electronic_result
+        else:
+            species_entries = electronic_result["species"]
+
+        electronic_vectors = electronic_species_vectors(species_entries)
+        if ion_result is not None:
+            ion_result = ionic_species_axes(
+                ion_result, n_species=len(species_entries),
+                electronic_vectors=electronic_vectors,
+            )
+
+        result = {
+            "otter_version": __version__,
+            "formula": (None if self.formula is None else str(self.formula)),
+            "species_symbols": list(symbols),
+            "species_counts": [float(val) for val in counts],
+            "temperature_ev": float(self.Te_ev),
+            "rho_g_cc": float(self.rho_g_cc),
+            "ion_temperature_ev": None if self.Ti_ev is None else float(self.Ti_ev),
+            "electronic": {
+                "kind": str(electronic_kind),
+                "result": electronic_result,
+                "species": species_entries,
+                **electronic_vectors,
+            },
+            "ion": ion_result,
+            "configuration": {
+                _STATE_KEYS.get(key, key): value for key, value in asdict(self).items()
+            },
+            "citation_keys": list(self.citation_keys),
+        }
+        saved_paths = electronic_result.get("saved_paths", None)
+        if saved_paths is not None:
+            result["saved_paths"] = dict(saved_paths)
+        if bool(self.save_state_npz):
+            from otter.io.state import StateExportOptions, save_plasma_state
+
+            if self.save_state_path is None:
+                species_label = "-".join(str(symbol) for symbol in symbols)
+                temperature_label = f"Te{float(self.Te_ev):.6g}"
+                if self.Ti_ev is not None:
+                    temperature_label += f"_Ti{float(self.Ti_ev):.6g}"
+                filename = (
+                    f"{species_label}_rho{float(self.rho_g_cc):.6g}_"
+                    f"{temperature_label}_state.npz"
+                )
+                state_path = Path(self.save_output_dir) / filename
+            else:
+                state_path = Path(self.save_state_path)
+            saved_state = save_plasma_state(
+                state_path,
+                result,
+                options=StateExportOptions(
+                    profile=str(self.state_export_profile),
+                    include_groups=tuple(self.state_include_groups),
+                    r_max_bohr=float(self.state_r_max_bohr),
+                    k_max_bohr_inv=float(self.state_k_max_bohr_inv),
+                ),
+            )
+            result.setdefault("saved_paths", {})
+            result["saved_paths"]["state_npz"] = str(saved_state)
+        return result
 
 
-def _common_aa_overrides(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
+def _common_aa_overrides(cfg: Plasma) -> dict[str, Any]:
     """Resolve electronic and XC settings shared by IS and SC average atoms."""
     aa_overrides = dict(cfg.aa_overrides)
     configured_model = aa_overrides.pop("electronic_model", None)
@@ -970,7 +1266,7 @@ def _common_aa_overrides(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
         configured_key = _normalize_electronic_model(configured_model)
         if configured_key != str(cfg.electronic_model):
             raise ValueError(
-                "Conflicting electronic_model values in PlasmaWorkflowConfig "
+                "Conflicting electronic_model values in Plasma "
                 "and aa_overrides."
             )
     aa_overrides["electronic_model"] = str(cfg.electronic_model)
@@ -981,7 +1277,7 @@ def _common_aa_overrides(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
         != str(cfg.xc_model).strip().lower()
     ):
         raise ValueError(
-            "Conflicting xc_model values in PlasmaWorkflowConfig and aa_overrides."
+            "Conflicting xc_model values in Plasma and aa_overrides."
         )
     aa_overrides["xc_model"] = str(cfg.xc_model)
     configured_gga_core_mode = aa_overrides.pop("gga_core_mode", None)
@@ -991,7 +1287,7 @@ def _common_aa_overrides(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
         != str(cfg.gga_core_mode).strip().lower()
     ):
         raise ValueError(
-            "Conflicting gga_core_mode values in PlasmaWorkflowConfig and "
+            "Conflicting gga_core_mode values in Plasma and "
             "aa_overrides."
         )
     configured_gga_core_zr = aa_overrides.pop("gga_core_zr", None)
@@ -999,7 +1295,7 @@ def _common_aa_overrides(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
         float(configured_gga_core_zr), float(cfg.gga_core_zr)
     ):
         raise ValueError(
-            "Conflicting gga_core_zr values in PlasmaWorkflowConfig and "
+            "Conflicting gga_core_zr values in Plasma and "
             "aa_overrides."
         )
     aa_overrides["gga_core_mode"] = str(cfg.gga_core_mode)
@@ -1008,7 +1304,7 @@ def _common_aa_overrides(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
 
 
 def _electronic_config(
-    cfg: PlasmaWorkflowConfig,
+    cfg: Plasma,
     *,
     symbols: list[str],
     counts: list[float],
@@ -1018,7 +1314,7 @@ def _electronic_config(
     if len(symbols) == 1:
         return FullExternalConfig(
             element=str(symbols[0]),
-            temperature_ev=float(cfg.temperature_ev),
+            temperature_ev=float(cfg.Te_ev),
             rho_g_cc=float(cfg.rho_g_cc),
             run_mode=str(cfg.run_mode),
             show_scf_progress=bool(cfg.show_progress),
@@ -1034,7 +1330,7 @@ def _electronic_config(
     return MixtureConfig(
         species=list(symbols),
         counts=[float(val) for val in counts],
-        temperature_ev=float(cfg.temperature_ev),
+        temperature_ev=float(cfg.Te_ev),
         rho_g_cc=float(cfg.rho_g_cc),
         aa_overrides=aa_overrides,
         species_overrides={
@@ -1068,7 +1364,7 @@ def _electronic_config(
 
 
 def _solve_electronic_structure(
-    cfg: PlasmaWorkflowConfig, *, symbols: list[str], counts: list[float],
+    cfg: Plasma, *, symbols: list[str], counts: list[float],
 ) -> tuple[str, dict[str, Any]]:
     config = _electronic_config(cfg, symbols=symbols, counts=counts)
     if isinstance(config, MixtureConfig):
@@ -1120,7 +1416,7 @@ def _screening_density_for_qoz(
 
 
 def _one_component_ion_structure(
-    cfg: PlasmaWorkflowConfig,
+    cfg: Plasma,
     *,
     species_entry: dict[str, Any],
 ) -> dict[str, Any]:
@@ -1186,7 +1482,7 @@ def _one_component_ion_structure(
         renormalize=bool(cfg.qoz_renormalize_nscr_to_zbar),
         transform=transform,
     )
-    ion_temperature_ha = float(cfg.ion_temperature_ev) * EV_TO_HA
+    ion_temperature_ha = float(cfg.Ti_ev) * EV_TO_HA
     t_qoz = time.perf_counter()
     qoz = build_effective_vii_from_nscr(
         r=r,
@@ -1200,7 +1496,7 @@ def _one_component_ion_structure(
             response=QOZResponseOptions(
                 chi0_model=str(cfg.qoz_response_chi0_model),
                 lfc_model=str(cfg.qoz_response_lfc_model),
-                electron_temperature_ha=float(cfg.temperature_ev) * EV_TO_HA,
+                electron_temperature_ha=float(cfg.Te_ev) * EV_TO_HA,
             ),
             high_k_taper_start_frac=(
                 None
@@ -1212,7 +1508,7 @@ def _one_component_ion_structure(
     v_ie_k, v_ee_k, c_ie_k, c_ee_k = _qoz_electron_channels(
         qoz,
         k=k,
-        electron_temperature_ha=float(cfg.temperature_ev) * EV_TO_HA,
+        electron_temperature_ha=float(cfg.Te_ev) * EV_TO_HA,
         ion_temperature_ha=ion_temperature_ha,
     )
     v_ie_r = np.asarray(radial_inverse(v_ie_k, transform), dtype=float)
@@ -1563,7 +1859,7 @@ def _one_component_ion_structure(
 
 
 @dataclass(frozen=True)
-class PreparedMulticomponentIonStructure:
+class PreparedQOZ:
     """Reusable, ion-temperature-independent input to mixture HNC solves.
 
     The electronic response, screening transforms, and effective pair
@@ -1595,10 +1891,10 @@ class PreparedMulticomponentIonStructure:
     preparation_s: float
 
 
-def _multicomponent_qoz_signature(cfg: PlasmaWorkflowConfig) -> tuple[Any, ...]:
+def _multicomponent_qoz_signature(cfg: Plasma) -> tuple[Any, ...]:
     """Return the controls that determine a prepared mixture QOZ state."""
     return (
-        float(cfg.temperature_ev),
+        float(cfg.Te_ev),
         float(cfg.rho_g_cc),
         int(cfg.qoz_linear_n_points),
         float(cfg.qoz_pad_factor),
@@ -1652,10 +1948,10 @@ def _multicomponent_electronic_signature(
 
 
 def _prepare_multicomponent_ion_structure(
-    cfg: PlasmaWorkflowConfig,
+    cfg: Plasma,
     *,
     species_entries: list[dict[str, Any]],
-) -> PreparedMulticomponentIonStructure:
+) -> PreparedQOZ:
     """Build the part of mixture QOZ/HNC that is invariant under ``T_i``."""
     started = time.perf_counter()
     common_rmax = max(
@@ -1746,7 +2042,7 @@ def _prepare_multicomponent_ion_structure(
         transform=transform,
     )
     n_ion_k = np.asarray(radial_forward(n_ion_r, transform), dtype=float)
-    electron_temperature_ha = float(cfg.temperature_ev) * EV_TO_HA
+    electron_temperature_ha = float(cfg.Te_ev) * EV_TO_HA
     qoz = build_effective_vij_from_nscr(
         r=r,
         n_scr=charge_fix.n_scr_r,
@@ -1778,7 +2074,7 @@ def _prepare_multicomponent_ion_structure(
     )
     v_ie_r = np.asarray(radial_inverse(v_ie_k, transform), dtype=float)
     v_ee_r = np.asarray(radial_inverse(v_ee_k, transform), dtype=float)
-    return PreparedMulticomponentIonStructure(
+    return PreparedQOZ(
         qoz_signature=_multicomponent_qoz_signature(cfg),
         electronic_signature=_multicomponent_electronic_signature(species_entries),
         species=symbols,
@@ -1803,10 +2099,10 @@ def _prepare_multicomponent_ion_structure(
 
 
 def _multicomponent_ion_structure(
-    cfg: PlasmaWorkflowConfig,
+    cfg: Plasma,
     *,
     species_entries: list[dict[str, Any]],
-    preparation: PreparedMulticomponentIonStructure | None = None,
+    preparation: PreparedQOZ | None = None,
 ) -> dict[str, Any]:
     """Run multicomponent QOZ/HNC from one mixture full+ext result."""
     reused_preparation = preparation is not None
@@ -1845,17 +2141,17 @@ def _multicomponent_ion_structure(
     charge_fix = prepared.charge_fix
     qoz = prepared.qoz
 
-    ion_temperature_ha = float(cfg.ion_temperature_ev) * EV_TO_HA
+    ion_temperature_ha = float(cfg.Ti_ev) * EV_TO_HA
     v_ie_k, v_ee_k, c_ie_k, c_ee_k = _qoz_electron_channels(
         qoz,
         k=k,
-        electron_temperature_ha=float(cfg.temperature_ev) * EV_TO_HA,
+        electron_temperature_ha=float(cfg.Te_ev) * EV_TO_HA,
         ion_temperature_ha=ion_temperature_ha,
     )
     v_ie_r = prepared.v_ie_r
     v_ee_r = prepared.v_ee_r
     c_ie_r = -v_ie_r / max(ion_temperature_ha, 1.0e-12)
-    c_ee_r = -v_ee_r / max(float(cfg.temperature_ev) * EV_TO_HA, 1.0e-12)
+    c_ee_r = -v_ee_r / max(float(cfg.Te_ev) * EV_TO_HA, 1.0e-12)
     qoz_build_s = 0.0 if reused_preparation else float(prepared.preparation_s)
     t_hnc = time.perf_counter()
     g_r, s_k, h_r, c_r, residual_history, stage_meta = (
@@ -2026,96 +2322,6 @@ def _multicomponent_ion_structure(
     }
 
 
-def solve_plasma_workflow(cfg: PlasmaWorkflowConfig) -> dict[str, Any]:
-    """
-    Solve one unified plasma workflow from one composition specification.
-
-    Parameters
-    ----------
-    cfg
-        Unified workflow configuration.
-
-    Returns
-    -------
-    dict
-        Top-level payload containing parsed composition, electronic structure,
-        and optional ion-structure outputs. ``result["electronic"]["species"]``
-        is always a list in ``species_symbols`` order; each entry's ``result``
-        is the native AA dictionary for that species. The legacy
-        ``result["electronic"]["result"]`` layout remains available.
-        When the ion stage is requested,
-        ``result["ion"]`` includes ``v_ie_k`` (with ``v_ei_k`` as an alias),
-        ``v_ee_k``, ``c_ie_k``, and ``c_ee_k`` on the returned ``k`` grid.
-        Species profiles (q, f, V_ie, C_ie) have shape ``(Ns, Nk)`` even
-        for ``Ns=1``; pair fields have shape ``(Ns, Ns, Ngrid)``. Charges
-        and ion densities have shape ``(Ns,)``. Common electron response
-        fields remain ``(Nk,)``. ``electronic`` also exposes charge and
-        AA-cell density vectors without requiring an ionic stage.
-    """
-    started = time.perf_counter()
-    symbols, counts = resolve_plasma_composition(
-        formula=cfg.formula,
-        elements=cfg.elements,
-        counts=cfg.counts,
-        number_fraction=cfg.number_fraction,
-    )
-    report = bool(cfg.show_progress or cfg.show_mu_progress or cfg.debug or cfg.verbose)
-    if report:
-        composition = (
-            symbols[0]
-            if len(symbols) == 1
-            else " ".join(
-                f"{symbol}:{float(count):g}" for symbol, count in zip(symbols, counts)
-            )
-        )
-        ti = (
-            "--"
-            if cfg.ion_temperature_ev is None
-            else f"{float(cfg.ion_temperature_ev):g} eV"
-        )
-        electronic_label = str(cfg.electronic_model).upper()
-        calculation = (
-            f"{electronic_label} electronic structure"
-            if cfg.ion_temperature_ev is None
-            else f"{electronic_label} -> QOZ/HNC"
-        )
-        print(f"Otter {__version__}")
-        print(
-            f"[run] {composition} | rho={float(cfg.rho_g_cc):g} g/cm^3 | "
-            f"Te={float(cfg.temperature_ev):g} eV | Ti={ti} | {calculation}"
-        )
-
-    electronic_kind, electronic_result = _solve_electronic_structure(
-        cfg,
-        symbols=symbols,
-        counts=counts,
-    )
-    mixture_ion = electronic_kind == "mixture" and cfg.ion_temperature_ev is not None
-    if report and mixture_ion:
-        print("\n[ion] QOZ/HNC", flush=True)
-    result = continue_plasma_workflow_from_electronic_result(
-        cfg,
-        electronic_kind=electronic_kind,
-        electronic_result=electronic_result,
-    )
-    elapsed = time.perf_counter() - started
-    result["runtime_s"] = float(elapsed)
-    if report:
-        ion = result.get("ion")
-        if isinstance(ion, dict):
-            hnc_status = ""
-            if mixture_ion:
-                status = "converged" if ion["hnc_converged"] else "unconverged"
-                hnc_status = f"{status} | residual={ion['hnc_output_residual']:.3e} | "
-            print(
-                f"[ion] HNC {hnc_status}iterations={int(ion.get('hnc_iters', 0))}  "
-                f"QOZ={float(ion.get('qoz_build_s', 0.0)):.3f} s  "
-                f"HNC={float(ion.get('hnc_solve_s', 0.0)):.3f} s"
-            )
-        print(f"[done] total time={elapsed:.3f} s")
-    return result
-
-
 def _validate_common_mu(cfg, electronic_result, entries):
     """Recheck the recorded root and the returned AA chemical potentials in Ha."""
     trials = []
@@ -2171,7 +2377,7 @@ def _validate_common_mu(cfg, electronic_result, entries):
 
 
 def _validate_electronic_for_ion_structure(
-    cfg: PlasmaWorkflowConfig,
+    cfg: Plasma,
     *,
     electronic_kind: str,
     electronic_result: dict[str, Any],
@@ -2193,231 +2399,9 @@ def _validate_electronic_for_ion_structure(
         )
 
 
-def prepare_multicomponent_ion_structure_from_electronic_result(
-    cfg: PlasmaWorkflowConfig,
-    *,
-    electronic_kind: str,
-    electronic_result: dict[str, Any],
-) -> PreparedMulticomponentIonStructure:
-    """Prepare one mixture QOZ state for reuse across several ion temperatures.
-
-    ``cfg.ion_temperature_ev`` is intentionally not part of the preparation.
-    Each subsequent workflow continuation rebuilds the beta-scaled channels
-    and solves HNC at its requested ``T_i``.
-    """
-    symbols, counts = resolve_plasma_composition(
-        formula=cfg.formula,
-        elements=cfg.elements,
-        counts=cfg.counts,
-        number_fraction=cfg.number_fraction,
-    )
-    electronic_result = _electronic_result_with_qoz_safe_threshold_tails(
-        electronic_kind,
-        electronic_result,
-    )
-    species_entries = _species_entries_from_electronic(
-        cfg, symbols=symbols,
-        counts=counts,
-        electronic_kind=electronic_kind,
-        electronic_result=electronic_result,
-    )
-    if str(electronic_kind) != "mixture" or len(species_entries) < 2:
-        raise ValueError(
-            "Multicomponent QOZ preparation requires a mixture with at least two species."
-        )
-    _validate_electronic_for_ion_structure(
-        cfg,
-        electronic_kind=electronic_kind,
-        electronic_result=electronic_result,
-        species_entries=species_entries,
-    )
-    return _prepare_multicomponent_ion_structure(
-        cfg,
-        species_entries=[dict(sp) for sp in species_entries],
-    )
-
-
-def continue_plasma_workflow_from_electronic_result(
-    cfg: PlasmaWorkflowConfig,
-    *,
-    electronic_kind: str,
-    electronic_result: dict[str, Any],
-    multicomponent_preparation: PreparedMulticomponentIonStructure | None = None,
-) -> dict[str, Any]:
-    """
-    Continue the unified workflow from an already available electronic result.
-
-    Parameters
-    ----------
-    cfg
-        Unified workflow configuration. The composition and thermodynamic state
-        must match the supplied electronic payload.
-    electronic_kind
-        Either `"single_species"` or `"mixture"`.
-    electronic_result
-        Previously solved electronic payload in the same shape returned by the
-        workflow electronic stage.
-    multicomponent_preparation
-        Optional reusable QOZ preparation returned by
-        :func:`otter.workflows.prepare_multicomponent_ion_structure_from_electronic_result`.
-        It skips all ion-temperature-independent QOZ work; HNC is still solved
-        independently at the requested ``T_i``.
-
-    Returns
-    -------
-    dict
-        Top-level workflow payload with optional ion-structure results and the
-        same ``electronic["species"]`` access as :func:`solve_plasma_workflow`.
-        Each entry references the final AA dictionary in the legacy payload;
-        no profile arrays are copied to provide the additional access path.
-
-    Notes
-    -----
-    Reuses the electronic result while recalculating QOZ/HNC with the
-    requested ionic controls.
-    """
-    symbols, counts = resolve_plasma_composition(
-        formula=cfg.formula,
-        elements=cfg.elements,
-        counts=cfg.counts,
-        number_fraction=cfg.number_fraction,
-    )
-    electronic_result = _electronic_result_with_qoz_safe_threshold_tails(
-        electronic_kind,
-        electronic_result,
-    )
-    species_entries = _species_entries_from_electronic(
-        cfg, symbols=symbols,
-        counts=counts,
-        electronic_kind=electronic_kind,
-        electronic_result=electronic_result,
-    )
-
-    if cfg.ion_temperature_ev is not None:
-        _validate_electronic_for_ion_structure(
-            cfg,
-            electronic_kind=electronic_kind,
-            electronic_result=electronic_result,
-            species_entries=species_entries,
-        )
-    elif multicomponent_preparation is not None:
-        raise ValueError("multicomponent_preparation requires cfg.ion_temperature_ev.")
-    elif electronic_kind == "mixture":
-        _validate_common_mu(cfg, electronic_result, species_entries)
-
-    ion_result: dict[str, Any] | None = None
-    if cfg.ion_temperature_ev is not None:
-        if len(species_entries) == 1:
-            if multicomponent_preparation is not None:
-                raise ValueError(
-                    "multicomponent_preparation cannot be used for a single species."
-                )
-            ion_result = _one_component_ion_structure(
-                cfg,
-                species_entry=dict(species_entries[0]),
-            )
-        else:
-            ion_result = _multicomponent_ion_structure(
-                cfg,
-                species_entries=[dict(sp) for sp in species_entries],
-                preparation=multicomponent_preparation,
-            )
-
-    # Publish aliases to the final payload, not the solver's working copies.
-    # Keep the list outside the raw AA dictionary to avoid reference cycles.
-    if str(electronic_kind) == "single_species":
-        species_entries[0]["result"] = electronic_result
-    else:
-        species_entries = electronic_result["species"]
-
-    electronic_vectors = electronic_species_vectors(species_entries)
-    if ion_result is not None:
-        ion_result = ionic_species_axes(
-            ion_result, n_species=len(species_entries),
-            electronic_vectors=electronic_vectors,
-        )
-
-    result = {
-        "otter_version": __version__,
-        "formula": (None if cfg.formula is None else str(cfg.formula)),
-        "species_symbols": list(symbols),
-        "species_counts": [float(val) for val in counts],
-        "temperature_ev": float(cfg.temperature_ev),
-        "rho_g_cc": float(cfg.rho_g_cc),
-        "ion_temperature_ev": (
-            None if cfg.ion_temperature_ev is None else float(cfg.ion_temperature_ev)
-        ),
-        "electronic": {
-            "kind": str(electronic_kind),
-            "result": electronic_result,
-            "species": species_entries,
-            **electronic_vectors,
-        },
-        "ion": ion_result,
-        "configuration": asdict(cfg),
-        "citation_keys": list(cfg.citation_keys),
-    }
-    saved_paths = electronic_result.get("saved_paths", None)
-    if saved_paths is not None:
-        result["saved_paths"] = dict(saved_paths)
-    if bool(cfg.save_state_npz):
-        from otter.io.state import StateExportOptions, save_plasma_state
-
-        if cfg.save_state_path is None:
-            species_label = "-".join(str(symbol) for symbol in symbols)
-            temperature_label = f"Te{float(cfg.temperature_ev):.6g}"
-            if cfg.ion_temperature_ev is not None:
-                temperature_label += f"_Ti{float(cfg.ion_temperature_ev):.6g}"
-            filename = (
-                f"{species_label}_rho{float(cfg.rho_g_cc):.6g}_"
-                f"{temperature_label}_state.npz"
-            )
-            state_path = Path(cfg.save_output_dir) / filename
-        else:
-            state_path = Path(cfg.save_state_path)
-        saved_state = save_plasma_state(
-            state_path,
-            result,
-            options=StateExportOptions(
-                profile=str(cfg.state_export_profile),
-                include_groups=tuple(cfg.state_include_groups),
-                r_max_bohr=float(cfg.state_r_max_bohr),
-                k_max_bohr_inv=float(cfg.state_k_max_bohr_inv),
-            ),
-        )
-        result.setdefault("saved_paths", {})
-        result["saved_paths"]["state_npz"] = str(saved_state)
-    return result
-
-
-def run_formula_workflow(
-    formula: str,
-    temperature_ev: float,
-    rho_g_cc: float,
-    *,
-    ion_temperature_ev: float | None = None,
-    **kwargs: Any,
-) -> dict[str, Any]:
-    """Convenience wrapper around `PlasmaWorkflowConfig` + `solve_plasma_workflow`."""
-    cfg = PlasmaWorkflowConfig(
-        formula=str(formula),
-        temperature_ev=float(temperature_ev),
-        rho_g_cc=float(rho_g_cc),
-        ion_temperature_ev=(
-            None if ion_temperature_ev is None else float(ion_temperature_ev)
-        ),
-        **kwargs,
-    )
-    return solve_plasma_workflow(cfg)
-
-
 __all__ = [
-    "PlasmaWorkflowConfig",
-    "PreparedMulticomponentIonStructure",
-    "continue_plasma_workflow_from_electronic_result",
+    "Plasma",
+    "PreparedQOZ",
     "parse_formula_composition",
-    "prepare_multicomponent_ion_structure_from_electronic_result",
     "resolve_plasma_composition",
-    "run_formula_workflow",
-    "solve_plasma_workflow",
 ]

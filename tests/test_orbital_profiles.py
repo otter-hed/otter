@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from otter import bound_wavefunctions, ion_orbital_form_factors
+from otter import Plasma, bound_wavefunctions, ion_orbital_form_factors
 from otter.electronic.full_external import (
     FullExternalConfig,
     _build_bound_tables_and_dos,
@@ -168,7 +168,7 @@ def test_al_gallery_uses_portable_orbitals_without_transform(
     def forbidden(*args, **kwargs):
         raise AssertionError("Plot the stored arrays without solving or transforming again")
 
-    monkeypatch.setattr(module, "solve_plasma_workflow", forbidden)
+    monkeypatch.setattr(Plasma, "solve", forbidden)
     monkeypatch.setattr("otter.electronic.orbitals.radial_forward", forbidden)
     title = r"Al, $T_e=1$ eV"
     fig = module.plot_bound_orbitals(state, title=title)
@@ -210,7 +210,7 @@ def test_al_gallery_uses_portable_orbitals_without_transform(
         state["species_0_"+key] = -np.exp(-aa["r"])
     figures = []
     monkeypatch.setattr(module, "TI_EV", 2.)
-    monkeypatch.setattr(module, "solve_plasma_workflow", lambda cfg: {"species_symbols": ["Al"]})
+    monkeypatch.setattr(Plasma, "solve", lambda cfg: {"species_symbols": ["Al"]})
     monkeypatch.setattr(module, "save_npz_atomic", lambda path, arrays: None)
     monkeypatch.setattr(module, "build_state_arrays", lambda workflow: state)
     monkeypatch.setattr(module, "save_figure", lambda fig, *a, **kw: figures.append(fig))

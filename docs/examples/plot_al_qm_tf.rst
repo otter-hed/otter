@@ -16,3 +16,6 @@ Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_al_qm_tf/results.rst
+
+For each temperature pair, the script calls :meth:`otter.Plasma.solve`
+with ``electronic_model="qm"`` and ``electronic_model="tf"``.

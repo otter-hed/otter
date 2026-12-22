@@ -20,3 +20,6 @@ Recorded results
 
 The recorded results use ``OTTER_RUN_SCHORNER_SAME_POTENTIAL_MD=0``.
 The electronic calculations require Libxc. Optional MD requires LAMMPS and MPI.
+
+For each ``xc_model``, the script passes the same ``result["electronic"]``
+to :meth:`otter.Plasma.solve_from_electronic` when changing the closure.

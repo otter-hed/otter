@@ -1,10 +1,9 @@
 Free-channel continuum completion
 =================================
 
-Free-channel completion is enabled by default for QM full/external workflows.
-It restores the free-electron contribution omitted by the accepted angular
-cutoff. TF workflows leave it disabled; direct KS/scattering calls retain
-their explicit completion setting.
+By default, full and external QM calculations restore the free-electron
+contribution beyond the angular cutoff. Thomas–Fermi calculations omit this
+correction. Direct KS and scattering calls use the setting you specify.
 
 Usage
 -----
@@ -13,14 +12,14 @@ The full and external electronic states use the same correction:
 
 .. code-block:: python
 
-   from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+   import otter
 
-   cfg = PlasmaWorkflowConfig(
+   plasma = otter.Plasma(
        formula="Be",
-       temperature_ev=10.0,
        rho_g_cc=10.0,
+       Te_ev=10.0,
    )
-   result = solve_plasma_workflow(cfg)
+   result = plasma.solve()
    aa = result["electronic"]["species"][0]["result"]
    print(aa["meta"]["cont_free_completion"])
 

@@ -34,11 +34,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from otter.io.files import sha256_file as _sha256
-from otter import (  # noqa: E402
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-    solve_plasma_workflow,
-)
+import otter
 
 
 RHO_G_CC = 5.0
@@ -97,14 +93,12 @@ def _configuration(
     *,
     ion_temperature_ev: float | None,
     lfc_model: str,
-) -> PlasmaWorkflowConfig:
-    return PlasmaWorkflowConfig(
-        elements=["C"],
-        temperature_ev=float(temperature_ev),
-        ion_temperature_ev=(
-            None if ion_temperature_ev is None else float(ion_temperature_ev)
-        ),
+) -> otter.Plasma:
+    return otter.Plasma(
+        formula="C",
         rho_g_cc=float(RHO_G_CC),
+        Te_ev=float(temperature_ev),
+        Ti_ev=None if ion_temperature_ev is None else float(ion_temperature_ev),
         qoz_response_lfc_model=str(lfc_model),
         hnc_tol=HNC_TOL,
     )
@@ -121,16 +115,13 @@ def _solve_state(temperature_ev: float) -> dict[str, Any]:
     """Solve one electronic state once and all LFC paths from that payload."""
     producer = _producer_metadata()
     electronic_started = time.perf_counter()
-    electronic_workflow = solve_plasma_workflow(
-        _configuration(
-            temperature_ev,
-            ion_temperature_ev=None,
-            lfc_model=REFERENCE_LFC,
-        )
-    )
+    shared = _configuration(
+        temperature_ev,
+        ion_temperature_ev=None,
+        lfc_model=REFERENCE_LFC,
+    ).solve()
     electronic_elapsed_s = time.perf_counter() - electronic_started
-    electronic_kind = str(electronic_workflow["electronic"]["kind"])
-    electronic = dict(electronic_workflow["electronic"]["result"])
+    electronic = dict(shared["electronic"]["result"])
     ext_status = dict(electronic.get("ext_status", {}))
     threshold_status = str(
         electronic.get("threshold_state_status", "none")
@@ -159,18 +150,14 @@ def _solve_state(temperature_ev: float) -> dict[str, Any]:
     ion_elapsed_s: list[float] = []
     for model in LFC_MODELS:
         started = time.perf_counter()
-        workflow = continue_plasma_workflow_from_electronic_result(
-            _configuration(
-                temperature_ev,
-                ion_temperature_ev=temperature_ev,
-                lfc_model=model,
-            ),
-            electronic_kind=electronic_kind,
-            electronic_result=electronic,
-        )
+        result = _configuration(
+            temperature_ev,
+            ion_temperature_ev=temperature_ev,
+            lfc_model=model,
+        ).solve_from_electronic(shared["electronic"])
         ion_elapsed_s.append(time.perf_counter() - started)
-        ionic_configurations.append(workflow["configuration"])
-        ion = dict(workflow["ion"])
+        ionic_configurations.append(result["configuration"])
+        ion = dict(result["ion"])
         if float(ion["hnc_output_residual"]) > HNC_TOL:
             raise RuntimeError(
                 f"{model} HNC residual exceeds the configured tolerance."
@@ -235,7 +222,7 @@ def _solve_state(temperature_ev: float) -> dict[str, Any]:
         "structure_model": "IS",
         "lfc_models": list(LFC_MODELS),
         "reference_lfc": REFERENCE_LFC,
-        "electronic_configuration": electronic_workflow["configuration"],
+        "electronic_configuration": shared["configuration"],
         "ionic_configurations": ionic_configurations,
         "threshold_reliability_edge": (
             "same bound/continuum energy_cut used by n_bound"

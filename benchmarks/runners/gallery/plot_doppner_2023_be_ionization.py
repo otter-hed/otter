@@ -31,8 +31,8 @@ def main(**overrides) -> None:
     for te in TE_VALUES_EV:
         for rho in RHO_VALUES_G_CC:
             config = FullExternalConfig(
-                element=ELEMENT, rho_g_cc=rho, temperature_ev=te, run_mode="full",
-                **overrides,
+                element=ELEMENT, rho_g_cc=rho, temperature_ev=te,
+                run_mode="full", **overrides,
             )
             started = time.perf_counter()
             aa = solve_full_only(config)

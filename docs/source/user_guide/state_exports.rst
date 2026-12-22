@@ -1,10 +1,10 @@
-Workflow results and portable NPZ files
+Plasma results and portable NPZ files
 =======================================
 
 .. py:module:: otter.io.state
 
-:func:`otter.solve_plasma_workflow` returns electronic results and, when
-``ion_temperature_ev`` is set, QOZ/HNC results. Convergence diagnostics are
+:meth:`otter.Plasma.solve` returns electronic results and, when
+``Ti_ev`` is set, QOZ/HNC results. Convergence diagnostics are
 included in each result. :func:`otter.save_plasma_state` exports selected
 quantities to NPZ files containing numeric arrays and fixed-width strings,
 readable with ``allow_pickle=False``.
@@ -21,7 +21,11 @@ schemas and loaders; they are not inputs to :func:`otter.load_plasma_state`.
 
 In a standard ``otter_state_v5`` archive,
 ``metadata_json["configuration"]`` stores the complete
-``PlasmaWorkflowConfig`` snapshot, including workflow defaults.
+``Plasma`` inputs, including defaults. Both this snapshot and the in-memory
+result store ``Te_ev`` as ``temperature_ev`` and ``Ti_ev`` as
+``ion_temperature_ev``. To rebuild a ``Plasma`` from the snapshot, rename
+these two keys before passing it as keyword arguments.
+
 ``metadata_json["configuration_nondefault"]`` contains required inputs and
 settings that differ from those defaults. Lower-level AA options and adaptive
 solver decisions are not fully expanded in this snapshot; the producing
@@ -71,15 +75,15 @@ For a pure aluminium plasma, the AA result is the first list entry:
 
 .. code-block:: python
 
-   from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+   import otter
 
-   config = PlasmaWorkflowConfig(
-       elements=["Al"],
-       temperature_ev=15.0,
-       ion_temperature_ev=15.0,
+   plasma = otter.Plasma(
+       formula="Al",
        rho_g_cc=8.1,
+       Te_ev=15.0,
+       Ti_ev=15.0,
    )
-   result = solve_plasma_workflow(config)
+   result = plasma.solve()
    aa = result["electronic"]["species"][0]["result"]
    ion = result["ion"]
 
@@ -153,7 +157,7 @@ QOZ/HNC results
 
 ``result["ion"]`` contains the ionic correlations, effective pair potentials
 and electron-response channels on the common QOZ grids. It is ``None`` when
-``ion_temperature_ev`` is not specified.
+``Ti_ev`` is not specified.
 
 .. code-block:: python
 
@@ -175,7 +179,7 @@ species. The selected models are recorded in ``qoz_response_lfc_model`` and
 individual species' AA dictionary.
 
 .. versionchanged:: 0.4.0
-   Workflow species fields retain their species axis for a pure element.
+   For a pure element, the species axis has length one.
 
 The in-memory dimensions are:
 
@@ -558,7 +562,7 @@ built-in mappings as ``otter.STATE_EXPORT_PROFILES``.  They are
 ``solver_history``.  Every archive records its resolved included and omitted
 groups in ``metadata_json``.
 
-When using ``PlasmaWorkflowConfig``, select the same options with
+When using ``Plasma``, select the same options with
 ``state_export_profile`` and ``state_include_groups``. Selecting a save group
 does not run a missing calculation stage or change the in-memory result.
 ``complete`` means all available public export groups, not every internal
@@ -567,25 +571,24 @@ solver object; it still applies the configured export windows.
 Save and load
 -------------
 
-Set ``save_state_npz`` on a workflow.  The selected profile determines whether
-an ion-structure stage is required:
+Set ``save_state_npz=True`` on a ``Plasma`` object. The selected profile
+determines whether an ion-structure stage is required:
 
 .. code-block:: python
 
-   from otter import PlasmaWorkflowConfig, load_plasma_state, solve_plasma_workflow
+   import otter
 
-   config = PlasmaWorkflowConfig(
-       elements=["C", "H"],
-       counts=[1.0, 1.36],
-       temperature_ev=8.617333,
-       ion_temperature_ev=8.617333,
+   plasma = otter.Plasma(
+       formula="CH1.36",
        rho_g_cc=2.94,
+       Te_ev=8.617333,
+       Ti_ev=8.617333,
        save_state_npz=True,
        save_state_path="outputs/ch1p36_state.npz",
        state_export_profile="ion_structure",
    )
-   result = solve_plasma_workflow(config)
-   state = load_plasma_state(result["saved_paths"]["state_npz"])
+   result = plasma.solve()
+   state = otter.load_plasma_state(result["saved_paths"]["state_npz"])
 
 ``load_plasma_state`` checks the schema, shapes, aliases, finite values, and
 the recorded export windows.  Plain NumPy access is also available when
@@ -605,8 +608,8 @@ validation is not required:
 
 By default the archive retains :math:`r < 20\,a_{\rm B}` and
 :math:`k < 20\,a_{\rm B}^{-1}`; both limits are exclusive.  Change them with
-``state_r_max_bohr`` and ``state_k_max_bohr_inv``.  A completed in-memory
-workflow can also be saved explicitly:
+``state_r_max_bohr`` and ``state_k_max_bohr_inv``.  You can also save an
+in-memory result explicitly:
 
 .. code-block:: python
 
@@ -624,8 +627,8 @@ workflow can also be saved explicitly:
 
 Ion-stage profiles require a converged HNC result by default.
 ``electronic_summary`` and ``electronic_levels`` can be written directly from
-a successful full-AA workflow with ``run_mode="full"`` and no
-``ion_temperature_ev``.  Files are written atomically, so an interrupted write
+a full average-atom calculation with ``run_mode="full"`` and no
+``Ti_ev``.  Files are written atomically, so an interrupted write
 does not replace an existing state.
 
 Full-AA-only exports record electronic convergence diagnostics but do not
@@ -853,7 +856,7 @@ a level as ``resolved``; the separate threshold status remains authoritative.
 ``species_i_bound_q_ion_ws``
    Per-level contribution to ionic charge inside the WS sphere.
 ``species_i_bound_orbital_density_r``
-   Per-level contribution to :math:`n_{\rm bound}(r)` using the workflow's
+   Per-level contribution to :math:`n_{\rm bound}(r)` using the calculation's
    ``bound_occ_mode``.
 ``species_i_ion_orbital_density_r``
    Per-level contribution to :math:`n_{\rm ion}(r)`, including :math:`M(E)`
@@ -863,7 +866,7 @@ a level as ``resolved``; the separate threshold status remains authoritative.
    degeneracy, :math:`M(E)`, or :math:`f_{\rm cut}` weights.
 ``species_i_ion_orbital_density_k``, ``species_i_orbital_k_bohr_inv``
    Ionic per-level form factors (electron number) on the QOZ grid. Available
-   when the workflow contains an ionic grid. Transformation uses the complete
+   when the result includes an ionic grid. Transformation uses the complete
    profiles before the archive's radial and reciprocal windows are applied.
 
 The profile arrays are included with ``orbital_densities`` (also part of
@@ -890,7 +893,7 @@ near-threshold classification used by the electronic solve.
 Metadata and discovery
 ----------------------
 
-``metadata_json`` records the complete :class:`otter.PlasmaWorkflowConfig`
+``metadata_json`` records the complete :class:`otter.Plasma`
 snapshot, citation keys, units, thermodynamic state, model choices,
 electronic/common-chemical-potential/HNC convergence diagnostics, export
 profile and resolved groups, computed stages, windows, definitions, and the

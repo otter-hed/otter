@@ -18,7 +18,7 @@ from otter.literature import (
     get_formatted_ref_string,
     write_citations_markdown,
 )
-from otter.workflows import PlasmaWorkflowConfig
+from otter import Plasma
 
 
 def test_bibliography_and_formatters_cover_every_key() -> None:
@@ -61,9 +61,9 @@ def test_online_corporate_reference_preserves_name_and_url() -> None:
 def test_configuration_citation_api_is_auditable() -> None:
     configs = [
         FullExternalConfig("C", 2.0, 1.0, xc_model="lda_pw"),
-        PlasmaWorkflowConfig(
+        Plasma(
             formula="C",
-            temperature_ev=2.0,
+            Te_ev=2.0,
             rho_g_cc=1.0,
             electronic_model="tf",
             qoz_response_lfc_model="hubbard",
@@ -96,7 +96,7 @@ def test_citation_registry_writer(tmp_path: Path) -> None:
 
 def test_aa_citations_follow_the_active_methods_and_species() -> None:
     cfg = FullExternalConfig("C", 1.0, 1.0)
-    workflow = PlasmaWorkflowConfig(formula="C", temperature_ev=1.0, rho_g_cc=1.0)
+    workflow = Plasma(formula="C", Te_ev=1.0, rho_g_cc=1.0)
     for config in (cfg, replace(cfg, b3_tail_model="three_column"), workflow):
         for key in ("PironBlenski2011", "Eyert1996"):
             assert key in config.citation_keys
@@ -129,11 +129,11 @@ def test_aa_citations_follow_the_active_methods_and_species() -> None:
 
 
 def test_workflow_cites_the_requested_stages_and_composition() -> None:
-    cfg = PlasmaWorkflowConfig(formula="Al", temperature_ev=10, rho_g_cc=2.7,
+    cfg = Plasma(formula="Al", Te_ev=10, rho_g_cc=2.7,
                                qoz_response_lfc_model="gv")
     aa = FullExternalConfig("Al", 10, 2.7)
     assert cfg.citation_keys == aa.citation_keys
-    ions = replace(cfg, ion_temperature_ev=10)
+    ions = replace(cfg, Ti_ev=10)
     response = QOZResponseOptions(lfc_model="geldartvosko")
     assert set(ions.citation_keys) == set(aa.citation_keys) | set(response.citation_keys)
     assert {"Chabrier1990", "GeldartVosko1966", "GregoriEtAl2007"} <= set(ions.citation_keys)

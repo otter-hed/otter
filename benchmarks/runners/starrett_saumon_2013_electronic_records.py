@@ -21,7 +21,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from benchmarks.runners.gallery.plot_starrett_saumon_2013_electronic import (
-    SC_CONTROLS, load_reference_tables, solve_pair, state_definitions, workflow_config,
+    SC_CONTROLS, load_reference_tables, solve_pair, state_definitions, make_plasma,
 )
 
 def benchmark_states():
@@ -112,7 +112,7 @@ def electronic_result(workflow: dict[str, Any]) -> dict[str, Any]:
 
 
 def pack_rows(
-    rows: list[dict[str, Any]], *, sc_controls, state_definitions, workflow_config
+    rows: list[dict[str, Any]], *, sc_controls, state_definitions, make_plasma
 ) -> dict[str, np.ndarray]:
     """Pack ordered IS/SC rows into one pickle-free portable archive."""
     by_id = {str(row["state_id"]): row for row in rows}
@@ -167,12 +167,12 @@ def pack_rows(
         archive,
         sc_controls=sc_controls,
         state_definitions=state_definitions,
-        workflow_config=workflow_config,
+        make_plasma=make_plasma,
     )
 
 
 def add_archive_metadata(
-    arrays: dict[str, np.ndarray], *, sc_controls, state_definitions, workflow_config
+    arrays: dict[str, np.ndarray], *, sc_controls, state_definitions, make_plasma
 ) -> dict[str, np.ndarray]:
     """Attach the compact provenance block required of accepted baselines."""
     archive = {
@@ -188,7 +188,7 @@ def add_archive_metadata(
             "aa_n_points": 4096,
             "bound_energy_cut_mode": "zero",
             "aa_input_overrides_by_state": {
-                state["state_id"]: workflow_config(state).aa_overrides
+                state["state_id"]: make_plasma(state).aa_overrides
                 for state in state_definitions
             },
             "ion_gamma_mode": "scattering",
@@ -289,7 +289,7 @@ def producer_source() -> dict[str, Any]:
 def solve_state(state: dict[str, Any]) -> dict[str, Any]:
     """Solve one IS workflow and continue it to experimental SC feedback."""
     is_workflow, sc_workflow, is_elapsed_s, sc_extension_elapsed_s = solve_pair(
-        workflow_config(state)
+        make_plasma(state)
     )
     feedback = dict(sc_workflow["sc_feedback"])
     return {
@@ -345,7 +345,7 @@ def compute_candidate() -> dict[str, np.ndarray]:
         rows,
         sc_controls=SC_CONTROLS,
         state_definitions=STATES,
-        workflow_config=workflow_config,
+        make_plasma=make_plasma,
     )
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(CANDIDATE_PATH, **archive)
@@ -359,7 +359,7 @@ def compute_candidate() -> dict[str, np.ndarray]:
             "qoz_hnc": True,
             "bound_energy_cut_mode": "zero",
             "aa_input_overrides_by_state": {
-                state["state_id"]: workflow_config(state).aa_overrides for state in STATES
+                state["state_id"]: make_plasma(state).aa_overrides for state in STATES
             },
             "al_electronic_model": "qm",
             "fe_electronic_model": "tf",

@@ -24,3 +24,6 @@ Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_ch136_mixture_workflow/results.rst
+
+Set ``FORMULA = "CH1.36"`` in **User input**. In the result,
+``ion["gij_r"][0, 1]`` is the C–H pair distribution.

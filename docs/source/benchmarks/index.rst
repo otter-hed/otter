@@ -3,8 +3,10 @@
 Scientific benchmarks
 =====================
 
-Each benchmark gives the physical conditions, comparison data, results and
-Python source. Examples with molecular dynamics also require LAMMPS and MPI.
+Each page gives the physical conditions, reference data and results.
+Download the script below the figures or use the
+:doc:`notebooks and ZIP files </user_guide/reproducing_galleries>`.
+Molecular dynamics requires LAMMPS and MPI.
 
 For the 0.4.1 recalculation and its numerical limits, see
 :doc:`validation_0_4_1`.
@@ -252,7 +254,7 @@ Cross-observable literature library
 
 .. raw:: html
 
-    <div class="sphx-glr-thumbcontainer" tooltip="Audited Otter gii and Sii comparisons with aluminium, beryllium, and carbon literature curves.">
+    <div class="sphx-glr-thumbcontainer" tooltip="Pair distributions and structure factors for aluminium, beryllium and carbon compared with published data.">
 
 .. only:: html
 

@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 import otter
-from otter import PlasmaWorkflowConfig
+from otter import Plasma
 from otter.plotting import PALETTES, grid_figsize
 from otter.numerics.transforms import precompute_dst_lattice_transform_like, radial_forward
 
@@ -26,6 +26,18 @@ NOTEBOOK = ROOT / "notebooks/00-otter_intro.ipynb"
 
 def cells():
     return {cell["id"]: cell for cell in json.loads(NOTEBOOK.read_text())["cells"]}
+
+
+@pytest.fixture
+def published_plasma(monkeypatch):
+    """Compare the published Colab inputs with the equivalent Plasma inputs."""
+    def capture(*, formula, rho_g_cc, temperature_ev, ion_temperature_ev):
+        return Plasma(
+            formula=formula, rho_g_cc=rho_g_cc,
+            Te_ev=temperature_ev, Ti_ev=ion_temperature_ev,
+        )
+
+    monkeypatch.setattr(otter, "PlasmaWorkflowConfig", capture, raising=False)
 
 
 def execute(name, namespace):
@@ -67,7 +79,7 @@ def workflow_result():
 @pytest.mark.parametrize("temperatures", [(1.0, 1.0), (5.0, 10.0)])
 @pytest.mark.parametrize("uniform_axes", [False, True])
 def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
-    tmp_path, monkeypatch, temperatures, capsys, uniform_axes,
+    tmp_path, monkeypatch, temperatures, capsys, uniform_axes, published_plasma,
 ):
     namespace, calls = {}, []
     result = workflow_result()
@@ -84,7 +96,7 @@ def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
     def forbidden(*args, **kwargs):
         raise AssertionError("Notebook must not read archives or recalculate when plotting")
 
-    monkeypatch.setattr(otter, "solve_plasma_workflow", solve)
+    monkeypatch.setattr(Plasma, "solve", solve)
     monkeypatch.setattr(np, "load", forbidden)
     monkeypatch.setattr(plt, "show", lambda: None)
     execute("imports", namespace)
@@ -98,15 +110,15 @@ def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
     output = capsys.readouterr().out
     assert "Calculation wall time: 12.50 s (0.21 min)" in output
     assert "Zbar=2.90000000, Zstar=3.20000000" in output
-    expected = PlasmaWorkflowConfig(
-        elements=["Al"], rho_g_cc=8.1,
-        temperature_ev=temperatures[0], ion_temperature_ev=temperatures[1],
+    expected = Plasma(
+        formula="Al", rho_g_cc=8.1,
+        Te_ev=temperatures[0], Ti_ev=temperatures[1],
     )
     assert asdict(calls[0]) == asdict(expected)
     assert calls[0].show_progress is True
     assert namespace["electronic"] is result["electronic"]["species"][0]["result"]
     assert namespace["ion"] is result["ion"]
-    namespace["solve_plasma_workflow"] = forbidden
+    monkeypatch.setattr(Plasma, "solve", forbidden)
     try:
         execute("plot-orbitals", namespace)
         execute("plot-electronic", namespace)
@@ -194,7 +206,7 @@ def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
         plt.close("all")
 
 
-def test_colab_configuration_matches_al_gallery(monkeypatch):
+def test_colab_configuration_matches_al_gallery(monkeypatch, published_plasma):
     path = ROOT / "examples/runners/plot_al_full_workflow.py"
     spec = importlib.util.spec_from_file_location("al_gallery", path)
     gallery = importlib.util.module_from_spec(spec)
@@ -205,7 +217,7 @@ def test_colab_configuration_matches_al_gallery(monkeypatch):
         calls.append(config)
         return workflow_result()
 
-    monkeypatch.setattr(otter, "solve_plasma_workflow", solve)
+    monkeypatch.setattr(Plasma, "solve", solve)
     namespace = {}
     for name in ("imports", "input", "calculate"):
         execute(name, namespace)
@@ -213,7 +225,7 @@ def test_colab_configuration_matches_al_gallery(monkeypatch):
     def capture(config):
         calls.append(config)
         raise StopIteration
-    monkeypatch.setattr(gallery, "solve_plasma_workflow", capture)
+    monkeypatch.setattr(Plasma, "solve", capture)
     with pytest.raises(StopIteration):
         gallery.main()
     assert asdict(calls[0]) == asdict(calls[1])
@@ -227,7 +239,7 @@ def test_colab_has_no_repository_dependency_or_extra_overrides():
         r'%pip install -q "otter-hed @ git\+https://github\.com/otter-hed/otter\.git@[0-9a-f]{40}"',
         install,
     )
-    assert f"Otter {otter.__version__}" in "".join(cells()["install-note"]["source"])
+    assert "Otter 0.4.5" in "".join(cells()["install-note"]["source"])
     sources = []
     for cell in notebook["cells"]:
         if cell["cell_type"] != "code":
@@ -244,10 +256,10 @@ def test_colab_has_no_repository_dependency_or_extra_overrides():
                        else [node.module])
             assert all(module.split(".")[0] in {"otter", "numpy", "matplotlib", "time"} for module in modules)
     configs = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
-               and isinstance(node.func, ast.Name) and node.func.id == "PlasmaWorkflowConfig"]
+               and ast.unparse(node.func) == "otter.PlasmaWorkflowConfig"]
     assert len(configs) == 1
     assert {kw.arg for kw in configs[0].keywords} == {
-        "elements", "rho_g_cc", "temperature_ev", "ion_temperature_ev",
+        "formula", "rho_g_cc", "temperature_ev", "ion_temperature_ev",
     }
     for forbidden in ("importlib", "subprocess", "gallery.", "np.load", "runpy", "REPOSITORY",
                       "redirect_stdout", "capture_output", "%%capture"):

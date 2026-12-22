@@ -19,3 +19,6 @@ Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_argha_roy_carbon_sii/results.rst
+
+For each temperature pair, ``plasma.solve()`` returns the carbon structure
+factor in ``result["ion"]["sij_k"][0, 0]``.

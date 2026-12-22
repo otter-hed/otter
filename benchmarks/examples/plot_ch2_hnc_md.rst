@@ -109,6 +109,10 @@ time correlations and systematic errors from the finite radial cutoff.
 Running the benchmark
 ---------------------
 
+At each electron temperature, :meth:`otter.Plasma.prepare_qoz` uses
+``result["electronic"]`` once. The script reuses the pair potentials
+for every ratio in ``TI_OVER_TE``.
+
 The runner performs all nine MD simulations by default and requires
 :doc:`LAMMPS and MPI </user_guide/lammps_md>`. Set ``OTTER_CH2_RUN_MD=0``
 to compute only the electronic states and HNC results. The ``MD_SETTINGS``

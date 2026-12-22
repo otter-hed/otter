@@ -20,7 +20,7 @@ def _load(relative_path: str, module_name: str) -> ModuleType:
 
 
 def test_carbon_lfc_producer_uses_default_grids_and_strict_acceptance() -> None:
-    from otter import PlasmaWorkflowConfig
+    from otter import Plasma
 
     producer = _load(
         "benchmarks/runners/regenerate_carbon_lfc_sensitivity.py",
@@ -33,7 +33,7 @@ def test_carbon_lfc_producer_uses_default_grids_and_strict_acceptance() -> None:
     )
 
     assert producer.RHO_G_CC == 5.0
-    defaults = PlasmaWorkflowConfig(elements=["C"], temperature_ev=100.0, rho_g_cc=5.0)
+    defaults = Plasma(elements=["C"], Te_ev=100.0, rho_g_cc=5.0)
     assert config.qoz_linear_n_points == defaults.qoz_linear_n_points
     assert config.qoz_pad_factor == defaults.qoz_pad_factor
     assert producer.REFERENCE_LFC == "chabrier1990"

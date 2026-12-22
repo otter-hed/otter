@@ -3,7 +3,7 @@ Parameter grids for interpolation
 
 Otter can calculate a fixed composition over electron temperature, mass
 density and :math:`\alpha=T_i/T_e`, and export the results to HDF5.
-Each state uses the standard full/external AA and QOZ/HNC workflow.
+At each grid point, Otter solves the full and external average atoms, then QOZ/HNC.
 This tool builds on Julian Lütgert's parameter-grid contribution.
 
 Install and run
@@ -20,7 +20,7 @@ Create a configuration file, for example ``carbon_grid.json``:
 .. code-block:: json
 
    {
-     "workflow": {"elements": ["C"]},
+     "workflow": {"formula": "C"},
      "temperature_ev": [20.0, 50.0],
      "rho_g_cc": [2.0, 4.0],
      "alpha": [0.5, 1.0, 1.2],
@@ -55,24 +55,23 @@ Use a new filename for a different configuration or Otter version.
 Composition and numerical settings
 ----------------------------------
 
-The ``workflow`` object accepts unscanned
-:class:`otter.PlasmaWorkflowConfig` options. For CH2, use:
+The grid's ``workflow`` object holds the fixed :class:`otter.Plasma` inputs.
+For example:
 
 .. code-block:: json
 
-   "workflow": {"elements": ["C", "H"], "counts": [1, 2]}
+   "workflow": {"formula": "CH1.36"}
 
-Three or more species use the same interface. ``formula`` and
-``number_fraction`` are also supported. One file describes one composition;
-the temperature, density and alpha axes may contain any positive,
-strictly increasing values, including :math:`\alpha>1`.
+Alternatively, give ``elements`` with ``counts`` or ``number_fraction``.
+One file describes one composition. All three axes must be positive and
+strictly increasing. Values of :math:`\alpha>1` are allowed.
 
-Physical models and numerical tolerances retain their workflow defaults.
-Do not place ``temperature_ev``, ``rho_g_cc`` or ``ion_temperature_ev``
-inside ``workflow``: these are determined by the scan axes.
+The grid axis ``temperature_ev`` supplies ``Plasma.Te_ev`` at each point.
+Otter sets ``Ti_ev`` to ``alpha * Te_ev``. Keep both temperatures and
+``rho_g_cc`` outside ``workflow``.
 ``allow_unconverged_aa`` and ``allow_unconverged_root`` must remain ``False``.
 
-Numerical overrides use the same options as a single workflow calculation.
+Numerical overrides use the same names as in ``otter.Plasma``.
 For example, a radial-resolution check for CH2 can use:
 
 .. code-block:: json
@@ -87,7 +86,7 @@ For example, a radial-resolution check for CH2 can use:
 ``aa_overrides`` applies to all species; ``species_overrides`` sets options
 for individual elements. These settings apply to every state in the file,
 not to additional scan axes. Omitted parameters retain their defaults.
-``manifest_json`` records the overrides and effective workflow configuration.
+``manifest_json`` records the overrides and the settings used for each calculation.
 
 For a TF calculation, select observables without orbitals:
 
@@ -251,7 +250,7 @@ This reader runs in the JaXRTS environment; Otter is not required there.
 ``k_path`` selects the common or per-state coordinates without copying
 the coordinate array into each spectrum.
 
-``Z_bar`` is the workflow's QOZ ionization; ``Z_star=n0/n_i_aa``
+``Z_bar`` is the QOZ ionization, and ``Z_star=n0/n_i_aa``
 uses the AA-cell density, not a mixture's bulk partial ion density.
 
 Orbital exports provide ``axis/orbitals/n`` and ``axis/orbitals/l``.
@@ -282,7 +281,7 @@ a zero form factor alone does not establish that an orbital is absent.
        f_1s = f_nl[(n == 1) & (l == 0) & present]
 
 File attributes contain the schema and ``manifest_json``: the requested
-scan, effective workflow defaults, package version, source fingerprint and
+scan, solver defaults, package version, source fingerprint and
 dependency versions. The original native k range and convergence summary
 are retained as JSON text in ``diagnostics/convergence``. This record
 also contains native-grid metadata; it is not a single convergence flag.
@@ -418,7 +417,7 @@ Python interface
 
    if __name__ == "__main__":
        config = GridConfig(
-           workflow={"elements": ["C"]},
+           workflow={"formula": "C"},
            temperature_ev=(20.0, 50.0),
            rho_g_cc=(2.0, 4.0),
            alpha=(0.5, 1.0, 1.2),

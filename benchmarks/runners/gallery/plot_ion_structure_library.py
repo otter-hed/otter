@@ -10,11 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.constants import physical_constants
 
-from otter import (
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-    solve_plasma_workflow,
-)
+import otter
 from otter.data import REFERENCE_DATA
 from otter.io import save_npz_atomic
 from otter.ionic.validation import (
@@ -231,22 +227,20 @@ OTTER_SERIES.update(
 FIGURE_DIR = Path.cwd() / "benchmarks" / "outputs" / "ion_structure_library" / "figures"
 
 
-def workflow_config(
+def make_plasma(
     state: dict[str, Any],
     *,
     ion_temperature_ev: float | None,
     bridge_model: str = "none",
-) -> PlasmaWorkflowConfig:
-    """Build the complete public Otter workflow for one thermodynamic state."""
+) -> otter.Plasma:
+    """Set the plasma state and ionic closure."""
     model = str(state.get("electronic_model", "qm"))
     model_override = {} if model == "qm" else {"electronic_model": model}
-    return PlasmaWorkflowConfig(
-        elements=[str(state["element"])],
-        temperature_ev=float(state["te_ev"]),
-        ion_temperature_ev=(
-            None if ion_temperature_ev is None else float(ion_temperature_ev)
-        ),
+    return otter.Plasma(
+        formula=str(state["element"]),
         rho_g_cc=float(state["rho_g_cc"]),
+        Te_ev=float(state["te_ev"]),
+        Ti_ev=None if ion_temperature_ev is None else float(ion_temperature_ev),
         **model_override,
         hnc_bridge_model=bridge_model,
         **((vmhnc_over_write if bridge_model != "none" else {}) | over_write),
@@ -255,12 +249,12 @@ def workflow_config(
 
 def add_wunsch_vmhnc(
     payload: dict[str, np.ndarray],
-    hnc_workflow: dict[str, Any],
-    vmhnc_workflow: dict[str, Any],
+    hnc_result: dict[str, Any],
+    vmhnc_result: dict[str, Any],
 ) -> None:
     """Store the second closure after checking that its potential is unchanged."""
-    _, hnc = strict_check(hnc_workflow)
-    _, vmhnc = strict_check(vmhnc_workflow)
+    _, hnc = strict_check(hnc_result)
+    _, vmhnc = strict_check(vmhnc_result)
     if str(hnc["hnc_bridge_model"]) != "none":
         raise RuntimeError("The ordinary-HNC Wünsch curve used a bridge.")
     if str(vmhnc["hnc_bridge_model"]) != "rosenfeld_ashcroft":
@@ -269,7 +263,9 @@ def add_wunsch_vmhnc(
         raise RuntimeError("Wünsch HNC and VMHNC did not reuse one potential.")
     r = np.asarray(vmhnc["r"], dtype=float)
     k = np.asarray(vmhnc["k"], dtype=float)
-    r_mask, k_mask = r <= vmhnc_workflow["configuration"]["state_r_max_bohr"], k <= vmhnc_workflow["configuration"]["state_k_max_bohr_inv"]
+    settings = vmhnc_result["configuration"]
+    r_mask = r <= settings["state_r_max_bohr"]
+    k_mask = k <= settings["state_k_max_bohr_inv"]
     payload.update(
         {
             "vmhnc_gii_r": np.asarray(vmhnc["gij_r"][0, 0])[r_mask],
@@ -292,44 +288,35 @@ def solve_group(
     """Solve one electronic state and reuse it when only Ti changes."""
     first = group[0]
     started = time.perf_counter()
-    electronic_only = solve_plasma_workflow(
-        workflow_config(first, ion_temperature_ev=None)
-    )
+    electronic_only = make_plasma(first, ion_temperature_ev=None).solve()
     electronic_elapsed = time.perf_counter() - started
-    electronic_kind = str(electronic_only["electronic"]["kind"])
-    electronic = electronic_only["electronic"]["species"][0]["result"]
+    electronic = electronic_only["electronic"]
 
     solved: dict[str, dict[str, np.ndarray]] = {}
     for state in group:
         ion_started = time.perf_counter()
-        workflow = continue_plasma_workflow_from_electronic_result(
-            workflow_config(
-                state,
-                ion_temperature_ev=float(state["ti_ev"]),
-            ),
-            electronic_kind=electronic_kind,
-            electronic_result=electronic,
-        )
+        result = make_plasma(
+            state,
+            ion_temperature_ev=float(state["ti_ev"]),
+        ).solve_from_electronic(electronic)
         elapsed = electronic_elapsed + time.perf_counter() - ion_started
         payload = pack_result(
-            workflow,
+            result,
             state,
             elapsed_s=elapsed,
         )
         if str(state["state_id"]).startswith("be_wunsch"):
-            vmhnc = continue_plasma_workflow_from_electronic_result(
-                workflow_config(
-                    state,
-                    ion_temperature_ev=float(state["ti_ev"]),
-                    bridge_model="rosenfeld_ashcroft",
-                ),
-                electronic_kind=electronic_kind,
-                electronic_result=electronic,
-            )
-            add_wunsch_vmhnc(payload, workflow, vmhnc)
+            vmhnc = make_plasma(
+                state,
+                ion_temperature_ev=float(state["ti_ev"]),
+                bridge_model="rosenfeld_ashcroft",
+            ).solve_from_electronic(electronic)
+            add_wunsch_vmhnc(payload, result, vmhnc)
             if RUN_WUNSCH_SAME_POTENTIAL_MD:
-                add_wunsch_md(payload, workflow, OUTPUT_DIR / "md_work" / state["state_id"],
-                              **MD_SETTINGS)
+                add_wunsch_md(
+                    payload, result, OUTPUT_DIR / "md_work" / state["state_id"],
+                    **MD_SETTINGS,
+                )
         solved[str(state["state_id"])] = payload
     return solved
 
@@ -581,26 +568,26 @@ def plot_results(states):
 
 
 def strict_check(
-    workflow: dict[str, Any]
+    result: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Reject unconverged electronic or HNC best-effort output."""
-    electronic, ion = validated_single_species(workflow)
+    electronic, ion = validated_single_species(result)
     validate_screening_charge(ion)
     return electronic, ion
 
 
 def pack_result(
-    workflow: dict[str, Any],
+    result: dict[str, Any],
     state: dict[str, Any],
     *,
     elapsed_s: float,
 ) -> dict[str, np.ndarray]:
     """Keep the portable arrays needed by this benchmark and downstream use."""
-    electronic, ion = strict_check(workflow)
+    electronic, ion = strict_check(result)
     r = np.asarray(ion["r"], dtype=float)
     k = np.asarray(ion["k"], dtype=float)
-    r_mask = r <= workflow["configuration"]["state_r_max_bohr"]
-    k_mask = k <= workflow["configuration"]["state_k_max_bohr_inv"]
+    r_mask = r <= result["configuration"]["state_r_max_bohr"]
+    k_mask = k <= result["configuration"]["state_k_max_bohr_inv"]
     return {
         "schema_version": np.asarray("otter_gallery_ion_library_v2"),
         "storage_profile": np.asarray("benchmark_analysis"),
@@ -624,9 +611,11 @@ def pack_result(
     }
 
 
-def add_wunsch_md(payload, workflow, output_dir, *, atoms, mpi_processes, k_max_angstrom_inv,
-                  timestep_omega_p_inv, min_timestep_fs, equilibration_omega_p_inv,
-                  production_omega_p_inv, **md_options):
+def add_wunsch_md(
+    payload, result, output_dir, *, atoms, mpi_processes, k_max_angstrom_inv,
+    timestep_omega_p_inv, min_timestep_fs, equilibration_omega_p_inv,
+    production_omega_p_inv, **md_options,
+):
     """Run the reusable single-/multi-species LAMMPS driver for Wünsch Be."""
     from otter.ionic.md import (
         MDConfig,
@@ -635,7 +624,7 @@ def add_wunsch_md(payload, workflow, output_dir, *, atoms, mpi_processes, k_max_
         run_otter_lammps_md,
     )
 
-    ion = dict(workflow["ion"])
+    ion = dict(result["ion"])
     mass_u = 9.0121831
     mass_ratio = (
         physical_constants["atomic mass constant"][0]
@@ -651,7 +640,7 @@ def add_wunsch_md(payload, workflow, output_dir, *, atoms, mpi_processes, k_max_
     )
     dt_omega = max(timestep_omega_p_inv, min_timestep_fs * 1e-3 / atomic_time_ps * omega_p)
     production_steps = round(production_omega_p_inv / dt_omega)
-    result = run_otter_lammps_md(
+    md_result = run_otter_lammps_md(
         MDConfig(
             output_dir=output_dir,
             species=(MDSpecies("Be", mass_u, atoms),),
@@ -671,12 +660,12 @@ def add_wunsch_md(payload, workflow, output_dir, *, atoms, mpi_processes, k_max_
         ),
         [PairPotential("Be", "Be", np.asarray(ion["r"]), np.asarray(ion["vii_r"]))],
     )
-    payload.update(result)
-    payload["md_gii_r"] = np.asarray(result["md_gij_r"])[:, 0]
-    payload["md_gii_block_sem"] = np.asarray(result["md_gij_block_sem"])[:, 0]
-    payload["md_sii_k"] = np.asarray(result["md_snn_k"])
-    payload["md_sii_frame_sem"] = np.asarray(result["md_snn_frame_sem"])
-    payload["md_sii_vectors_per_bin"] = np.asarray(result["md_vectors_per_k_bin"])
+    payload.update(md_result)
+    payload["md_gii_r"] = np.asarray(md_result["md_gij_r"])[:, 0]
+    payload["md_gii_block_sem"] = np.asarray(md_result["md_gij_block_sem"])[:, 0]
+    payload["md_sii_k"] = np.asarray(md_result["md_snn_k"])
+    payload["md_sii_frame_sem"] = np.asarray(md_result["md_snn_frame_sem"])
+    payload["md_sii_vectors_per_bin"] = np.asarray(md_result["md_vectors_per_k_bin"])
     for key in (
         "md_gij_r",
         "md_gij_block_sem",

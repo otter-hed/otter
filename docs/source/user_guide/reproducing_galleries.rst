@@ -10,27 +10,28 @@ matching version of Otter (see :doc:`../installing`). For example::
 
    python plot_al_full_workflow.py
 
-Each script calculates fresh results. Otter supplies the benchmark reference
-tables and their source manifests. The example runners live in ``examples/runners/`` and the benchmark runners in
-``benchmarks/runners/gallery/``. Figures and numerical results are written
-under ``benchmarks/outputs/`` in the working directory.
+Each script calculates fresh results under ``benchmarks/outputs/``.
+Otter supplies the reference tables and their source manifests.
+The scripts live in ``examples/runners/`` and ``benchmarks/runners/gallery/``.
 
-Set the element or composition in the **User input** block. Use ``RHO_G_CC``
-for a single density (g/cm³) and ``RHO_VALUES_G_CC`` for a density scan.
-Use ``TE_EV`` for one electron temperature and ``TI_EV`` for one ion
-temperature. Ionic-structure calculations need both. Temperature scans
-use ``TE_VALUES_EV`` and, when needed, ``TI_VALUES_EV``.
-The temperature lists are paired in order. At thermal equilibrium, set
-``TI_VALUES_EV = TE_VALUES_EV``. Benchmarks specified in kilokelvin use
-``TE_VALUES_KK`` and ``TI_VALUES_KK``.
+In the **User input** block, use ``ELEMENT`` for one element or ``FORMULA``
+for a mixture such as ``"CH1.36"``. The script passes these values by keyword
+to :class:`otter.Plasma` and calls :meth:`~otter.Plasma.solve`.
+See :doc:`../quickstart` for an example.
+
+Use ``RHO_G_CC`` for a single density (g/cm³) or ``RHO_VALUES_G_CC`` for a
+scan. Set ``TE_EV`` for electrons and ``TI_EV`` for ions. Temperature scans
+pair ``TE_VALUES_EV`` and ``TI_VALUES_EV`` in order. At equilibrium, set
+``TI_VALUES_EV = TE_VALUES_EV``. Kilokelvin scans use ``TE_VALUES_KK``
+and ``TI_VALUES_KK``.
 
 LAMMPS benchmarks group their trajectory settings in ``MD_SETTINGS``
 (atom count, timestep, run length and MPI allocation).
 
-Use ``over_write`` to change solver defaults. For example, an electronic-only
-runner accepts ``{"cont_e_tol": 0.001}``. In a plasma workflow, use
-``{"aa_overrides": {"cont_e_tol": 0.001}}``. Model-specific settings are
-labelled in the input block.
+For :class:`otter.Plasma`, put average-atom settings in
+``over_write["aa_overrides"]``. Scripts that call
+:class:`otter.electronic.FullExternalConfig` directly take those settings
+in ``over_write`` itself, for example ``{"cont_e_tol": 0.001}``.
 
 The :doc:`carbon density-scan example </gen_examples/plot_carbon_ionization_levels>`
 plots the 100 eV electronic results. The :doc:`carbon resonance benchmark </benchmarks/gen_benchmarks/plot_carbon_resonance_dos>`
@@ -56,17 +57,16 @@ contains both formats. Run either one from a writable directory.
 Batch recalculation
 -------------------
 
-The batch tool runs the maintained dataset producers:
+List the available calculations or run a single example by name.
 
 .. code-block:: bash
 
    poetry run python tools/recompute_all_data.py --list
    poetry run python tools/recompute_all_data.py --only al_full_workflow
 
-Omit ``--only`` to run all listed datasets. Results go to
-``benchmarks/outputs``; existing baselines are retained. This batch excludes
-MD by default. Run the page's gallery script to calculate and plot a full
-comparison, including MD where required.
+Omit ``--only`` to run all listed calculations. Results go to
+``benchmarks/outputs/``. The batch command skips MD by default.
+Run the script on the example page to include MD and plot the comparison.
 
 MD and other optional dependencies
 -----------------------------------
@@ -80,8 +80,8 @@ available machine resources before starting it.
 Recorded website results
 --------------------------
 
-HTML contains reviewed figures, tables and recorded terminal output. Running
-a script produces local numerical results; it does not automatically replace
-the website's accepted results. Sphinx builds do not run AA or MD.
-Historical MD overlays are labelled as such; fresh calculations with the
-current electronic potential need not reproduce those old MD curves exactly.
+The figures, tables and terminal output on each page come from recorded
+calculations. Building the documentation does not run AA or MD.
+Downloaded scripts calculate new results on your machine. Where a figure
+identifies MD curves computed with earlier pair potentials, your curves
+may differ if you use the current potentials.

@@ -7,7 +7,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+import otter
 from otter.io import save_npz_atomic
 from otter.plotting import grid_figsize, save_figure, style_context
 
@@ -37,16 +37,21 @@ OUTPUT_DIR = (
 FIGURE_DIR = Path.cwd() / "benchmarks" / "outputs" / "al_qm_tf" / "figures"
 
 
-def solve_model(temperature_ev: float, model: str, *, ion_temperature_ev=None) -> dict[str, object]:
+def solve_model(
+    temperature_ev: float, model: str, *, ion_temperature_ev=None
+) -> dict[str, object]:
     """Run AA -> external pseudoatom -> QOZ/HNC for one electronic model."""
-    config = PlasmaWorkflowConfig(
-        elements=[ELEMENT], rho_g_cc=RHO_G_CC, temperature_ev=temperature_ev,
-        ion_temperature_ev=temperature_ev if ion_temperature_ev is None else ion_temperature_ev,
-        electronic_model=model, **over_write,
+    plasma = otter.Plasma(
+        formula=ELEMENT,
+        rho_g_cc=RHO_G_CC,
+        Te_ev=temperature_ev,
+        Ti_ev=temperature_ev if ion_temperature_ev is None else ion_temperature_ev,
+        electronic_model=model,
+        **over_write,
     )
-    workflow = solve_plasma_workflow(config)
-    electronic = workflow["electronic"]["species"][0]["result"]
-    ion = workflow["ion"]
+    result = plasma.solve()
+    electronic = result["electronic"]["species"][0]["result"]
+    ion = result["ion"]
     ext_status = dict(electronic.get("ext_status", {}))
     if electronic.get("stage2_converged") is not True:
         raise RuntimeError(f"{model}: full average atom did not converge.")
@@ -54,7 +59,7 @@ def solve_model(temperature_ev: float, model: str, *, ion_temperature_ev=None) -
         raise RuntimeError(f"{model}: external average atom did not converge.")
     if ion.get("hnc_converged") is not True:
         raise RuntimeError(f"{model}: HNC did not reach a physical root.")
-    return workflow
+    return result
 
 
 def solve_all_states() -> list[dict[str, np.ndarray]]:

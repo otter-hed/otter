@@ -43,10 +43,11 @@ def draw_archive(page, name):
         raise ValueError(f"Unreviewed archive in {directory}.")
 
     if name == "al_is_sc_comparison":
+        from otter import Plasma
         from benchmarks.runners.plot_al_is_sc_comparison import load_state
         state = load_state()
         page.validate_state(state, models=page.MODELS, structures=page.STRUCTURES,
-                            hnc_tol=page.over_write.get("hnc_tol", page.PlasmaWorkflowConfig.hnc_tol))
+                            hnc_tol=page.over_write.get("hnc_tol", Plasma.hnc_tol))
         page.plot_results(state)
         return
     if name == "doppner_2023_be_ionization":
@@ -263,7 +264,9 @@ def main():
             checks[directory / "results.rst"] = previous["results_sha256"]
             checks.update({directory / name: value for name, value in
                            previous["figures"].items()})
-            if any(digest(path) != value for path, value in checks.items()):
+            if any(
+                not p.is_file() or digest(p) != value for p, value in checks.items()
+            ):
                 raise ValueError(f"Refresh the recorded calculation for {relative}")
             continue
         if tables := previous.get("displayed_table_archive"):

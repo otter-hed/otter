@@ -9,7 +9,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+import otter
 from otter.data import REFERENCE_DATA
 from otter.io import save_npz_atomic
 from otter.ionic.validation import validated_single_species
@@ -52,21 +52,24 @@ STATES = tuple(
 
 def solve_state(state):
     started = time.perf_counter()
-    config = PlasmaWorkflowConfig(
-        elements=[state["element"]], temperature_ev=state["te_ev"], ion_temperature_ev=state["ti_ev"],
-        rho_g_cc=state["rho_g_cc"], **over_write,
+    plasma = otter.Plasma(
+        formula=state["element"],
+        rho_g_cc=state["rho_g_cc"],
+        Te_ev=state["te_ev"],
+        Ti_ev=state["ti_ev"],
+        **over_write,
     )
-    workflow = solve_plasma_workflow(config)
+    result = plasma.solve()
     elapsed_s = time.perf_counter() - started
-    return workflow, elapsed_s
+    return result, elapsed_s
 
 
 def solve_all_states():
     states = {}
     for state in STATES:
-        workflow, _ = solve_state(state)
-        _, ion = validated_single_species(workflow)
-        inside = ion["k"] <= workflow["configuration"]["state_k_max_bohr_inv"]
+        result, _ = solve_state(state)
+        _, ion = validated_single_species(result)
+        inside = ion["k"] <= result["configuration"]["state_k_max_bohr_inv"]
         key = state["state_id"]
         curves = {**state, "k_bohr_inv": ion["k"][inside], "sii_k": ion["sij_k"][0, 0, inside],
                   "hnc_output_residual": ion["hnc_output_residual"]}

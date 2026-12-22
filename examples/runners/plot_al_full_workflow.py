@@ -6,11 +6,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.ticker import MaxNLocator
 
-from otter import (
-    PlasmaWorkflowConfig,
-    rayleigh_weight,
-    solve_plasma_workflow,
-)
+import otter
+from otter import rayleigh_weight
 from otter.io import build_state_arrays, save_npz_atomic
 from otter.plotting import grid_figsize, save_figure, style_context
 
@@ -26,21 +23,20 @@ over_write = {}
 
 
 def main(*, export_slide_figures=False, **overrides) -> None:
-    overrides = over_write | overrides
-    config = PlasmaWorkflowConfig(
-        elements=[ELEMENT],
-        temperature_ev=TE_EV,
-        ion_temperature_ev=TI_EV,
+    plasma = otter.Plasma(
+        formula=ELEMENT,
         rho_g_cc=RHO_G_CC,
-        **overrides,
+        Te_ev=TE_EV,
+        Ti_ev=TI_EV,
+        **(over_write | overrides),
     )
-    workflow = solve_plasma_workflow(config)
-    symbol = workflow["species_symbols"][0]
+    result = plasma.solve()
+    symbol = result["species_symbols"][0]
     state_path = OUTPUT_DIR / f"{symbol}_orbitals_state.npz"
-    state = build_state_arrays(workflow)
+    state = build_state_arrays(result)
     save_npz_atomic(state_path, state)
 
-    plot_results(state, config, symbol, export_slide_figures=export_slide_figures)
+    plot_results(state, plasma, symbol, export_slide_figures=export_slide_figures)
     print(f"Results: {OUTPUT_DIR.relative_to(Path.cwd())}/")
     plt.show()
 
@@ -50,10 +46,10 @@ FIGURE_DIR = OUTPUT_DIR / "figures"
 ORBITAL_LETTERS = "spdfghiklm"
 
 
-def plot_results(state, config, symbol, *, export_slide_figures=False):
+def plot_results(state, plasma, symbol, *, export_slide_figures=False):
     electronic_title = (
-        rf"{symbol}, $\rho={config.rho_g_cc:g}$ g cm$^{{-3}}$, "
-        rf"$T_e={config.temperature_ev:g}$ eV, "
+        rf"{symbol}, $\rho={plasma.rho_g_cc:g}$ g cm$^{{-3}}$, "
+        rf"$T_e={plasma.Te_ev:g}$ eV, "
         rf"$\mu={state['mu_ha'][0]:.5f}$ Ha"
     )
     fig_orbitals = plot_bound_orbitals(state, title=electronic_title)
@@ -267,9 +263,9 @@ def plot_results(state, config, symbol, *, export_slide_figures=False):
 
         ionic_title = (
             rf"{symbol} pseudoatom/QOZ/HNC, "
-            rf"$\rho={config.rho_g_cc:g}$ g cm$^{{-3}}$, "
-            rf"$T_e={config.temperature_ev:g}$ eV, "
-            rf"$T_i={config.ion_temperature_ev:g}$ eV"
+            rf"$\rho={plasma.rho_g_cc:g}$ g cm$^{{-3}}$, "
+            rf"$T_e={plasma.Te_ev:g}$ eV, "
+            rf"$T_i={plasma.Ti_ev:g}$ eV"
         )
         fig_pipeline.suptitle(ionic_title)
         fig_ionic.suptitle(ionic_title)
@@ -287,9 +283,9 @@ def plot_results(state, config, symbol, *, export_slide_figures=False):
 
         if export_slide_figures:
             slide_title = (
-                rf"{symbol}, $\rho={config.rho_g_cc:g}$ g cm$^{{-3}}$, "
-                rf"$T_e={config.temperature_ev:g}$ eV, "
-                rf"$T_i={config.ion_temperature_ev:g}$ eV"
+                rf"{symbol}, $\rho={plasma.rho_g_cc:g}$ g cm$^{{-3}}$, "
+                rf"$T_e={plasma.Te_ev:g}$ eV, "
+                rf"$T_i={plasma.Ti_ev:g}$ eV"
             )
 
             fig_density, ax_density_slide = plt.subplots(figsize=grid_figsize(1, 1))

@@ -69,7 +69,7 @@ def pack_result(
     vmhnc_elapsed_s: float,
     *,
     run_same_potential_md,
-    workflow_config,
+    make_plasma,
 ) -> dict[str, np.ndarray]:
     """Store paired HNC/VMHNC closures from one IS electronic result."""
     hnc = _pack_structure_result(hnc_workflow)
@@ -126,7 +126,7 @@ def pack_result(
         "archive_schema_version": "otter_johnson_2025_al_v3",
         "configuration": dict(hnc_workflow["configuration"]),
         "citation_keys": list(
-            workflow_config(state, bridge_model="vmhnc").citation_keys
+            make_plasma(state, bridge_model="vmhnc").citation_keys
         )
         + (["ThompsonEtAl2022"] if run_same_potential_md else []),
         "closures": ["HNC", "Rosenfeld--Ashcroft VMHNC"],
@@ -177,12 +177,14 @@ def producer_info() -> dict[str, Any]:
 
 
 def refresh_archive_metadata(
-    payload: dict[str, np.ndarray], *, workflow_config
+    payload: dict[str, np.ndarray], *, make_plasma
 ) -> None:
     """Bring a completed closure/MD payload onto the compact archive schema."""
     metadata = json.loads(str(payload["metadata_json"].item()))
     metadata["schema_version"] = "otter_compact_archive_metadata_v1"
-    resolved = workflow_config({"te_ev": float(payload["te_ev"])}, bridge_model="rosenfeld_ashcroft")
+    resolved = make_plasma(
+        {"te_ev": float(payload["te_ev"])}, bridge_model="rosenfeld_ashcroft"
+    )
     metadata["analysis_configuration"] = {
         "structure_model": "IS",
         "lfc_model": str(resolved.qoz_response_lfc_model),
@@ -224,7 +226,7 @@ def save_candidates(
     run_same_potential_md,
     state_definitions,
     md_settings,
-    workflow_config,
+    make_plasma,
 ) -> None:
     """Write candidates and a manifest with real file hashes."""
     CANDIDATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -259,7 +261,7 @@ def save_candidates(
         filename = f"{state_id}.npz"
         path = CANDIDATE_DIR / filename
         refresh_archive_metadata(
-            payload, workflow_config=workflow_config
+            payload, make_plasma=make_plasma
         )
         np.savez_compressed(path, **payload)
         record = {
@@ -277,7 +279,7 @@ def save_candidates(
         records.append(record)
         print(f"[candidate] {path}")
 
-    config = workflow_config(state_definitions[0], bridge_model="rosenfeld_ashcroft")
+    config = make_plasma(state_definitions[0], bridge_model="rosenfeld_ashcroft")
     candidate_manifest = {
         "schema_version": "otter_candidate_manifest_v1",
         "benchmark_id": BENCHMARK_ID,
@@ -346,12 +348,13 @@ def main():
     for key, (hnc, vmhnc) in solved.items():
         states[key] = pack_result(
             hnc, vmhnc, by_id[key], hnc["runtime_s"], vmhnc["runtime_s"],
-            run_same_potential_md=gallery.RUN_SAME_POTENTIAL_MD, workflow_config=gallery.workflow_config,
+            run_same_potential_md=gallery.RUN_SAME_POTENTIAL_MD,
+            make_plasma=gallery.make_plasma,
         )
         states[key].update(md.get(key, {}))
     save_candidates(states, failures, run_same_potential_md=gallery.RUN_SAME_POTENTIAL_MD,
                     state_definitions=gallery.STATES, md_settings=gallery.MD_SETTINGS,
-                    workflow_config=gallery.workflow_config)
+                    make_plasma=gallery.make_plasma)
 
 
 if __name__ == "__main__":

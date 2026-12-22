@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from otter import PlasmaWorkflowConfig
+from otter import Plasma
 
 
 @pytest.mark.parametrize("with_dos", [False, True])
@@ -38,7 +38,7 @@ def test_single_species_plots_keep_coordinates_and_defaults(monkeypatch, tmp_pat
         calls.append(config)
         return {"electronic": {"species": [{"result": electronic}]}, "ion": ion}
 
-    monkeypatch.setattr("otter.workflows.solve_plasma_workflow", solve)
+    monkeypatch.setattr(Plasma, "solve", solve)
     monkeypatch.setattr(example, "SAVE_NPZ", False)
     monkeypatch.setattr(example, "SAVE_FIGURES", with_dos)
     monkeypatch.setattr(example, "FIGURE_STEM", tmp_path / "workflow")
@@ -47,8 +47,8 @@ def test_single_species_plots_keep_coordinates_and_defaults(monkeypatch, tmp_pat
     try:
         example.main()
         assert len(calls) == 1
-        assert asdict(calls[0]) == asdict(PlasmaWorkflowConfig(
-            formula="Al", rho_g_cc=8.1, temperature_ev=15., ion_temperature_ev=15.,
+        assert asdict(calls[0]) == asdict(Plasma(
+            formula="Al", rho_g_cc=8.1, Te_ev=15., Ti_ev=15.,
             save_state_path=example.OUTPUT_DIR / "al_rho8p1_T15_state.npz"))
         figures = [plt.figure(number) for number in plt.get_fignums()]
         fig = figures[0]

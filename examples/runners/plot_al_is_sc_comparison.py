@@ -10,9 +10,9 @@ from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
 
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+import otter
 from otter.electronic.orbitals import finite_bound_levels as _finite_bound_levels
-from otter.experimental import SCFeedbackConfig, solve_sc_feedback_workflow
+from otter.experimental import SCFeedbackConfig, solve_sc_feedback
 from otter.numerics.constants import HA_TO_EV
 from otter.plotting import (
     MODEL_STYLES,
@@ -41,12 +41,15 @@ over_write = {
 
 
 def main() -> None:
-    config = PlasmaWorkflowConfig(
-        elements=[ELEMENT], rho_g_cc=RHO_G_CC, temperature_ev=TE_EV,
-        ion_temperature_ev=TI_EV, **over_write,
+    plasma = otter.Plasma(
+        formula=ELEMENT,
+        rho_g_cc=RHO_G_CC,
+        Te_ev=TE_EV,
+        Ti_ev=TI_EV,
+        **over_write,
     )
-    state = recompute_state(config)
-    validate_state(state, models=MODELS, structures=STRUCTURES, hnc_tol=config.hnc_tol)
+    state = recompute_state(plasma)
+    validate_state(state, models=MODELS, structures=STRUCTURES, hnc_tol=plasma.hnc_tol)
     plot_results(state)
 
 
@@ -66,24 +69,24 @@ CANDIDATE_PATH = (
 FIGURE_DIR = OUTPUT_DIR / "figures"
 
 
-def _solve_model(config: PlasmaWorkflowConfig) -> dict[str, Any]:
+def _solve_model(plasma: otter.Plasma) -> dict[str, Any]:
     """Calculate one IS result and continue it to experimental SC."""
     started = time.perf_counter()
-    is_workflow = solve_plasma_workflow(config)
+    is_result = plasma.solve()
     is_elapsed_s = time.perf_counter() - started
 
     started = time.perf_counter()
-    sc_workflow = solve_sc_feedback_workflow(
-        config,
-        is_workflow,
+    sc_result = solve_sc_feedback(
+        plasma,
+        is_result,
         feedback_cfg=SC_CONTROLS,
     )
     sc_extension_elapsed_s = time.perf_counter() - started
-    feedback = dict(sc_workflow["sc_feedback"])
+    feedback = dict(sc_result["sc_feedback"])
     history = list(feedback["history"])
     return {
-        "is": _extract_path(is_workflow),
-        "sc": _extract_path(sc_workflow),
+        "is": _extract_path(is_result),
+        "sc": _extract_path(sc_result),
         "is_elapsed_s": float(is_elapsed_s),
         "sc_extension_elapsed_s": float(sc_extension_elapsed_s),
         "sc_total_elapsed_s": float(is_elapsed_s + sc_extension_elapsed_s),
@@ -111,9 +114,11 @@ def _solve_model(config: PlasmaWorkflowConfig) -> dict[str, Any]:
     }
 
 
-def recompute_state(config) -> dict[str, np.ndarray]:
-    """Run the public Otter API and stage a fresh local candidate."""
-    solved = {model: _solve_model(replace(config, electronic_model=model)) for model in MODELS}
+def recompute_state(plasma) -> dict[str, np.ndarray]:
+    """Calculate and save the ion-sphere and self-consistent results for aluminium."""
+    solved = {
+        model: _solve_model(replace(plasma, electronic_model=model)) for model in MODELS
+    }
     state = _pack_state(
         solved,
         element=ELEMENT,
@@ -472,15 +477,15 @@ def plot_results(state):
 
 
 def _extract_path(
-    workflow: dict[str, Any]
+    result: dict[str, Any]
 ) -> dict[str, Any]:
     """Extract the quantities retained by this example."""
-    electronic = workflow["electronic"]["species"][0]["result"]
-    ion = dict(workflow["ion"])
+    electronic = result["electronic"]["species"][0]["result"]
+    ion = dict(result["ion"])
     r = np.asarray(ion["r"], dtype=float)
     k = np.asarray(ion["k"], dtype=float)
-    r_mask = r <= workflow["configuration"]["state_r_max_bohr"]
-    k_mask = k <= workflow["configuration"]["state_k_max_bohr_inv"]
+    r_mask = r <= result["configuration"]["state_r_max_bohr"]
+    k_mask = k <= result["configuration"]["state_k_max_bohr_inv"]
     return {
         "r": r[r_mask],
         "k": k[k_mask],
@@ -515,7 +520,7 @@ def _pack_state(
     te_ev,
     ti_ev,
 ) -> dict[str, np.ndarray]:
-    """Pack recomputed results in the reviewed, pickle-free schema."""
+    """Collect the results in arrays that NumPy can load without pickle."""
     r = np.asarray(by_model["qm"]["is"]["r"], dtype=float)
     k = np.asarray(by_model["qm"]["is"]["k"], dtype=float)
     gii = np.empty((len(models), len(structures), r.size), dtype=float)

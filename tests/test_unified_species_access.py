@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import otter.workflows as wf
+import otter.plasma as wf
 
 
 def _electronic_payload(symbols):
@@ -74,11 +74,11 @@ def test_solve_exposes_same_species_access(monkeypatch, symbols, model, run_mode
                         solve if kind == "single_species" else wrong_solver)
     monkeypatch.setattr(wf, "solve_mixture_full_then_ext",
                         solve if kind == "mixture" else wrong_solver)
-    result = wf.solve_plasma_workflow(wf.PlasmaWorkflowConfig(
+    result = wf.Plasma(
         elements=symbols, counts=list(range(1, len(symbols) + 1)),
-        temperature_ev=10.0, rho_g_cc=1.3, electronic_model=model,
+        Te_ev=10.0, rho_g_cc=1.3, electronic_model=model,
         run_mode=run_mode, show_progress=False, save_state_npz=False,
-    ))
+    ).solve()
     assert len(calls) == 1
     assert result["electronic"]["kind"] == kind
     assert result["ion"] is None
@@ -122,14 +122,13 @@ def test_continuation_view_uses_final_payload(monkeypatch, symbols, with_ions):
 
     monkeypatch.setattr(wf, "_one_component_ion_structure", ionic)
     monkeypatch.setattr(wf, "_multicomponent_ion_structure", ionic)
-    cfg = wf.PlasmaWorkflowConfig(
+    cfg = wf.Plasma(
         elements=symbols, counts=list(range(1, len(symbols) + 1)),
-        temperature_ev=10.0, rho_g_cc=1.3,
-        ion_temperature_ev=10.0 if with_ions else None, save_state_npz=False,
+        Te_ev=10.0, rho_g_cc=1.3,
+        Ti_ev=10.0 if with_ions else None, save_state_npz=False,
     )
     for _ in range(3):
-        result = wf.continue_plasma_workflow_from_electronic_result(
-            cfg, electronic_kind=kind, electronic_result=payload)
+        result = cfg.solve_from_electronic({"kind": kind, "result": payload})
         _assert_view(result)
         if with_ions:
             assert result["ion"]["sij_k"] is ion["sij_k"]
@@ -184,11 +183,11 @@ def test_multicomponent_ionic_response_and_pair_axes(monkeypatch, symbols):
 
     monkeypatch.setattr(wf, "build_effective_vij_from_nscr", build)
     monkeypatch.setattr(wf, "hnc_solver_multicomponent_continuation", hnc)
-    result = wf.solve_plasma_workflow(wf.PlasmaWorkflowConfig(
+    result = wf.Plasma(
         elements=symbols, counts=list(range(1, n_species + 1)),
-        temperature_ev=10.0, rho_g_cc=1.3, ion_temperature_ev=10.0,
+        Te_ev=10.0, rho_g_cc=1.3, Ti_ev=10.0,
         qoz_linear_n_points=64, show_progress=False, save_state_npz=False,
-    ))
+    ).solve()
     ion = result["ion"]
     _assert_view(result)
     assert ion["species"] == symbols

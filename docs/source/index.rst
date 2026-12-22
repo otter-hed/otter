@@ -18,7 +18,7 @@ Where to begin
 --------------
 
 * :doc:`installing` describes the locked source installation.
-* :doc:`quickstart` introduces the unified plasma workflow.
+* :doc:`quickstart` shows how to set up :class:`otter.Plasma` and call ``solve()``.
 * :doc:`user_guide/index` explains portable state files and analysis workflows.
 * :doc:`benchmarks/index` records reproducible comparisons with published data.
 * :doc:`api/index` documents the stable public Python interface.

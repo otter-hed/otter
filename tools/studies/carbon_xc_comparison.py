@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from dataclasses import replace
 import json
 from pathlib import Path
 import time
@@ -51,14 +52,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
 
-from otter import (
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-)
-from otter.workflows import (
-    _solve_electronic_structure,
-    resolve_plasma_composition,
-)
+import otter
 from otter.electronic.xc import (
     LIBXC_CITATION_GUIDANCE_URL,
     xc_potential,
@@ -632,13 +626,12 @@ def build_config(
     show_progress: bool,
     gga_core_mode: str,
     gga_core_zr: float,
-) -> PlasmaWorkflowConfig:
-    return PlasmaWorkflowConfig(
-        elements=["C"],
-        counts=[1],
-        temperature_ev=temperature,
-        ion_temperature_ev=temperature,
+) -> otter.Plasma:
+    return otter.Plasma(
+        formula="C",
         rho_g_cc=rho,
+        Te_ev=temperature,
+        Ti_ev=temperature,
         xc_model=xc_model,
         gga_core_mode=gga_core_mode,
         gga_core_zr=gga_core_zr,
@@ -675,7 +668,7 @@ def parse_args() -> argparse.Namespace:
         "--xc-models",
         nargs="+",
         default=list(DEFAULT_XC_MODELS),
-        help="XC names accepted by PlasmaWorkflowConfig.",
+        help="XC names accepted by otter.Plasma.",
     )
     parser.add_argument(
         "--output-dir", type=Path, default=Path("outputs/carbon_xc_comparison")
@@ -719,36 +712,14 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _solve_case(config: PlasmaWorkflowConfig) -> tuple[dict[str, Any], str]:
-    """Solve electronic structure, then retain it if ion HNC fails."""
-    symbols, counts = resolve_plasma_composition(
-        formula=None,
-        elements=["C"],
-        counts=[1],
-        number_fraction=None,
-    )
-    electronic_kind, electronic_result = _solve_electronic_structure(
-        config,
-        symbols=symbols,
-        counts=counts,
-    )
+def _solve_case(plasma: otter.Plasma) -> tuple[dict[str, Any], str]:
+    """Retain the electronic state if the ion calculation fails."""
+    electronic = replace(plasma, Ti_ev=None).solve()["electronic"]
     try:
-        workflow = continue_plasma_workflow_from_electronic_result(
-            config,
-            electronic_kind=electronic_kind,
-            electronic_result=electronic_result,
-        )
+        return plasma.solve_from_electronic(electronic), ""
     except Exception as exc:
-        message = f"{type(exc).__name__}: {exc}"
-        workflow = {
-            "electronic": {
-                "kind": electronic_kind,
-                "result": electronic_result,
-            },
-            "ion": None,
-        }
-        return workflow, message
-    return workflow, ""
+        state = {"kind": electronic["kind"], "result": electronic["result"]}
+        return {"electronic": state, "ion": None}, f"{type(exc).__name__}: {exc}"
 
 
 def main() -> None:

@@ -40,7 +40,8 @@ if str(SRC) not in sys.path:
 from otter.io.files import sha256_file as _sha256
 from otter.ionic.validation import validated_mixture
 from otter.electronic.full_external import FullExternalConfig
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow  # noqa: E402
+import otter  # noqa: E402
+from otter import parse_formula_composition  # noqa: E402
 from otter.numerics.constants import KELVIN_TO_EV  # noqa: E402
 
 
@@ -54,7 +55,8 @@ MU_E_TOL_HA = 1.0e-4
 HNC_CLOSURE_TRANSFORM_TOL = 1.0e-4
 R_RETAIN_MAX_BOHR = 20.0
 
-COUNTS = (1.0, 1.36)
+FORMULA = "CH1.36"
+ELEMENTS, COUNTS = parse_formula_composition(FORMULA)
 SCHEMA = "otter_starrett_mixtures_fig3_candidate_v1"
 BENCHMARK_ID = "starrett_et_al_2014_mixtures_fig3_ch1p36"
 OUTPUT_DIR = (
@@ -121,14 +123,13 @@ def _producer_metadata() -> dict[str, Any]:
     }
 
 
-def configuration(state: State) -> PlasmaWorkflowConfig:
-    """Build the strict public Otter workflow for one Figure 3 state."""
-    return PlasmaWorkflowConfig(
-        elements=["C", "H"],
-        counts=list(COUNTS),
-        temperature_ev=state.temperature_ev,
-        ion_temperature_ev=state.temperature_ev,
+def configuration(state: State) -> otter.Plasma:
+    """Set the CH1.36 conditions for one Figure 3 state."""
+    return otter.Plasma(
+        formula=FORMULA,
         rho_g_cc=state.rho_g_cc,
+        Te_ev=state.temperature_ev,
+        Ti_ev=state.temperature_ev,
     )
 
 
@@ -142,7 +143,7 @@ def signature(state: State) -> dict[str, Any]:
             "temperature_kk": state.temperature_kk,
             "temperature_ev": state.temperature_ev,
         },
-        "composition": {"elements": ["C", "H"], "counts": list(COUNTS)},
+        "composition": {"elements": ELEMENTS, "counts": list(COUNTS)},
         "structure_model": "IS",
         "electronic_model": "qm",
         "aa_overrides": dict(resolved.aa_overrides),
@@ -277,9 +278,9 @@ def _solve_one(
     producer: dict[str, Any],
 ) -> tuple[State, dict[str, np.ndarray]]:
     started = time.perf_counter()
-    workflow = solve_plasma_workflow(configuration(state))
+    result = configuration(state).solve()
     payload = pack_workflow(
-        workflow,
+        result,
         state,
         elapsed_s=time.perf_counter() - started,
         producer=producer,

@@ -8,7 +8,7 @@ import json
 import os
 import threading
 import time
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -18,13 +18,8 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from scipy.constants import physical_constants
 
-from otter import (
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-    parse_formula_composition,
-    prepare_multicomponent_ion_structure_from_electronic_result,
-    solve_plasma_workflow,
-)
+import otter
+from otter import parse_formula_composition
 from otter.data import atomic_weight
 from otter.io import save_npz_atomic
 from otter.ionic import md
@@ -493,32 +488,30 @@ REQUIRE_ALL_CASES = True
 BRIDGE_STATUS = "not_implemented_for_multicomponent_ch2"
 
 
-def workflow_config(te_ev: float, ti_ev: float | None, **over_write) -> PlasmaWorkflowConfig:
-    """Use production defaults; Ti=None selects the electronic-only workflow."""
-    return PlasmaWorkflowConfig(
-        elements=list(ELEMENTS),
-        counts=list(COUNTS),
-        temperature_ev=float(te_ev),
-        ion_temperature_ev=None if ti_ev is None else float(ti_ev),
+def make_plasma(te_ev: float, ti_ev: float | None, **over_write) -> otter.Plasma:
+    """Omit the ion temperature for the electronic calculation."""
+    return otter.Plasma(
+        formula=FORMULA,
         rho_g_cc=RHO_G_CC,
+        Te_ev=float(te_ev),
+        Ti_ev=None if ti_ev is None else float(ti_ev),
         **({"show_progress": False} | over_write),
     )
 
 
-def calculate_electronic(te_ev: float, **over_write) -> tuple[str, dict[str, Any]]:
+def calculate_electronic(te_ev: float, **over_write) -> dict[str, Any]:
     """Calculate the full and external electronic states at a common chemical potential."""
     print(f"\nTe = {te_ev:g} eV: full and external average atoms at a common chemical potential", flush=True)
-    cfg = workflow_config(te_ev, None, **({"show_progress": True} | over_write))
-    workflow = solve_plasma_workflow(cfg)
-    kind = workflow["electronic"]["kind"]
-    result = workflow["electronic"]["result"]
-    if not result["meta"]["final_electronic_eligible"]:
+    plasma = make_plasma(te_ev, None, **({"show_progress": True} | over_write))
+    result = plasma.solve()
+    electronic = result["electronic"]
+    if not electronic["result"]["meta"]["final_electronic_eligible"]:
         raise RuntimeError("The mixture electronic solution did not satisfy the QOZ input criteria")
     _atomic_json(CASE_DIR / f"electronic_Te{te_ev:g}.json", {
-        "configuration": asdict(cfg), "runtime_s": workflow["runtime_s"],
+        "configuration": result["configuration"], "runtime_s": result["runtime_s"],
         "final_electronic_eligible": True,
     })
-    return kind, result
+    return electronic
 
 
 def plasma_clock(prepared: Any, timestep_fs: float) -> tuple[float, float, float]:
@@ -829,7 +822,7 @@ def calculate_cases(settings, **over_write) -> None:
 
     for te_ev in selected:
         try:
-            electronic_kind, electronic_result = calculate_electronic(te_ev, **over_write)
+            electronic = calculate_electronic(te_ev, **over_write)
         except Exception as exc:
             print(f"    Electronic FAILED: {type(exc).__name__}: {exc}", flush=True)
             for alpha in TI_OVER_TE:
@@ -840,11 +833,7 @@ def calculate_cases(settings, **over_write) -> None:
             _write_summary(records, selected)
             continue
         prep_started = time.perf_counter()
-        prepared = prepare_multicomponent_ion_structure_from_electronic_result(
-            workflow_config(te_ev, None, **over_write),
-            electronic_kind=electronic_kind,
-            electronic_result=electronic_result,
-        )
+        prepared = make_plasma(te_ev, None, **over_write).prepare_qoz(electronic)
         preparation_s = time.perf_counter() - prep_started
         print(f"\nTe={te_ev:g} eV: shared QOZ prepared in {preparation_s:.2f} s")
 
@@ -881,14 +870,10 @@ def calculate_cases(settings, **over_write) -> None:
             ion: dict[str, Any] | None = None
             try:
                 hnc_started = time.perf_counter()
-                workflow = continue_plasma_workflow_from_electronic_result(
-                    workflow_config(te_ev, ti_ev, **over_write),
-                    electronic_kind=electronic_kind,
-                    electronic_result=electronic_result,
-                    multicomponent_preparation=prepared,
-                )
+                plasma = make_plasma(te_ev, ti_ev, **over_write)
+                result = plasma.solve_from_electronic(electronic, preparation=prepared)
                 hnc_elapsed = time.perf_counter() - hnc_started
-                ion = dict(workflow["ion"])
+                ion = dict(result["ion"])
                 save_hnc(case_dir, te_ev, ti_ev, ion)
                 record.update(
                     hnc_status="success",

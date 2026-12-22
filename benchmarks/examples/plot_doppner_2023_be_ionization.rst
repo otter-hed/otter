@@ -21,3 +21,6 @@ Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_doppner_2023_be_ionization/results.rst
+
+The script calls ``solve_full_only`` for every combination of
+``TE_VALUES_EV`` and ``RHO_VALUES_G_CC``.

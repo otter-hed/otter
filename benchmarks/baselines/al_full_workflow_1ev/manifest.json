@@ -87,7 +87,7 @@
     },
     "generated_at_utc": "2026-09-10T17:24:06.832926+00:00",
     "note": "One default-config Colab solve; identical gallery configuration and plotted arrays verified. Dirty source identified by hashes, not HEAD alone.",
-    "script_sha256_current": "4890fa51f379a872ea913de9956d1d93ad98144f98b1e5c0ff49d47355e7f73a",
+    "script_sha256_current": "fb2995d84682ed23926f0b70e000d7d70c77f775549bb7a2581ba102d567e500",
     "interface_documentation_update": "Revise the species-access explanation only. Executable code, generation hashes and numerical data are unchanged.",
     "access_only_update": "Use the unified electronic species access path. Calculation inputs, figure construction, generation hashes and numerical data are unchanged.",
     "display_only_update": "Removed the backend-name display filter; calculation and figure construction unchanged. Generation hashes and numerical data retained.",

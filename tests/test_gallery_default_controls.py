@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from otter import PlasmaWorkflowConfig
+from otter import Plasma
 from otter.electronic import FullExternalConfig
 from otter.experimental import SCFeedbackConfig
 
@@ -25,18 +25,15 @@ def load(path, monkeypatch):
 
 
 def calculation_config(page, monkeypatch, *args, **kwargs):
-    if hasattr(page, "workflow_config"):
-        return page.workflow_config(*args, **kwargs)
+    if hasattr(page, "make_plasma"):
+        return page.make_plasma(*args, **kwargs)
     calls = []
 
     def capture(config):
         calls.append(config)
         raise StopIteration
 
-    if hasattr(page, "run_formula_workflow"):
-        monkeypatch.setattr("otter.workflows.solve_plasma_workflow", capture)
-    else:
-        monkeypatch.setattr(page, "solve_plasma_workflow", capture)
+    monkeypatch.setattr(Plasma, "solve", capture)
     entry = next((getattr(page, name) for name in ("solve_model", "solve_temperature", "solve_state", "solve_case")
                   if hasattr(page, name)), page.main)
     with pytest.raises(StopIteration):
@@ -74,7 +71,7 @@ def test_public_workflows_do_not_force_electronic_or_iteration_overrides(path, a
     cfg = calculation_config(load(path, monkeypatch), monkeypatch, *args, **kwargs)
     assert cfg.aa_overrides == {}
     for key in ("root_maxfev", "root_brent_maxiter", "hnc_max_iter", "qoz_linear_n_points"):
-        assert getattr(cfg, key) == PlasmaWorkflowConfig.__dataclass_fields__[key].default
+        assert getattr(cfg, key) == Plasma.__dataclass_fields__[key].default
     assert not cfg.allow_unconverged_aa and not cfg.allow_unconverged_root
 
 
@@ -95,8 +92,8 @@ def test_al_recomputation_and_public_page_use_the_same_configuration(monkeypatch
     runner = load("benchmarks/runners/regenerate_al_full_workflow.py", monkeypatch)
     page = load("examples/runners/plot_al_full_workflow.py", monkeypatch)
     assert asdict(runner._configuration()) == asdict(calculation_config(page, monkeypatch))
-    assert asdict(calculation_config(page, monkeypatch)) == asdict(PlasmaWorkflowConfig(
-        elements=["Al"], rho_g_cc=8.1, temperature_ev=1.0, ion_temperature_ev=1.0,
+    assert asdict(calculation_config(page, monkeypatch)) == asdict(Plasma(
+        formula="Al", rho_g_cc=8.1, Te_ev=1.0, Ti_ev=1.0,
     ))
 
 
@@ -117,7 +114,9 @@ def test_carbon_scan_uses_default_numerics_and_changes_cache_fingerprint(monkeyp
 
 def test_hot_fe_retains_necessary_mu_bracket_not_qm_refinement(monkeypatch):
     page = load("benchmarks/runners/gallery/plot_starrett_saumon_2013_electronic.py", monkeypatch)
-    cfg = page.workflow_config(dict(element="Fe", electronic_model="tf", temperature_ev=5000., rho_g_cc=34.37))
+    cfg = page.make_plasma(
+        dict(element="Fe", electronic_model="tf", temperature_ev=5000., rho_g_cc=34.37)
+    )
     assert cfg.aa_overrides == {"mu_bounds": (-2000., 200.)}
 
 
@@ -145,7 +144,7 @@ def test_shared_and_public_library_factories_agree(monkeypatch):
     for bridge in ("none", "rosenfeld_ashcroft"):
         state = dict(element="Be", te_ev=13., ti_ev=13., rho_g_cc=5.544)
         assert asdict(runner._configuration(state, bridge_model=bridge)) == asdict(
-            page.workflow_config(state, ion_temperature_ev=13., bridge_model=bridge))
+            page.make_plasma(state, ion_temperature_ev=13., bridge_model=bridge))
 
 
 def test_lfc_public_and_runner_factories_agree(monkeypatch):
@@ -157,20 +156,20 @@ def test_lfc_public_and_runner_factories_agree(monkeypatch):
         aa = {"stage2_converged": True, "ext_status": {"converged": True}}
         return {"electronic": {"kind": "single_species", "species": [{"result": aa}]}}
 
-    def ionic(config, **_):
+    def ionic(config, electronic):
         configs.append(config)
         if len(configs) == 1 + len(page.LFC_MODELS):
             raise StopIteration
         return {"ion": {"hnc_converged": True}}
 
-    monkeypatch.setattr(page, "solve_plasma_workflow", electronic)
-    monkeypatch.setattr(page, "continue_plasma_workflow_from_electronic_result", ionic)
+    monkeypatch.setattr(Plasma, "solve", electronic)
+    monkeypatch.setattr(Plasma, "solve_from_electronic", ionic)
     for temperature in page.TE_VALUES_EV:
         configs.clear()
         with pytest.raises(StopIteration):
             page.solve_temperature(temperature)
         for cfg in configs:
-            expected = runner._configuration(temperature, ion_temperature_ev=cfg.ion_temperature_ev,
+            expected = runner._configuration(temperature, ion_temperature_ev=cfg.Ti_ev,
                                              lfc_model=cfg.qoz_response_lfc_model)
             assert asdict(cfg) == asdict(expected)
         assert [c.qoz_response_lfc_model for c in configs[1:]] == list(page.LFC_MODELS)
@@ -185,14 +184,14 @@ def test_lfc_public_and_runner_factories_agree(monkeypatch):
 ))
 def test_ionic_runner_accepts_distinct_temperatures(path, args, kwargs, monkeypatch):
     cfg = calculation_config(load(path, monkeypatch), monkeypatch, *args, **kwargs)
-    assert (cfg.temperature_ev, cfg.ion_temperature_ev) == (10., 2.)
+    assert (cfg.Te_ev, cfg.Ti_ev) == (10., 2.)
 
 
 def test_mixture_temperature_scan_converts_both_temperatures(monkeypatch):
     page = load("benchmarks/runners/gallery/plot_starrett_et_al_2014_mixtures_fig3.py", monkeypatch)
     cfg = calculation_config(page, monkeypatch, 2.94, 100., ion_temperature_kk=20.)
-    assert cfg.temperature_ev == pytest.approx(100000. * page.KELVIN_TO_EV)
-    assert cfg.ion_temperature_ev == pytest.approx(20000. * page.KELVIN_TO_EV)
+    assert cfg.Te_ev == pytest.approx(100000. * page.KELVIN_TO_EV)
+    assert cfg.Ti_ev == pytest.approx(20000. * page.KELVIN_TO_EV)
 
 
 @pytest.mark.parametrize("name", ["single_species_workflow", "mixture_workflow", "bound_orbitals"])
@@ -200,11 +199,22 @@ def test_standalone_ionic_input_reaches_workflow(name, monkeypatch):
     page = load(f"examples/{name}.py", monkeypatch)
     monkeypatch.setattr(page, "TI_EV", 2.)
     cfg = calculation_config(page, monkeypatch)
-    assert (cfg.temperature_ev, cfg.ion_temperature_ev) == (page.TE_EV, 2.)
+    assert (cfg.Te_ev, cfg.Ti_ev) == (page.TE_EV, 2.)
     if name == "single_species_workflow":
         assert cfg.save_state_path.name == "al_rho8p1_Te15_Ti2_state.npz"
     elif name == "mixture_workflow":
         assert cfg.formula == "C10H8O4" and cfg.electronic_model == "tf"
+
+
+def test_example_call_overrides_take_precedence(monkeypatch, tmp_path):
+    page = load("examples/single_species_workflow.py", monkeypatch)
+    path = tmp_path / "custom.npz"
+    monkeypatch.setattr(page, "over_write", {"save_state_npz": False, "hnc_tol": 2e-5})
+    plasma = calculation_config(
+        page, monkeypatch, save_state_npz=True, save_state_path=path
+    )
+    assert plasma.save_state_path == path and plasma.save_state_npz
+    assert plasma.hnc_tol == 2e-5
 
 
 def test_continuum_wave_overrides_reach_full_solver(monkeypatch):
@@ -262,7 +272,7 @@ def test_new_ion_structure_state_plots_its_own_curves(tmp_path, monkeypatch):
 
 def test_no_literal_default_values_are_repeated_in_config_calls():
     classes = {cls.__name__: cls for cls in (
-        FullExternalConfig, PlasmaWorkflowConfig, SCFeedbackConfig)}
+        FullExternalConfig, Plasma, SCFeedbackConfig)}
     for directory in ("examples", "examples/runners", "benchmarks/runners/gallery", "benchmarks/runners"):
         for path in (ROOT / directory).glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text())):
@@ -271,14 +281,17 @@ def test_no_literal_default_values_are_repeated_in_config_calls():
                         overrides = ast.literal_eval(node.value)
                         assert isinstance(overrides, dict), path
                         for key, value in overrides.items():
-                            field = PlasmaWorkflowConfig.__dataclass_fields__.get(key)
+                            field = Plasma.__dataclass_fields__.get(key)
                             if field is not None:
                                 assert value != field.default, (path, key)
-                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                if not isinstance(node, ast.Call):
                     continue
-                cls = classes.get(node.func.id)
+                cls = classes.get(ast.unparse(node.func).split(".")[-1])
                 if cls is None:
                     continue
+                if cls is Plasma:
+                    assert ast.unparse(node.func) == "otter.Plasma", path
+                    assert not node.args, path
                 for kw in node.keywords:
                     field = cls.__dataclass_fields__.get(kw.arg)
                     if field is None or field.default is dataclasses.MISSING:

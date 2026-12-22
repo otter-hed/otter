@@ -32,7 +32,7 @@ def test_import_does_not_read_npz_and_defaults_calculate(path, monkeypatch):
     monkeypatch.setattr(np, "load", forbidden)
     import otter
     import otter.electronic
-    monkeypatch.setattr(otter, "solve_plasma_workflow", forbidden)
+    monkeypatch.setattr(otter.Plasma, "solve", forbidden)
     monkeypatch.setattr(otter.electronic, "solve_full_only", forbidden)
     module = load(path, monkeypatch)
     assert callable(module.main)

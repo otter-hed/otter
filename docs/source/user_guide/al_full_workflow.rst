@@ -18,10 +18,10 @@ electronic and ionic structure at 8.1 g/cm³ and :math:`T_e=T_i=1` eV. It gives
 * the final :math:`g_{ii}(r)`, :math:`S_{ii}(k)` and Rayleigh weight
   :math:`|f(k)+q(k)|^2 S_{ii}(k)`.
 
-Running the example performs the full/external and QOZ/HNC calculations
-and writes a portable state. Its five figures show the orbitals, electronic
-densities and potentials, bound and continuum DOS, pair interactions, and
-ionic correlations with the Rayleigh weight.
+The script calls :meth:`otter.Plasma.solve` with ``formula="Al"`` and
+both temperatures set to 1 eV. It saves one portable state and five figures
+covering orbitals, electron densities and potentials, the DOS, pair
+interactions and ionic correlations with the Rayleigh weight.
 
 Call ``main(export_slide_figures=True)`` to save three additional figures (PNG and
 vector PDF) to ``benchmarks/outputs/al_full_workflow_1ev/figures``:
@@ -35,7 +35,7 @@ Choosing the outer density fit
 Use ``b3_tail_model="five_column"`` (default form) or
 ``b3_tail_model="three_column"`` in ``FullExternalConfig`` to select the B3
 matching formula for the full and external densities. In
-``PlasmaWorkflowConfig``, pass the same setting through
+``Plasma``, pass the same setting through
 ``aa_overrides={"b3_tail_model": "three_column"}``. Both choices use the same
 SCF mixing controls. See :doc:`../experimental/response_tail` for the formulas.
 
@@ -322,7 +322,7 @@ neutrality definitions in :cite:`StarrettSaumon2014`, Eqs. (1), (3), (4).
 
 This choice does not change :math:`R_{\rm geometry}`, the outer grid, or B3
 radii. For an explicit comparison to sampled quadrature, set the option to
-``False`` (or put it in ``aa_overrides`` when using a plasma workflow).
+``False`` (or put it in ``aa_overrides`` when using ``otter.Plasma``).
 ``meta["ws_charge_quadrature"]`` and
 ``meta["ion_sphere_background_quadrature"]`` record the applied policy.
 An existing full result with different or missing WS-policy metadata must

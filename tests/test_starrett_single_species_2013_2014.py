@@ -329,8 +329,8 @@ def test_gallery_is_standalone_and_saves_png_and_pdf() -> None:
     )
     source = path.read_text(encoding="utf-8")
     ast.parse(source, filename=str(path))
-    assert "PlasmaWorkflowConfig" in source
-    assert "solve_plasma_workflow(" in source
+    assert "Plasma" in source
+    assert ".solve()" in source
     source += (ROOT / "benchmarks/runners/starrett_single_species_2013_2014_records.py").read_text()
     assert "reference_records_by_file" in source
     assert "validated_two_column_curve" in source

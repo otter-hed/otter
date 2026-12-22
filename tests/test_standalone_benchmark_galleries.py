@@ -8,6 +8,8 @@ import runpy
 
 import pytest
 
+import otter
+
 
 ROOT = Path(__file__).resolve().parents[1]
 GALLERIES = (
@@ -72,10 +74,7 @@ def test_benchmark_gallery_is_one_complete_otter_script(path: Path) -> None:
         and (node.module == "otter" or node.module.startswith("otter."))
         for node in ast.walk(tree)
     )
-    plasma_workflow = (
-        "PlasmaWorkflowConfig" in source
-        and "solve_plasma_workflow(" in source
-    )
+    plasma_workflow = "otter.Plasma(" in source and ".solve()" in source
     full_average_atom = (
         "FullExternalConfig" in source and "solve_full_only(" in source
     )
@@ -166,17 +165,11 @@ def test_johnson_gallery_compares_hnc_and_vmhnc_on_the_same_is_state() -> None:
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))
 
-    otter_imports = {
-        alias.name
+    assert any(
+        isinstance(node, ast.Call) and ast.unparse(node.func) == "otter.Plasma"
         for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom)
-        and node.module == "otter"
-        for alias in node.names
-    }
-    assert {
-        "continue_plasma_workflow_from_electronic_result",
-        "solve_plasma_workflow",
-    }.issubset(otter_imports)
+    )
+    assert ".solve()" in source and ".solve_from_electronic(" in source
     assert 'bridge_model="none"' in source
     assert 'bridge_model="rosenfeld_ashcroft"' in source
     assert "Otter IS-QOZ/HNC" in source
@@ -188,7 +181,7 @@ def test_johnson_gallery_compares_hnc_and_vmhnc_on_the_same_is_state() -> None:
     from otter.data import REFERENCE_DATA
     assert (REFERENCE_DATA / "johnson_et_al_2025_two_temperature_al/johnson_al_rdf.in").is_file()
     assert '"NVT->NVE"' in source
-    assert "solve_sc_feedback_workflow" not in source
+    assert "solve_sc_feedback" not in source
     assert "otter.experimental" not in source
     assert "for definition in STATES" in source
 
@@ -202,31 +195,28 @@ def test_schorner_gallery_compares_xc_closures_and_same_potential_md(monkeypatch
     )
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))
-    otter_imports = {
-        alias.name
+    assert any(
+        isinstance(node, ast.Call) and ast.unparse(node.func) == "otter.Plasma"
         for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "otter"
-        for alias in node.names
-    }
-    assert {
-        "continue_plasma_workflow_from_electronic_result",
-        "solve_plasma_workflow",
-    } <= otter_imports
+    )
+    assert ".solve()" in source and ".solve_from_electronic(" in source
     from benchmarks.runners.gallery import plot_schorner_et_al_2022_al_sii as page
 
     aa = {}
     def hnc(config):
         assert config.hnc_bridge_model == "none"
-        return {"electronic": {"kind": "single_species", "species": [{"result": aa}]}}
+        return {"electronic": {
+            "kind": "single_species", "result": aa, "species": [{"result": aa}]
+        }}
 
-    def vmhnc(config, **inputs):
+    def vmhnc(config, electronic):
         assert config.hnc_bridge_model == "rosenfeld_ashcroft"
         assert config.vmhnc_eta_tol == 1e-6
-        assert inputs["electronic_result"] is aa
+        assert electronic["result"] is aa
         raise StopIteration
 
-    monkeypatch.setattr(page, "solve_plasma_workflow", hnc)
-    monkeypatch.setattr(page, "continue_plasma_workflow_from_electronic_result", vmhnc)
+    monkeypatch.setattr(otter.Plasma, "solve", hnc)
+    monkeypatch.setattr(otter.Plasma, "solve_from_electronic", vmhnc)
     with pytest.raises(StopIteration):
         page.solve_case(page.STATES[0], page.XC_MODELS[0])
     assert '"xc_model": "lda_pw"' in source
@@ -234,7 +224,7 @@ def test_schorner_gallery_compares_xc_closures_and_same_potential_md(monkeypatch
     assert "RUN_SAME_POTENTIAL_MD = True" in source
     source += (ROOT / "benchmarks/runners/schorner_et_al_2022_al_sii_records.py").read_text()
     assert "complete periodic reciprocal-shell" in source
-    assert "solve_sc_feedback_workflow" not in source
+    assert "solve_sc_feedback" not in source
 
 def test_archive_producer_keeps_completed_state_when_another_fails(tmp_path, monkeypatch):
     import json

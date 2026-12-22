@@ -16,3 +16,6 @@ Recorded results
 ----------------
 
 .. include:: /_static/gallery_results/plot_starrett_single_species_2013_2014/results.rst
+
+Each row of ``STATE_POINTS`` supplies the element, density and both
+temperatures to :class:`otter.Plasma` for the two electronic models.

@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-import otter.workflows as wf
+import otter.plasma as wf
 from otter.io.state import StateExportOptions, build_state_arrays
 from otter.ionic.validation import validated_mixture
 
@@ -13,42 +13,40 @@ from otter.ionic.validation import validated_mixture
 @pytest.fixture(scope="module")
 def binary():
     """A short, neutral high-density TF mixture with a real QOZ/HNC solution."""
-    cfg = wf.PlasmaWorkflowConfig(
-        formula="CH2", rho_g_cc=5.0, temperature_ev=10.0, ion_temperature_ev=10.0,
+    cfg = wf.Plasma(
+        formula="CH2", rho_g_cc=5.0, Te_ev=10.0, Ti_ev=10.0,
         electronic_model="tf", species_parallel_jobs=1, qoz_linear_n_points=512,
         show_progress=False,
     )
-    return cfg, wf.solve_plasma_workflow(cfg)
+    return cfg, cfg.solve()
 
 
 def resume(cfg, state, **kwargs):
-    return wf.continue_plasma_workflow_from_electronic_result(
-        cfg, electronic_kind="mixture", electronic_result=state, **kwargs,
+    return cfg.solve_from_electronic(
+        {"kind": "mixture", "result": state}, **kwargs
     )
 
 
 def prepare(cfg, state):
-    return wf.prepare_multicomponent_ion_structure_from_electronic_result(
-        cfg, electronic_kind="mixture", electronic_result=state,
-    )
+    return cfg.prepare_qoz({"kind": "mixture", "result": state})
 
 
 @pytest.mark.parametrize("changes", [
-    {"formula": "H2C"}, {"formula": "CH"}, {"temperature_ev": 11.0},
+    {"formula": "H2C"}, {"formula": "CH"}, {"Te_ev": 11.0},
     {"rho_g_cc": 4.0}, {"electronic_model": "qm"}, {"xc_model": "pbe"},
 ])
 @pytest.mark.parametrize("operation", [prepare, resume])
 def test_reuse_rejects_different_material_or_state(binary, changes, operation):
     cfg, workflow = binary
     with pytest.raises(ValueError, match="match"):
-        operation(replace(cfg, ion_temperature_ev=None, **changes),
+        operation(replace(cfg, Ti_ev=None, **changes),
                   workflow["electronic"]["result"])
 
 
 def test_species_identity_inside_aa_and_equivalent_stoichiometry(binary):
     cfg, workflow = binary
     state = deepcopy(workflow["electronic"]["result"])
-    result = resume(replace(cfg, formula="C2H4", ion_temperature_ev=None), state)
+    result = resume(replace(cfg, formula="C2H4", Ti_ev=None), state)
     assert result["species_symbols"] == ["C", "H"]
     state["species"][0]["result"]["meta"]["Z"] = 1
     with pytest.raises(ValueError, match="nuclear charge"):
@@ -71,7 +69,7 @@ def test_recheck_returned_species_mu_and_charge_signature(binary):
     original = prepare(cfg, state)
     state["species"][0]["result"]["zbar_partition"] *= 1.005
     with pytest.raises(ValueError, match="does not match the supplied electronic"):
-        resume(cfg, state, multicomponent_preparation=original)
+        resume(cfg, state, preparation=original)
     state["species"][0]["result"]["mu"] += 0.1
     with pytest.raises(RuntimeError, match="Returned AA common-mu"):
         prepare(cfg, state)
@@ -84,7 +82,7 @@ def test_fixed_mu_is_reserved_for_post_root_stages(binary, scope):
     if scope == "species_overrides":
         override = {"h": override}
     with pytest.raises(ValueError, match="full_fixed_mu_ha"):
-        wf.solve_plasma_workflow(replace(cfg, **{scope: override}))
+        replace(cfg, **{scope: override}).solve()
 
 
 def test_equal_source_charge_errors_do_not_cancel(binary):
@@ -204,20 +202,20 @@ def test_actual_screening_profile_precedes_cached_charge(binary, cached_charge):
     with pytest.raises(RuntimeError, match="native screening charge"):
         prepare(cfg, state)
     with pytest.raises(RuntimeError, match="native screening charge"):
-        resume(cfg, state, multicomponent_preparation=cached)
+        resume(cfg, state, preparation=cached)
 
 
 def test_changed_is_common_mu_rejected_before_feedback(binary):
-    from otter.experimental.sc_feedback import solve_sc_feedback_workflow
+    from otter.experimental.sc_feedback import solve_sc_feedback
 
     cfg, workflow = binary
     changed = deepcopy(workflow)
     state = changed["electronic"]["result"]
     state["mu_common_ha"] += 0.1
     with pytest.raises(RuntimeError, match="IS AA mean"):
-        resume(replace(cfg, ion_temperature_ev=None), state)
+        resume(replace(cfg, Ti_ev=None), state)
     with pytest.raises(RuntimeError, match="IS AA mean"):
-        solve_sc_feedback_workflow(cfg, changed)
+        solve_sc_feedback(cfg, changed)
 
 
 def test_coherently_rescaled_cells_must_reproduce_mass_density(binary):

@@ -134,7 +134,7 @@ def pair_potentials_from_otter(
 ) -> list[PairPotential]:
     """Extract ``V_ab(r)`` from a native or saved Otter ion-structure state.
 
-    ``source`` may be a ``PreparedMulticomponentIonStructure``, a complete
+    ``source`` may be a ``PreparedQOZ``, a complete
     workflow result, its ``result["ion"]`` mapping, or an ``NpzFile`` produced
     by Otter's state exporter.  ``potential_matrix_ha`` is an explicit
     override for studies that intentionally modify the native QOZ potential.

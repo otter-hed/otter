@@ -10,7 +10,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
 
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+import otter
 from otter.data import REFERENCE_DATA, atomic_weight, ion_density_bohr3
 from otter.io import save_npz_atomic
 from otter.io.files import sha256_file
@@ -116,14 +116,16 @@ FIGURE_DIR = OUTPUT_DIR / "figures"
 
 def solve_state(state: dict[str, Any]) -> dict[str, np.ndarray]:
     started = time.perf_counter()
-    config = PlasmaWorkflowConfig(
-        elements=[state["element"]], temperature_ev=state["te_ev"],
-        ion_temperature_ev=state["ti_ev"], rho_g_cc=state["rho_g_cc"],
+    plasma = otter.Plasma(
+        formula=state["element"],
+        rho_g_cc=state["rho_g_cc"],
+        Te_ev=state["te_ev"],
+        Ti_ev=state["ti_ev"],
         electronic_model=state["model"], **over_write,
     )
-    workflow = solve_plasma_workflow(config)
+    result = plasma.solve()
     return pack_result(
-        workflow,
+        result,
         state,
         time.perf_counter() - started,
     )
@@ -351,19 +353,19 @@ def load_reference(
 
 
 def pack_result(
-    workflow: dict[str, Any],
+    result: dict[str, Any],
     state: dict[str, Any],
     elapsed_s: float,
 ) -> dict[str, np.ndarray]:
     """Check electronic and HNC convergence and retain the radial profiles."""
-    electronic, ion = validated_single_species(workflow)
+    electronic, ion = validated_single_species(result)
     threshold = str(electronic.get("threshold_state_status", "none")).lower()
     residual = float(ion["hnc_output_residual"])
     closure = float(ion["closure_transform_max_abs"])
     r = np.asarray(ion["r"], dtype=float)
     k = np.asarray(ion["k"], dtype=float)
-    r_mask = r <= workflow["configuration"]["state_r_max_bohr"]
-    k_mask = k <= workflow["configuration"]["state_k_max_bohr_inv"]
+    r_mask = r <= result["configuration"]["state_r_max_bohr"]
+    k_mask = k <= result["configuration"]["state_k_max_bohr_inv"]
     rws = float(electronic["r_ws"])
     return {
         "schema_version": np.asarray(SCHEMA),

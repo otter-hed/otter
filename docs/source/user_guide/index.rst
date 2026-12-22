@@ -1,8 +1,8 @@
 User guide
 ==========
 
-Set the material and thermodynamic conditions, choose a model, and read the
-electronic and ionic observables from the calculated state.
+Start with :doc:`../quickstart` to solve a :class:`otter.Plasma`. The guides
+below cover model choices, observables and state files.
 
 .. toctree::
    :maxdepth: 2

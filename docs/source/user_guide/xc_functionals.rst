@@ -76,23 +76,22 @@ notice once at startup.
 Selecting a model
 -----------------
 
-Set xc_model on the top-level plasma workflow or the direct electronic
-configuration:
+Pass ``xc_model`` to :class:`otter.Plasma`:
 
 .. code-block:: python
 
-   from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+   import otter
 
-   config = PlasmaWorkflowConfig(
-       elements=["C"],
-       temperature_ev=100.0,
+   plasma = otter.Plasma(
+       formula="C",
        rho_g_cc=3.7,
+       Te_ev=100.0,
        xc_model="pbe",
    )
-   result = solve_plasma_workflow(config)
+   result = plasma.solve()
 
-The same option is accepted by FullExternalConfig, ThomasFermiConfig,
-KSDTFConfig, and run_minimal.
+``FullExternalConfig``, ``ThomasFermiConfig``, ``KSDTFConfig`` and ``run_minimal``
+also accept ``xc_model``.
 
 The built-in aliases are:
 
@@ -126,10 +125,10 @@ Libxc specification, for example:
 
 .. code-block:: python
 
-   config = PlasmaWorkflowConfig(
-       elements=["Al"],
-       temperature_ev=10.0,
+   plasma = otter.Plasma(
+       formula="Al",
        rho_g_cc=2.7,
+       Te_ev=10.0,
        xc_model="libxc:gga_x_pbe+gga_c_pbe",
    )
 
@@ -189,10 +188,10 @@ The behavior is controlled at any high-level entry point:
 
 .. code-block:: python
 
-   config = PlasmaWorkflowConfig(
-       elements=["C"],
-       temperature_ev=2.0,
+   plasma = otter.Plasma(
+       formula="C",
        rho_g_cc=1.0,
+       Te_ev=2.0,
        xc_model="pbe",
    )
 

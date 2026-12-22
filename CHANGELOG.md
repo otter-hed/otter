@@ -5,6 +5,24 @@ have not yet been released are collected under “Unreleased”.
 
 ## Unreleased
 
+### 0.4.6
+
+- **Breaking API change.** Use `otter.Plasma(...).solve()` for pure elements
+  and mixtures. This replaces `PlasmaWorkflowConfig`, `run_formula_workflow`
+  and `solve_plasma_workflow`. The module is now `otter.plasma`.
+- Pass all inputs by name. Use `Te_ev` for the electron temperature and
+  `Ti_ev` for the ion temperature. Omit `Ti_ev` for electronic structure
+  alone. Solver defaults, result keys and saved field names are unchanged.
+- Use `formula="Al"` or a formula with fractional counts such as `"CH1.36"`.
+  A blank formula raises `ValueError`.
+- Pass `result["electronic"]` to `plasma.solve_from_electronic()` to reuse
+  an electronic state. For a mixture, `plasma.prepare_qoz()` returns a
+  `PreparedQOZ` for scans over ion temperature. Missing electronic fields
+  raise `ValueError`.
+- Use `otter.experimental.solve_sc_feedback` for self-consistent ion feedback.
+- Ion-structure benchmark archives record the settings used for the solve.
+  Saving stops if the result lacks those settings.
+
 - Solve the mixture common chemical potential with a table of converged
   average-atom states. Reuse the accepted full states for the external
   calculation and group full spectra by element in the terminal.

@@ -1,44 +1,80 @@
 Quick start
 ===========
 
-Google Colab
-------------
+Solve a plasma
+--------------
 
-The Colab notebook calculates the orbitals, electron density, pair potentials
-and ion correlations of aluminium at 8.1 g/cm³ and :math:`T_e=T_i=1` eV.
-The :doc:`gallery example <gen_examples/plot_al_full_workflow>` also plots
-the density of states.
+.. code-block:: python
 
-.. raw:: html
+   import otter
 
-   <p><a href="https://colab.research.google.com/github/otter-hed/otter/blob/main/notebooks/00-otter_intro.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"></a></p>
+   plasma = otter.Plasma(
+       formula="Al",
+       rho_g_cc=8.1,
+       Te_ev=15.0,
+       Ti_ev=15.0,
+   )
+   result = plasma.solve()
+
+The aluminium sample has a mass density of 8.1 g/cm³ and electron and ion
+temperatures of 15 eV. For a mixture at the same conditions, change only
+``formula`` to ``"CH1.36"``. Pass all inputs by keyword.
+
+Omit ``Ti_ev`` for electronic structure alone (``result["ion"] is None``).
+The default ``run_mode="full+ext"`` calculates the full and external states.
+Use ``run_mode="full"`` for the full state alone.
+
+Read the result
+---------------
+
+Species follow the formula order. For aluminium, index ``0`` selects Al
+and ``[0, 0]`` selects the Al–Al pair.
+
+.. code-block:: python
+
+   for entry in result["electronic"]["species"]:
+       aa = entry["result"]
+       print(entry["element"], aa["zbar_partition"], aa["zstar"])
+
+   ion = result["ion"]
+   k = ion["k"]
+   q_k = ion["q_k"][0]
+   f_k = ion["f_k"][0]
+   G_k = ion["G_ee_k"]
+   v_ie_k = ion["v_ie_k"][0]
+   g_ii = ion["gij_r"][0, 0]
+   s_ii = ion["sij_k"][0, 0]
+
+Pure elements and mixtures use the same array axes. The local-field
+correction ``G_ee_k`` is common to all species.
+
+Set ``save_state_npz=True`` on :class:`otter.Plasma` to save a portable
+archive. See :doc:`user_guide/state_exports` for fields, dimensions, units
+and the save/load functions.
 
 Single-species aluminium
 ------------------------
 
-Run the :download:`single-species workflow
-<../../examples/single_species_workflow.py>` from the repository root:
+Run the :download:`aluminium example <../../examples/single_species_workflow.py>`
+from the repository root:
 
 .. code-block:: console
 
    $ poetry run python examples/single_species_workflow.py
 
-The default state is Al at :math:`8.1\,\mathrm{g\,cm^{-3}}` and
-:math:`T_e=T_i=15\,\mathrm{eV}`.  The input block controls the state and output.
-The script plots the electronic density, effective potential,
-:math:`g_{ii}(r)`, :math:`S_{ii}(k)`, and :math:`V_{ii}`/:math:`V_{ei}` in
-real and reciprocal space. The pair-potential panels use symmetric logarithmic
-axes to display both signs over their full range. A separate DOS figure shows
-bound energies and the continuum DOS inside the Wigner–Seitz sphere.
-With ``SAVE_FIGURES = True``, it is saved as ``outputs/single_species_dos.png``
-and ``outputs/single_species_dos.pdf``.
+At :math:`8.1\,\mathrm{g\,cm^{-3}}` and :math:`T_e=T_i=15\,\mathrm{eV}`,
+the script plots electron densities, effective potentials, :math:`g_{ii}(r)`
+and :math:`S_{ii}(k)`. Symmetric logarithmic axes show both signs of
+:math:`V_{ii}` and :math:`V_{ei}` in real and reciprocal space.
 
-Use ``over_write`` in the input block to change solver settings. Quantum SCF
-options go under ``over_write["aa_overrides"]``. See
-:doc:`user_guide/quantum_defaults`.
+Edit **User input** to change the state or output. Set solver options in
+``over_write`` and average-atom options in ``over_write["aa_overrides"]``.
+See :doc:`user_guide/quantum_defaults`.
 
-With ``SAVE_NPZ = True``, the same calculation saves its continuum DOS inside
-the Wigner–Seitz sphere. To read the default aluminium result:
+The density-of-states (DOS) figure shows bound energies and continuum states
+inside the Wigner–Seitz sphere. ``SAVE_FIGURES = True`` saves it as
+``outputs/single_species_dos.png`` and ``outputs/single_species_dos.pdf``.
+With ``SAVE_NPZ = True``, read the continuum DOS from the saved state:
 
 .. code-block:: python
 
@@ -58,18 +94,113 @@ the complete aluminium example::
 
 That example uses :math:`T_e=T_i=1\,\mathrm{eV}` at the same density.
 
-For a strongly coupled one-component ion fluid, the optional
-Rosenfeld--Ashcroft closure is selected in the same configuration:
+Mixtures
+--------
+
+In ``CH1.36``, there are 1.36 H atoms per C atom. Use ``[0, 1]`` for the C–H pair.
 
 .. code-block:: python
 
-   config = PlasmaWorkflowConfig(
-       elements=["Al"],
-       temperature_ev=5.0,
-       ion_temperature_ev=5.0,
+   import otter
+
+   mixture = otter.Plasma(formula="CH1.36", rho_g_cc=8.1, Te_ev=15.0, Ti_ev=15.0)
+   ch = mixture.solve()
+   g_ch = ch["ion"]["gij_r"][0, 1]
+
+An omitted count means one. Alternatively, supply ``elements`` with
+``counts`` or ``number_fraction`` and omit ``formula``.
+
+The :download:`mixture example <../../examples/mixture_workflow.py>` uses
+Thomas–Fermi electrons for C₁₀H₈O₄ at 1.3 g/cm³ and 100 kK. It plots
+all six distinct ion pairs. Otter defaults to quantum electrons with
+Dirac exchange.
+
+.. code-block:: console
+
+   $ poetry run python examples/mixture_workflow.py
+
+Edit ``FORMULA`` to change the composition. For a two-species calculation,
+see the :doc:`CH1.36 gallery example <gen_examples/plot_ch136_mixture_workflow>`.
+
+Runtime output
+--------------
+
+The report includes the state, Wigner--Seitz radius, SCF changes ``d_n``
+and ``d_v``, chemical potential, bound levels and elapsed time.
+Pass ``show_progress=False`` for a quiet run or ``debug=True`` for charge,
+continuum, tail-matching, mixer and timing diagnostics.
+
+The adaptive quantum SCF summary lists detected resonances after the
+bound levels. Each row gives the angular momentum channel and the peak
+energy and full width at half maximum (FWHM) in the Wigner--Seitz partial
+DOS. Both energies are in Ha.
+An unresolved position or width is printed as ``unresolved``. When the quantum
+solve supplies no peak data, the summary prints ``unavailable``.
+See the :doc:`iron DOS and resonance <gen_examples/plot_iron_resonance_dos>`
+and the :doc:`occupied carbon peak <benchmarks/gen_benchmarks/plot_carbon_resonance_dos>`.
+
+Reuse an electronic state
+-------------------------
+
+For a mixture at fixed density and electron temperature, reuse the
+electronic solution and the QOZ channels when changing the ion temperature:
+
+.. code-block:: python
+
+   from dataclasses import replace
+
+   import otter
+
+   plasma = otter.Plasma(formula="CH1.36", rho_g_cc=8.1, Te_ev=15.0)
+   electronic = plasma.solve()["electronic"]
+   qoz = plasma.prepare_qoz(electronic)
+   for Ti_ev in (15.0, 10.0):
+       state = replace(plasma, Ti_ev=Ti_ev)
+       ions = state.solve_from_electronic(electronic, preparation=qoz)["ion"]
+       print(Ti_ev, ions["hnc_converged"])
+
+With no ``Ti_ev``, ``plasma.solve_from_electronic(electronic)`` rebuilds
+the electronic result without solving HNC. Omit ``preparation`` in that case.
+
+Assess charge closure, SCF convergence, HNC residuals and model applicability
+before using the results. See :doc:`benchmarks/index` for validation cases.
+
+Consistent PNG and PDF figures
+------------------------------
+
+Plot the first species pair from the initial calculation and save both formats:
+
+.. code-block:: python
+
+   import matplotlib.pyplot as plt
+   from otter.plotting import save_figure, set_style
+
+   set_style("thesis", palette="bing")
+   fig, ax = plt.subplots()
+   ax.plot(k, s_ii)
+   ax.set(xlabel=r"$k$ [Bohr$^{-1}$]", ylabel=r"$S_{ii}(k)$")
+
+   paths = save_figure(fig, "outputs/sii")
+   print(paths["png"], paths["pdf"])
+   plt.show()
+
+Optional closure for a pure element
+-----------------------------------
+
+Select the Rosenfeld--Ashcroft closure for a strongly coupled ion fluid:
+
+.. code-block:: python
+
+   import otter
+
+   plasma = otter.Plasma(
+       formula="Al",
        rho_g_cc=8.1,
+       Te_ev=5.0,
+       Ti_ev=5.0,
        hnc_bridge_model="rosenfeld_ashcroft",
    )
+   result = plasma.solve()
 
 This runs variational modified HNC and reports the self-consistent hard-sphere
 packing fraction as ``result["ion"]["vmhnc_eta"]``.  The implementation uses
@@ -84,92 +215,14 @@ one-component plasma (YOCP) along an isomorph
 determines a hard-sphere packing fraction variationally.
 Plain HNC is the default. VMHNC currently supports single-component systems only.
 
-Mixtures
---------
+Google Colab
+------------
 
-Run the :download:`mixture workflow <../../examples/mixture_workflow.py>`:
+The notebook uses Otter 0.4.5 to calculate aluminium orbitals, electron
+density, the density of states, pair potentials and ion correlations at
+8.1 g/cm³ and :math:`T_e=T_i=1` eV. See the
+:doc:`aluminium example <gen_examples/plot_al_full_workflow>` for the same state.
 
-.. code-block:: console
+.. raw:: html
 
-   $ poetry run python examples/mixture_workflow.py
-
-Set ``FORMULA`` to specify the mixture. The example uses Thomas–Fermi electrons
-for C₁₀H₈O₄ and plots the six distinct ion pairs.
-
-Runtime output
---------------
-
-The default report shows the state definition, Wigner--Seitz radius,
-``d_n`` and ``d_v`` during SCF, the converged chemical potential, bound-level
-tables, and elapsed time.  Set ``debug=True`` in
-:class:`otter.PlasmaWorkflowConfig` for charge, continuum, tail-matching,
-mixer, and timing diagnostics.  Set ``show_progress=False`` for quiet runs.
-
-The default adaptive quantum SCF summary lists the
-number of detections just after the bound levels. Each row gives the angular
-momentum channel, the peak energy in the partial DOS inside the Wigner--Seitz
-sphere, and its full width at half maximum (FWHM), both in Ha.
-An unresolved position or width is printed as ``unresolved``. When the quantum
-solve supplies no peak data, the summary prints ``unavailable``.
-See the :doc:`iron DOS and resonance <gen_examples/plot_iron_resonance_dos>`
-and the :doc:`occupied carbon peak <benchmarks/gen_benchmarks/plot_carbon_resonance_dos>`.
-
-Access and export results
--------------------------
-
-The workflow returns electronic and ionic results in separate dictionaries:
-
-.. code-block:: python
-
-   result = solve_plasma_workflow(config)
-   for entry in result["electronic"]["species"]:
-       aa = entry["result"]
-       print(entry["element"], aa["zbar_partition"], aa["zstar"])
-   ion = result["ion"]
-
-   k = ion["k"]
-   q_k = ion["q_k"][0]
-   f_k = ion["f_k"][0]
-   G_k = ion["G_ee_k"]
-   v_ie_k = ion["v_ie_k"][0]
-   g_ii = ion["gij_r"][0, 0]
-   s_ii = ion["sij_k"][0, 0]
-
-The electronic loop applies to any number of species. The ionic quantities
-above are for aluminium. Field definitions, array dimensions and version
-compatibility are documented in :doc:`user_guide/state_exports`.
-
-Set ``save_state_npz=True`` in :class:`otter.PlasmaWorkflowConfig` to save a
-portable ``.npz`` archive.  Array names, shapes, units, interaction channels,
-and the standalone save/load API are documented in
-:doc:`user_guide/state_exports`.
-
-Runtime and cached electronic structure
----------------------------------------
-
-Quantum continuum calculations can be slow near pressure ionization.  The
-function
-:func:`otter.continue_plasma_workflow_from_electronic_result` can reuse a
-validated electronic result while changing QOZ/HNC controls.
-
-Assess charge closure, SCF convergence, HNC residuals and model applicability
-before using the results. See :doc:`benchmarks/index` for validation cases.
-
-Consistent PNG and PDF figures
-------------------------------
-
-``save_figure`` writes PNG and PDF files from the same Matplotlib figure:
-
-.. code-block:: python
-
-   import matplotlib.pyplot as plt
-   from otter.plotting import save_figure, set_style
-
-   set_style("thesis", palette="bing")
-   fig, ax = plt.subplots()
-   ax.plot(ionic["k"], ionic["sij_k"][0, 0])
-   ax.set(xlabel=r"$k$ [Bohr$^{-1}$]", ylabel=r"$S_{ii}(k)$")
-
-   paths = save_figure(fig, "outputs/al_sii")
-   print(paths["png"], paths["pdf"])
-   plt.show()
+   <p><a href="https://colab.research.google.com/github/otter-hed/otter/blob/main/notebooks/00-otter_intro.ipynb"><img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"></a></p>

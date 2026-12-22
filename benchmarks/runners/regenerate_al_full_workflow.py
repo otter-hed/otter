@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 from otter.io.files import sha256_file as _sha256
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+import otter
 from otter.electronic import FullExternalConfig
 
 
@@ -42,11 +42,11 @@ STATE = {
 
 def _configuration():
     """Build the Al state with Otter's default numerical controls."""
-    return PlasmaWorkflowConfig(
-        elements=[STATE["element"]],
+    return otter.Plasma(
+        formula=STATE["element"],
         rho_g_cc=STATE["rho_g_cc"],
-        temperature_ev=STATE["te_ev"],
-        ion_temperature_ev=STATE["ti_ev"],
+        Te_ev=STATE["te_ev"],
+        Ti_ev=STATE["ti_ev"],
     )
 
 
@@ -290,7 +290,7 @@ def regenerate(*, output_path: Path = OUTPUT_PATH) -> Path:
     """Compute and write the candidate gallery archive."""
     worktree_status = _git_status_porcelain()
     start = time.perf_counter()
-    result = solve_plasma_workflow(_configuration())
+    result = _configuration().solve()
     payload = _pack_gallery_result(
         result,
         elapsed_s=time.perf_counter() - start,

@@ -6,7 +6,7 @@ Self-consistent ion-structure feedback
 .. warning::
 
    AA :math:`\leftrightarrow` QOZ/HNC feedback is experimental.
-   The default workflow uses the ion-sphere (IS) construction.
+   The default calculation uses the ion-sphere (IS) construction.
 
 The module :mod:`otter.experimental.sc_feedback` implements an outer iteration
 inspired by the self-consistent construction of
@@ -52,7 +52,7 @@ disables its analytic sharp-step Hartree shortcut when a tabulated
 :math:`g_{\mathrm{II}}` is supplied, so the feedback is not silently replaced
 by the IS source.
 
-The electronic payload retains ``g_ii_background``, ``v_corr_full`` and
+The electronic result includes ``g_ii_background``, ``v_corr_full`` and
 ``v_corr_ext`` on its radial grid.  The final ``sc_feedback`` metadata also
 retains the mixed correlation potential and grid used by the last outer
 iteration, for comparison with Eq. (19).
@@ -62,18 +62,18 @@ Minimal diagnostic use
 
 .. code-block:: python
 
-   from otter import PlasmaWorkflowConfig, solve_plasma_workflow
-   from otter.experimental import solve_sc_feedback_workflow
+   import otter
+   from otter.experimental import solve_sc_feedback
 
-   config = PlasmaWorkflowConfig(
-       elements=["C"],
-       temperature_ev=20.0,
-       ion_temperature_ev=20.0,
+   plasma = otter.Plasma(
+       formula="C",
        rho_g_cc=3.7,
+       Te_ev=20.0,
+       Ti_ev=20.0,
    )
 
-   is_result = solve_plasma_workflow(config)
-   sc_result = solve_sc_feedback_workflow(config, is_result)
+   is_result = plasma.solve()
+   sc_result = solve_sc_feedback(plasma, is_result)
    history = sc_result["sc_feedback"]["history"]
 
 ``is_result`` provides the comparison reference. An unconverged outer iteration
@@ -124,11 +124,12 @@ above. ``max_v_corr_residual_ha`` records this residual; the historical
 ``v_corr_tol``, along with the existing ``g_tol`` test. Reducing the mixing
 coefficient cannot by itself make the true residual pass.
 
-``SCFeedbackConvergenceError`` remains a subclass of ``RuntimeError`` and
-retains the unconverged last workflow in ``exception.result``, including the
-complete ``sc_feedback.history``. It can also be transported from a process
-worker. Such output is diagnostic only. A ``resolved`` electronic threshold
-classification is separate from convergence of this outer feedback loop.
+If the outer loop fails to converge, catch ``SCFeedbackConvergenceError``
+(a subclass of ``RuntimeError``). Its ``result`` attribute contains the last
+iteration and the full ``sc_feedback.history``, including when a worker
+process raises the error. Use these results only for diagnosis. A
+``resolved`` electronic threshold does not establish convergence of the
+outer loop.
 
 Scope and limitations
 ---------------------
@@ -161,6 +162,6 @@ API
 
    SCFeedbackConfig
    SCFeedbackConvergenceError
-   solve_sc_feedback_workflow
+   solve_sc_feedback
    mixture_ionic_background_profiles
    estimate_mixture_correlation_potentials

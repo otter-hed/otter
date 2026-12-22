@@ -14,11 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.constants import physical_constants
 
-from otter import (
-    PlasmaWorkflowConfig,
-    continue_plasma_workflow_from_electronic_result,
-    solve_plasma_workflow,
-)
+import otter
 from otter.data import REFERENCE_DATA
 from otter.data.elements import atomic_weight
 from otter.io.files import sha256_file
@@ -82,17 +78,17 @@ REFERENCE_METHODS = {"2TTCP HNC+bridge": "o", "DFT-MD": "x", "YOCP HNC+bridge": 
 FIGURE_DIR = OUTPUT_DIR / "figures"
 
 
-def workflow_config(
+def make_plasma(
     state: dict[str, Any],
     *,
     bridge_model: str = "none",
-) -> PlasmaWorkflowConfig:
-    """Build one IS workflow; only ``bridge_model`` changes between curves."""
-    return PlasmaWorkflowConfig(
-        elements=[ELEMENT],
-        temperature_ev=float(state["te_ev"]),
-        ion_temperature_ev=TI_EV,
+) -> otter.Plasma:
+    """Use the same ion-sphere state for both ionic closures."""
+    return otter.Plasma(
+        formula=ELEMENT,
         rho_g_cc=RHO_G_CC,
+        Te_ev=float(state["te_ev"]),
+        Ti_ev=TI_EV,
         hnc_bridge_model=str(bridge_model),
         **((vmhnc_over_write if bridge_model != "none" else {}) | over_write),
     )
@@ -100,44 +96,43 @@ def workflow_config(
 
 def solve_state(state):
     """Calculate one IS state, then solve both ionic closures on it."""
-    config = workflow_config(state, bridge_model="none")
-    hnc_workflow = solve_plasma_workflow(config)
+    plasma = make_plasma(state, bridge_model="none")
+    hnc_result = plasma.solve()
 
-    electronic = hnc_workflow["electronic"]
+    electronic = hnc_result["electronic"]
     started = time.perf_counter()
-    vmhnc_workflow = continue_plasma_workflow_from_electronic_result(
-        workflow_config(state, bridge_model="rosenfeld_ashcroft"),
-        electronic_kind=str(electronic["kind"]),
-        electronic_result=electronic["species"][0]["result"],
-    )
-    vmhnc_workflow["runtime_s"] = time.perf_counter() - started
-    for workflow, expected in ((hnc_workflow, "none"), (vmhnc_workflow, "rosenfeld_ashcroft")):
-        aa = workflow["electronic"]["species"][0]["result"]
-        ion = workflow["ion"]
+    vmhnc = make_plasma(state, bridge_model="rosenfeld_ashcroft")
+    vmhnc_result = vmhnc.solve_from_electronic(electronic)
+    vmhnc_result["runtime_s"] = time.perf_counter() - started
+    for result, expected in (
+        (hnc_result, "none"), (vmhnc_result, "rosenfeld_ashcroft")
+    ):
+        aa = result["electronic"]["species"][0]["result"]
+        ion = result["ion"]
         if not (aa["stage2_converged"] and aa["ext_status"]["converged"] and ion["hnc_converged"]
                 and aa.get("threshold_state_status") != "unresolved"):
             raise RuntimeError(f"Unresolved electronic or ionic structure for {state['state_id']}.")
         if ion["hnc_bridge_model"] != expected:
             raise RuntimeError(f"Unexpected closure for {state['state_id']}: expected {expected}.")
-    if not np.array_equal(hnc_workflow["ion"]["vii_r"], vmhnc_workflow["ion"]["vii_r"]):
+    if not np.array_equal(hnc_result["ion"]["vii_r"], vmhnc_result["ion"]["vii_r"]):
         raise RuntimeError("The two closures produced different pair potentials.")
-    return hnc_workflow, vmhnc_workflow
+    return hnc_result, vmhnc_result
 
 
-def sample_rdf(workflow, workdir, *, mpi_processes, cells_per_axis, rdf_bins,
+def sample_rdf(result, workdir, *, mpi_processes, cells_per_axis, rdf_bins,
                timestep_omega_p_inv, min_timestep_fs, equilibration_omega_p_inv,
                production_omega_p_inv, lammps_executable="lmp", mpi_launcher="mpirun"):
-    """Run the Figure 2 MD protocol with this workflow's pair potential."""
+    """Run the Figure 2 MD protocol with this result's pair potential."""
     workdir.mkdir(parents=True, exist_ok=True)
-    ion = workflow["ion"]
+    ion = result["ion"]
     points, cutoff = write_shifted_force_table(
         workdir / "pair.table", ion["r"], ion["vii_r"],
-        r_max_bohr=workflow["configuration"]["state_r_max_bohr"],
+        r_max_bohr=result["configuration"]["state_r_max_bohr"],
         section="PAIR", description="Otter ion-ion pair potential",
     )
     density = np.asarray(ion["n_i"]).item()
     charge = np.asarray(ion["zbar_partition"]).item()
-    mass = atomic_weight(workflow["species_symbols"][0])
+    mass = atomic_weight(result["species_symbols"][0])
     mass_ratio = physical_constants["atomic mass constant"][0] / physical_constants["electron mass"][0]
     atomic_time_ps = physical_constants["atomic unit of time"][0] * 1e12
     omega = np.sqrt(4 * np.pi * density * charge**2 / (mass * mass_ratio))
@@ -150,8 +145,8 @@ def sample_rdf(workflow, workdir, *, mpi_processes, cells_per_axis, rdf_bins,
     deck = MD_INPUT.read_text().format(
         table_points=points, cutoff_angstrom=cutoff, mass_u=mass, cells_per_axis=cells_per_axis,
         lattice_angstrom=(4 / (density / BOHR_TO_ANGSTROM**3)) ** (1 / 3),
-        temperature_k=workflow["ion_temperature_ev"] * EV_TO_KELVIN,
-        seed=20260825 + round(workflow["temperature_ev"] * 10),
+        temperature_k=result["ion_temperature_ev"] * EV_TO_KELVIN,
+        seed=20260825 + round(result["temperature_ev"] * 10),
         timestep_ps=dt / omega * atomic_time_ps, thermostat_damp_ps=0.5 / omega * atomic_time_ps,
         equilibration_steps=equil_steps, production_steps=prod_steps, rdf_bins=rdf_bins,
         rdf_every=rdf_every, rdf_block_steps=50 * rdf_every,

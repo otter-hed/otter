@@ -179,10 +179,10 @@ def test_gallery_is_standalone_is_sc_and_uses_direct_tables() -> None:
     source = SCRIPT.read_text(encoding="utf-8")
     ast.parse(source, filename=str(SCRIPT))
     assert "benchmarks.runners" not in source
-    assert "PlasmaWorkflowConfig" in source
-    assert "solve_plasma_workflow(" in source
+    assert "Plasma" in source
+    assert ".solve()" in source
     assert "SCFeedbackConfig" in source
-    assert "solve_sc_feedback_workflow(" in source
+    assert "solve_sc_feedback(" in source
     source += (ROOT / "benchmarks/examples/plot_starrett_saumon_2013_electronic.rst").read_text()
     assert "converged IS chemical potential" in source
     assert "Appendix B" in source and "initial guess" in source

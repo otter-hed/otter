@@ -9,15 +9,16 @@ from typing import Any
 import numpy as np
 
 from otter.io.files import repository_root
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+import otter
+from otter import parse_formula_composition
 from otter.numerics.constants import KELVIN_TO_EV
 
 
 # =============================================================================
 # User input
 # =============================================================================
-ELEMENTS = ("C", "H")
-COUNTS = (1.0, 1.36)
+FORMULA = "CH1.36"
+ELEMENTS, COUNTS = parse_formula_composition(FORMULA)
 RHO_G_CC = 5.0
 TEMPERATURE_K = 100_000.0
 TE_EV = TEMPERATURE_K * KELVIN_TO_EV
@@ -40,14 +41,13 @@ OUTPUT_DIR = ROOT / "benchmarks" / "outputs" / "ch136_mixture_workflow_100kk"
 RECOMPUTED_PATH = OUTPUT_DIR / "recomputed" / "CH1p36_5gcc_100kK.npz"
 
 
-def workflow_config() -> PlasmaWorkflowConfig:
-    """Return the complete public configuration for the archive."""
-    return PlasmaWorkflowConfig(
-        elements=list(ELEMENTS),
-        counts=list(COUNTS),
-        temperature_ev=TE_EV,
-        ion_temperature_ev=TI_EV,
+def make_plasma() -> otter.Plasma:
+    """Set the CH1.36 state at 100 kK."""
+    return otter.Plasma(
+        formula=FORMULA,
         rho_g_cc=RHO_G_CC,
+        Te_ev=TE_EV,
+        Ti_ev=TI_EV,
     )
 
 
@@ -55,9 +55,9 @@ def result_arrays(workflow: dict[str, Any], elapsed_s: float) -> dict[str, np.nd
     """Convert one strictly accepted workflow into a pickle-free archive."""
     electronic, ion = validated_mixture(
         workflow,
-        species_symbols=ELEMENTS,
+        species_symbols=tuple(ELEMENTS),
         mu_e_tol_ha=COMMON_MU_TOL_HA,
-        hnc_tol=workflow_config().hnc_tol,
+        hnc_tol=make_plasma().hnc_tol,
         hnc_closure_tol=HNC_CLOSURE_TOL,
     )
     species = electronic["species"]
@@ -105,9 +105,9 @@ def result_arrays(workflow: dict[str, Any], elapsed_s: float) -> dict[str, np.nd
 def calculate_with_otter() -> dict[str, np.ndarray]:
     """Run and save the complete calculation defined above."""
     started = time.perf_counter()
-    workflow = solve_plasma_workflow(workflow_config())
+    result = make_plasma().solve()
     elapsed_s = time.perf_counter() - started
-    arrays = result_arrays(workflow, elapsed_s)
+    arrays = result_arrays(result, elapsed_s)
     RECOMPUTED_PATH.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(RECOMPUTED_PATH, **arrays)
     print(f"[saved] {RECOMPUTED_PATH}")

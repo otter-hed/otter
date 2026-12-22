@@ -36,3 +36,7 @@ Recorded results
 
 The :download:`LAMMPS protocol <../../../../src/otter/data/reference_data/johnson_et_al_2025_two_temperature_al/johnson_al_rdf.in>`
 specifies the optional trajectory sampling procedure.
+
+Set ``TE_VALUES_EV`` to vary the electron temperature at fixed ``TI_EV``.
+At each temperature, :meth:`otter.Plasma.solve_from_electronic` lets HNC
+and VMHNC use the same electronic state.

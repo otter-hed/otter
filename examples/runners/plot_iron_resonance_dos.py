@@ -20,16 +20,14 @@ over_write = {}
 
 
 def main(**overrides):
-    # Calculation
-    overrides = over_write | overrides
     output = Path("benchmarks/outputs/iron_resonance_dos")
+    options = {"save_data": True, "save_output_dir": output}
     config = FullExternalConfig(
         element=ELEMENT, rho_g_cc=RHO_G_CC, temperature_ev=TE_EV,
-        **({"save_data": True, "save_output_dir": output} | overrides),
+        **(options | over_write | overrides),
     )
     result = solve_resonance_spectrum(config)
 
-    # Visualization
     state = result["state"]
     r, v, ws = state["r"], state["v_full"], state["r_ws"]
     energy, dos = result["energy_ha"], result["dos_per_ha"]

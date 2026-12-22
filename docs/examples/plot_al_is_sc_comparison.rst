@@ -22,3 +22,6 @@ In the ion-structure panels, solid curves show the IS result and dashed curves
 show the SC extension. The SC runtime includes the initial IS calculation.
 
 .. include:: /_static/gallery_results/plot_al_is_sc_comparison/results.rst
+
+The script passes the result of ``plasma.solve()`` to
+:func:`otter.experimental.solve_sc_feedback` for each electronic model.

@@ -11,7 +11,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 
-from otter import PlasmaWorkflowConfig, solve_plasma_workflow
+import otter
+from otter import parse_formula_composition
 from otter.data import REFERENCE_DATA
 from otter.io import save_npz_atomic
 from otter.io.files import sha256_file
@@ -25,7 +26,7 @@ from otter.plotting import PAIR_COLORS, grid_figsize, save_figure, style_context
 RHO_VALUES_G_CC = (2.94, 5.0, 15.0)
 TE_VALUES_KK = (20, 50, 100)
 TI_VALUES_KK = TE_VALUES_KK
-STOICHIOMETRIC_COUNTS = (1.0, 1.36)
+FORMULA = "CH1.36"
 over_write = {}
 # =============================================================================
 
@@ -35,6 +36,7 @@ def main(**overrides) -> None:
     plot_results(states)
 
 
+ELEMENTS, COUNTS = parse_formula_composition(FORMULA)
 PAIR_COLUMNS = {"CC": (0, 1), "CH": (4, 5), "HH": (2, 3)}
 REFERENCE_DIR = REFERENCE_DATA / "starrett_et_al_2014_mixtures_fig3"
 
@@ -68,25 +70,27 @@ def solve_state(
     started = time.perf_counter()
     ti_kk = temperature_kk if ion_temperature_kk is None else ion_temperature_kk
     temperature_ev = 1000.0 * temperature_kk * KELVIN_TO_EV
-    config = PlasmaWorkflowConfig(
-        elements=["C", "H"], counts=STOICHIOMETRIC_COUNTS, rho_g_cc=rho_g_cc,
-        temperature_ev=temperature_ev, ion_temperature_ev=1000.0 * ti_kk * KELVIN_TO_EV,
+    plasma = otter.Plasma(
+        formula=FORMULA,
+        rho_g_cc=rho_g_cc,
+        Te_ev=temperature_ev,
+        Ti_ev=1000.0 * ti_kk * KELVIN_TO_EV,
         **(over_write | overrides),
     )
-    workflow = solve_plasma_workflow(config)
+    result = plasma.solve()
     elapsed_s = time.perf_counter() - started
     electronic, ion = validated_mixture(
-        workflow,
+        result,
         species_symbols=("C", "H"),
         hnc_closure_tol=1e-4,
-        hnc_tol=config.hnc_tol,
-        mu_e_tol_ha=config.mu_e_tol,
+        hnc_tol=plasma.hnc_tol,
+        mu_e_tol_ha=plasma.mu_e_tol,
     )
     r = np.asarray(ion["r"], dtype=float)
     gij = np.asarray(ion["gij_r"], dtype=float)
     if gij.ndim != 3 or gij.shape[:2] != (2, 2):
         raise ValueError(f"Unexpected gij array shape: {gij.shape}.")
-    mask = r <= config.state_r_max_bohr
+    mask = r <= plasma.state_r_max_bohr
     species = [dict(entry) for entry in electronic["species"]]
     payload = {
         "schema_version": np.asarray("otter_gallery_starrett_fig3_v1"),
@@ -95,8 +99,8 @@ def solve_state(
         "temperature_kk": np.asarray(temperature_kk),
         "ion_temperature_kk": np.asarray(ti_kk),
         "temperature_ev": np.asarray(temperature_ev),
-        "species_symbols": np.asarray(("C", "H")),
-        "species_counts": np.asarray(STOICHIOMETRIC_COUNTS),
+        "species_symbols": np.asarray(ELEMENTS),
+        "species_counts": np.asarray(COUNTS),
         "pair_labels": np.asarray(PAIR_ORDER),
         "r_bohr": r[mask],
         "g_ab": np.asarray(
@@ -130,7 +134,7 @@ def solve_all_states(**overrides) -> dict[tuple[float, float, float], dict[str, 
     for (rho, te, ti), payload in loaded.items():
         rho_token = f"{rho:.2f}".replace(".", "p")
         temperatures = f"T{te:g}" if te == ti else f"Te{te:g}_Ti{ti:g}"
-        formula = "CH1p36" if tuple(STOICHIOMETRIC_COUNTS) == (1., 1.36) else f"C{STOICHIOMETRIC_COUNTS[0]:g}H{STOICHIOMETRIC_COUNTS[1]:g}"
+        formula = FORMULA.replace(".", "p")
         path = OUTPUT_DIR / f"{formula}_rho{rho_token}gcc_{temperatures}kK_otter.npz"
         save_npz_atomic(path, payload)
         print(f"[saved] {path}")
@@ -141,7 +145,7 @@ def plot_results(results):
     results = {(key if len(key) == 3 else (*key, key[1])): value for key, value in results.items()}
     equilibrium = {(rho, te) for rho, te, ti in results if te == ti}
     references = (published_curves(equilibrium, pair_order=PAIR_ORDER)
-                  if tuple(STOICHIOMETRIC_COUNTS) == (1., 1.36) else {})
+                  if tuple(COUNTS) == (1., 1.36) else {})
     print(
         f"{'rho':>6s} {'T[kK]':>6s} {'pair':>4s} "
         f"{'RMSE':>10s} {'MAE':>10s} {'max':>10s}"
@@ -239,7 +243,7 @@ def plot_results(results):
             frameon=False,
         )
         formula = "".join(symbol + (rf"$_{{{n:g}}}$" if n != 1 else "")
-                          for symbol, n in zip(("C", "H"), STOICHIOMETRIC_COUNTS, strict=True))
+                          for symbol, n in zip(ELEMENTS, COUNTS, strict=True))
         title = f"{formula}: Starrett et al. (2014), Figure 3" if references else f"{formula} pair distributions"
         fig.suptitle(title, y=0.985)
         if references:

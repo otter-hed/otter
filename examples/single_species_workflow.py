@@ -1,4 +1,4 @@
-"""Minimal one-component electronic -> ionic structure workflow."""
+"""Aluminium electron densities, pair potentials and ion correlations."""
 
 from pathlib import Path
 
@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.ticker import MaxNLocator
 
-from otter import run_formula_workflow
+import otter
 from otter.electronic.orbitals import finite_bound_levels
 from otter.plotting import grid_figsize, save_figure, style_context
 
@@ -33,10 +33,14 @@ def main(**overrides) -> None:
     temperature = f"T{TE_EV:g}" if TI_EV == TE_EV else f"Te{TE_EV:g}_Ti{TI_EV:g}"
     output = OUTPUT_DIR / f"{ELEMENT.lower()}_rho{rho}_{temperature}_state.npz"
     options = {"save_state_path": output, "save_state_npz": SAVE_NPZ}
-    result = run_formula_workflow(
-        ELEMENT, TE_EV, RHO_G_CC, ion_temperature_ev=TI_EV,
+    plasma = otter.Plasma(
+        formula=ELEMENT,
+        rho_g_cc=RHO_G_CC,
+        Te_ev=TE_EV,
+        Ti_ev=TI_EV,
         **(options | over_write | overrides),
     )
+    result = plasma.solve()
     electronic = result["electronic"]["species"][0]["result"]
     with style_context("thesis", palette="bing"):
         figure = plot_structure(electronic, result["ion"])

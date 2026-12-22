@@ -7,12 +7,7 @@ import pytest
 
 import otter.electronic.mixture as mixmod
 from otter.electronic.mixture import MixtureConfig, solve_mixture_full
-from otter.workflows import (
-    PlasmaWorkflowConfig,
-    _electronic_convergence_issues,
-    continue_plasma_workflow_from_electronic_result,
-    solve_plasma_workflow,
-)
+from otter.plasma import Plasma, _electronic_convergence_issues
 
 
 def _fake_species_result(cfg_species, *, mu: float, converged: bool) -> dict:
@@ -1668,17 +1663,15 @@ def test_easy_multicomponent_root_skips_adaptive_refinement(
 
 def test_tf_three_species_root_closes_with_primary_budget(capsys) -> None:
     """C10H8O4 TF closes using the default chemical-potential tolerance."""
-    result = solve_plasma_workflow(
-        PlasmaWorkflowConfig(
-            elements=["C", "H", "O"],
-            counts=[10.0, 8.0, 4.0],
-            temperature_ev=8.617333262,
-            rho_g_cc=1.3,
-            electronic_model="tf",
-            run_mode="full",
-            show_progress=True,
-        )
-    )["electronic"]["result"]
+    result = Plasma(
+        elements=["C", "H", "O"],
+        counts=[10.0, 8.0, 4.0],
+        Te_ev=8.617333262,
+        rho_g_cc=1.3,
+        electronic_model="tf",
+        run_mode="full",
+        show_progress=True,
+    ).solve()["electronic"]["result"]
     output = capsys.readouterr().out
     assert "Zbar_WS=" not in output
     for entry in result["species"]:
@@ -1990,12 +1983,12 @@ def test_raw_screening_charge_mismatch_is_identified_before_qoz() -> None:
 
 
 def test_final_rerun_mu_residual_is_rejected_before_qoz() -> None:
-    cfg = PlasmaWorkflowConfig(
+    cfg = Plasma(
         elements=["C", "H"],
         counts=[1.0, 1.0],
-        temperature_ev=10.0,
+        Te_ev=10.0,
         rho_g_cc=1.0,
-        ion_temperature_ev=10.0,
+        Ti_ev=10.0,
     )
     electronic = {
         "meta": {
@@ -2010,20 +2003,18 @@ def test_final_rerun_mu_residual_is_rejected_before_qoz() -> None:
         ],
     }
     with pytest.raises(RuntimeError, match=r"final full\+external rerun lost common-mu"):
-        continue_plasma_workflow_from_electronic_result(
-            cfg,
-            electronic_kind="mixture",
-            electronic_result=electronic,
+        cfg.solve_from_electronic(
+            {"kind": "mixture", "result": electronic}
         )
 
 
 def test_final_unresolved_threshold_state_is_rejected_before_qoz() -> None:
-    cfg = PlasmaWorkflowConfig(
+    cfg = Plasma(
         elements=["C", "H"],
         counts=[1.0, 1.0],
-        temperature_ev=10.0,
+        Te_ev=10.0,
         rho_g_cc=1.0,
-        ion_temperature_ev=10.0,
+        Ti_ev=10.0,
     )
     electronic = {
         "meta": {
@@ -2053,20 +2044,18 @@ def test_final_unresolved_threshold_state_is_rejected_before_qoz() -> None:
         ],
     }
     with pytest.raises(RuntimeError, match="unresolved threshold bound state"):
-        continue_plasma_workflow_from_electronic_result(
-            cfg,
-            electronic_kind="mixture",
-            electronic_result=electronic,
+        cfg.solve_from_electronic(
+            {"kind": "mixture", "result": electronic}
         )
 
 
 def test_raw_screening_charge_mismatch_is_rejected_before_qoz() -> None:
-    cfg = PlasmaWorkflowConfig(
+    cfg = Plasma(
         elements=["C", "H"],
         counts=[1.0, 1.0],
-        temperature_ev=10.0,
+        Te_ev=10.0,
         rho_g_cc=1.0,
-        ion_temperature_ev=10.0,
+        Ti_ev=10.0,
     )
     electronic = {
         "meta": {
@@ -2100,10 +2089,8 @@ def test_raw_screening_charge_mismatch_is_rejected_before_qoz() -> None:
         ],
     }
     with pytest.raises(RuntimeError, match="raw screening charge relative error"):
-        continue_plasma_workflow_from_electronic_result(
-            cfg,
-            electronic_kind="mixture",
-            electronic_result=electronic,
+        cfg.solve_from_electronic(
+            {"kind": "mixture", "result": electronic}
         )
 
 

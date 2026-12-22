@@ -188,7 +188,8 @@ def plot_density_dos(spectra):
 
 def configuration(rho, **over_write):
     return FullExternalConfig(
-        element=ELEMENT, temperature_ev=TE_EV, rho_g_cc=rho, run_mode="full", **over_write,
+        element=ELEMENT, rho_g_cc=rho, temperature_ev=TE_EV,
+        run_mode="full", **over_write,
     )
 
 

@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 import numpy as np
-from otter import run_formula_workflow
+import otter
 from otter.io.state import StateExportOptions, build_state_arrays
 
 
@@ -65,13 +65,17 @@ def main() -> None:
     ions = []
     for rho in example.RHO_VALUES_G_CC:
         state_started = time.perf_counter()
-        workflow = run_formula_workflow(
-            example.ELEMENT, example.TE_EV, rho, ion_temperature_ev=example.TI_EV,
+        plasma = otter.Plasma(
+            formula=example.ELEMENT,
+            rho_g_cc=rho,
+            Te_ev=example.TE_EV,
+            Ti_ev=example.TI_EV,
             **example.over_write,
         )
-        ions.append((rho, workflow["ion"]))
+        result = plasma.solve()
+        ions.append((rho, result["ion"]))
         states.append(pack_workflow(
-            workflow, rho, time.perf_counter() - state_started, element=example.ELEMENT,
+            result, rho, time.perf_counter() - state_started, element=example.ELEMENT,
             te_ev=example.TE_EV, ti_ev=example.TI_EV,
         ))
     payload = {

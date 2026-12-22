@@ -173,24 +173,23 @@ def _nondefault_configuration(configuration: Mapping[str, Any]) -> dict[str, Any
     and intentional overrides without making reproducibility depend on the
     defaults of the Otter version used to read the file.
     """
-    # Imported lazily because workflows imports this module only when an
-    # export is requested.
-    from otter.workflows import PlasmaWorkflowConfig
+    from otter.plasma import Plasma, _STATE_KEYS
 
     compact: dict[str, Any] = {}
-    for definition in fields(PlasmaWorkflowConfig):
-        if definition.name not in configuration:
+    for definition in fields(Plasma):
+        key = _STATE_KEYS.get(definition.name, definition.name)
+        if key not in configuration:
             continue
-        value = configuration[definition.name]
+        value = configuration[key]
         if definition.default is not MISSING:
             default = definition.default
         elif definition.default_factory is not MISSING:
             default = definition.default_factory()
         else:
-            compact[definition.name] = _json_safe(value)
+            compact[key] = _json_safe(value)
             continue
         if _json_safe(value) != _json_safe(default):
-            compact[definition.name] = _json_safe(value)
+            compact[key] = _json_safe(value)
     return compact
 
 

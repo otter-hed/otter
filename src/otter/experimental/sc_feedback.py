@@ -1,10 +1,10 @@
 """
 Experimental Starrett self-consistent AA <-> QOZ/HNC feedback.
 
-The production plasma workflow is the ion-sphere (IS) construction.  This
-module adds the outer iteration described by Starrett and Saumon (2014): the
-IS ion structure is fed back into the full/external average-atom calculation,
-new screening clouds are calculated, and QOZ/HNC is solved again.
+Otter uses the ion-sphere (IS) construction by default. The outer iteration
+of Starrett and Saumon (2014) uses the IS ion structure to update the full
+and external average atoms, recalculate screening clouds and solve QOZ/HNC
+again.
 
 For a mixture, the ionic background seen by a central species ``i`` is the
 charge-weighted sum over every pair channel ``g_ij``.  At fixed mixture volume
@@ -41,13 +41,11 @@ from otter.electronic.full_external import (
     solve_full_then_external,
     with_continuation_initial_guess,
 )
-from otter.workflows import (
-    PlasmaWorkflowConfig,
+from otter.plasma import (
+    Plasma,
     _common_aa_overrides,
     _species_entries_from_electronic,
     _validate_common_mu,
-    resolve_plasma_composition,
-    continue_plasma_workflow_from_electronic_result,
 )
 
 
@@ -96,8 +94,7 @@ class SCFeedbackConvergenceError(RuntimeError):
         self.result = result
 
     def __reduce__(self):
-        # Benchmark producers use ProcessPoolExecutor. Preserve the diagnostic
-        # payload across its exception transport, not only within one process.
+        # Keep the last iteration available when a worker raises the error.
         return type(self), (str(self), self.result)
 
 
@@ -361,14 +358,14 @@ def _replace_electronic_results(
     return kind, electronic
 
 
-def solve_sc_feedback_workflow(
-    workflow_cfg: PlasmaWorkflowConfig,
-    is_workflow: dict[str, Any],
+def solve_sc_feedback(
+    plasma: Plasma,
+    is_result: dict[str, Any],
     *,
     feedback_cfg: SCFeedbackConfig | None = None,
 ) -> dict[str, Any]:
     """
-    Continue one converged IS workflow to an SC AA <-> QOZ/HNC solution.
+    Start self-consistent AA and QOZ/HNC iterations from a converged IS result.
 
     The IS chemical potential and, for mixtures, the IS volume partition are
     held fixed.  Every mixture AA receives the full charge-weighted ``g_ij``
@@ -379,38 +376,35 @@ def solve_sc_feedback_workflow(
     (4)/(7), and the IS chemical potential remains fixed.
 
     Orbital SC steps default to zero-tail matching of shallow bound states.
-    Explicit AA/species overrides take precedence; ordinary IS and TF defaults
-    are unchanged. Matching retains the existing threshold acceptance checks.
+    Explicit AA and species settings take precedence. Threshold checks still
+    apply. These settings do not change the defaults for IS or TF calculations.
     """
     controls = SCFeedbackConfig() if feedback_cfg is None else feedback_cfg
-    if is_workflow.get("ion", None) is None:
+    if is_result.get("ion", None) is None:
         raise ValueError(
             "SC feedback requires an IS workflow with QOZ/HNC ion structure."
         )
-    if workflow_cfg.ion_temperature_ev is None:
-        raise ValueError("SC feedback requires ion_temperature_ev.")
+    if plasma.Ti_ev is None:
+        raise ValueError("SC feedback requires Ti_ev.")
 
-    previous = is_workflow
-    symbols, counts = resolve_plasma_composition(
-        formula=workflow_cfg.formula, elements=workflow_cfg.elements,
-        counts=workflow_cfg.counts, number_fraction=workflow_cfg.number_fraction,
-    )
+    previous = is_result
+    symbols, counts = plasma._composition()
     entries = _species_entries_from_electronic(
-        workflow_cfg, symbols=symbols, counts=counts,
+        plasma, symbols=symbols, counts=counts,
         electronic_kind=previous["electronic"]["kind"],
         electronic_result=previous["electronic"]["result"],
     )
     if list(previous["species_symbols"]) != symbols:
         raise ValueError("IS species order does not match the SC composition.")
     if previous["electronic"]["kind"] == "mixture":
-        _validate_common_mu(workflow_cfg, previous["electronic"]["result"], entries)
-    common_options = _common_aa_overrides(workflow_cfg)
+        _validate_common_mu(plasma, previous["electronic"]["result"], entries)
+    common_options = _common_aa_overrides(plasma)
     weights = _volume_weights(previous, entries)
     fixed_mu = _fixed_is_mu(previous)
     n0_common = float(
         ideal_unbound_density(
             float(fixed_mu),
-            float(workflow_cfg.temperature_ev) * EV_TO_HA,
+            float(plasma.Te_ev) * EV_TO_HA,
             method="exact",
         )
     )
@@ -419,7 +413,7 @@ def solve_sc_feedback_workflow(
     history: list[dict[str, Any]] = []
     converged = False
     refine_enabled = (
-        str(workflow_cfg.electronic_model).strip().lower() != "tf"
+        str(plasma.electronic_model).strip().lower() != "tf"
         and controls.inner_full_tol_scale is not None
     )
     inner_refined = False
@@ -433,7 +427,7 @@ def solve_sc_feedback_workflow(
             zbar=np.atleast_1d(state_ion["zbar"]),
             partial_ion_density=np.atleast_1d(state_ion["n_i"]),
             field_free_electron_density=n0_common,
-            electron_temperature_ev=float(workflow_cfg.temperature_ev),
+            electron_temperature_ev=float(plasma.Te_ev),
         )
 
     v_target = correlation_target(previous)
@@ -461,7 +455,7 @@ def solve_sc_feedback_workflow(
         for idx, sp in enumerate(current_entries):
             symbol = str(sp["element"])
             overrides = {
-                **common_options, **workflow_cfg.species_overrides.get(symbol, {})
+                **common_options, **plasma.species_overrides.get(symbol, {})
             }
             electronic_model = _normalize_electronic_model(
                 overrides["electronic_model"]
@@ -480,8 +474,8 @@ def solve_sc_feedback_workflow(
             overrides.update(
                 {
                     "element": symbol,
-                    "temperature_ev": float(workflow_cfg.temperature_ev),
-                    "rho_g_cc": float(workflow_cfg.rho_g_cc),
+                    "temperature_ev": float(plasma.Te_ev),
+                    "rho_g_cc": float(plasma.rho_g_cc),
                     "electronic_model": electronic_model,
                     "run_mode": "full+ext",
                     "r_ws_override_bohr": float(sp["r_ws_bohr"]),
@@ -495,8 +489,8 @@ def solve_sc_feedback_workflow(
                     "v_corr_full_r": r_ion,
                     "v_corr_ext": np.asarray(v_mixed[idx], dtype=float),
                     "v_corr_ext_r": r_ion,
-                    "show_scf_progress": bool(workflow_cfg.show_progress),
-                    "verbose": bool(workflow_cfg.verbose),
+                    "show_scf_progress": bool(plasma.show_progress),
+                    "verbose": bool(plasma.verbose),
                     "save_data": False,
                 }
             )
@@ -564,10 +558,8 @@ def solve_sc_feedback_workflow(
             results,
             iteration=outer,
         )
-        current = continue_plasma_workflow_from_electronic_result(
-            workflow_cfg,
-            electronic_kind=kind,
-            electronic_result=electronic_result,
+        current = plasma.solve_from_electronic(
+            {"kind": kind, "result": electronic_result}
         )
         d_g = _max_g_change(previous, current)
         # Evaluate Eq. (19) on the NEW AA/HNC output against the potential
@@ -629,7 +621,7 @@ def solve_sc_feedback_workflow(
         "v_corr_scale": float(controls.v_corr_scale),
         "inner_full_tol_scale": controls.inner_full_tol_scale,
         "potential_convergence_metric": "unmixed_current_output_minus_used_input",
-        "electronic_model": str(workflow_cfg.electronic_model),
+        "electronic_model": str(plasma.electronic_model),
         "reference": (
             "C. E. Starrett and D. Saumon, High Energy Density Physics "
             "10, 35-42 (2014), Sec. 2.4, Eqs. (19)-(20), "
@@ -668,5 +660,5 @@ __all__ = [
     "SCFeedbackConvergenceError",
     "estimate_mixture_correlation_potentials",
     "mixture_ionic_background_profiles",
-    "solve_sc_feedback_workflow",
+    "solve_sc_feedback",
 ]

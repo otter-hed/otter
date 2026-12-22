@@ -7,7 +7,7 @@ from otter.experimental.sc_feedback import (
     SCFeedbackConvergenceError,
     estimate_mixture_correlation_potentials,
     mixture_ionic_background_profiles,
-    solve_sc_feedback_workflow,
+    solve_sc_feedback,
 )
 
 __all__ = [
@@ -15,5 +15,5 @@ __all__ = [
     "SCFeedbackConvergenceError",
     "estimate_mixture_correlation_potentials",
     "mixture_ionic_background_profiles",
-    "solve_sc_feedback_workflow",
+    "solve_sc_feedback",
 ]

@@ -7,7 +7,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-from otter import rayleigh_weight, run_formula_workflow
+import otter
+from otter import rayleigh_weight
 from otter.plotting import grid_figsize, save_figure, style_context
 
 # =============================================================================
@@ -28,12 +29,20 @@ def main() -> None:
     states = []
     for rho in RHO_VALUES_G_CC:
         path = OUTPUT_DIR / f"{ELEMENT}_rho{rho:g}_Te{TE_EV:g}_Ti{TI_EV:g}.npz"
-        workflow = run_formula_workflow(
-            ELEMENT, TE_EV, rho, ion_temperature_ev=TI_EV,
-            **({"save_state_npz": True, "save_state_path": path,
-                "state_export_profile": "ion_structure"} | over_write),
+        options = {
+            "save_state_npz": True,
+            "save_state_path": path,
+            "state_export_profile": "ion_structure",
+        }
+        plasma = otter.Plasma(
+            formula=ELEMENT,
+            rho_g_cc=rho,
+            Te_ev=TE_EV,
+            Ti_ev=TI_EV,
+            **(options | over_write),
         )
-        states.append((rho, workflow["ion"]))
+        result = plasma.solve()
+        states.append((rho, result["ion"]))
     plot(states)
     plt.show()
 

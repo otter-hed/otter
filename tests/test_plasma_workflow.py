@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import otter.workflows as wf
+import otter.plasma as wf
 
 
 def _screening_profile(r, charge):
@@ -58,9 +58,9 @@ def test_resolve_plasma_composition_allows_single_species_without_counts() -> No
 
 
 def test_workflow_defaults_to_partition_charge_and_strict_hnc_output_closure() -> None:
-    cfg = wf.PlasmaWorkflowConfig(
+    cfg = wf.Plasma(
         elements=["H"],
-        temperature_ev=10.0,
+        Te_ev=10.0,
         rho_g_cc=1.0,
     )
     assert cfg.qoz_zbar_mode == "pseudoatom_partition"
@@ -77,17 +77,18 @@ def test_workflow_defaults_to_partition_charge_and_strict_hnc_output_closure() -
     assert wf._species_parallel_jobs_default(cfg, 2) == 1
 
 
-def test_workflow_config_solve_method_uses_high_level_entry_point(monkeypatch) -> None:
-    cfg = wf.PlasmaWorkflowConfig(
-        elements=["H"],
-        temperature_ev=10.0,
-        rho_g_cc=1.0,
-    )
-    expected = {"ok": True}
-    monkeypatch.setattr(
-        wf, "solve_plasma_workflow", lambda value: expected if value is cfg else None
-    )
-    assert cfg.solve() is expected
+def test_solve_passes_the_original_plasma_once(monkeypatch) -> None:
+    plasma = wf.Plasma(formula="Al", Te_ev=10.0, rho_g_cc=2.7)
+    calls = []
+
+    def solve(obj, *, symbols, counts):
+        calls.append(obj)
+        return "single_species", {"mu": 0.25, "r_ws": 1.5}
+
+    monkeypatch.setattr(wf, "_solve_electronic_structure", solve)
+    result = plasma.solve()
+    assert len(calls) == 1 and calls[0] is plasma
+    assert result["electronic"]["kind"] == "single_species"
 
 
 def test_workflow_rejects_nonpositive_hnc_closure_transform_tolerance() -> None:
@@ -95,20 +96,20 @@ def test_workflow_rejects_nonpositive_hnc_closure_transform_tolerance() -> None:
         ValueError,
         match="hnc_closure_transform_tol must be positive",
     ):
-        wf.PlasmaWorkflowConfig(
+        wf.Plasma(
             elements=["H"],
-            temperature_ev=10.0,
+            Te_ev=10.0,
             rho_g_cc=1.0,
             hnc_closure_transform_tol=0.0,
         )
 
 
 def test_workflow_normalizes_vmhnc_and_rejects_mixture_use() -> None:
-    cfg = wf.PlasmaWorkflowConfig(
+    cfg = wf.Plasma(
         elements=["Al"],
-        temperature_ev=5.0,
+        Te_ev=5.0,
         rho_g_cc=2.7,
-        ion_temperature_ev=5.0,
+        Ti_ev=5.0,
         hnc_bridge_model="vmhnc",
     )
     assert cfg.hnc_bridge_model == "rosenfeld_ashcroft"
@@ -121,16 +122,16 @@ def test_workflow_normalizes_vmhnc_and_rejects_mixture_use() -> None:
     assert "CarnahanStarling1969" in cfg.citation_keys
 
     with pytest.raises(ValueError, match="one-component ion fluids"):
-        wf.PlasmaWorkflowConfig(
+        wf.Plasma(
             formula="CH2",
-            temperature_ev=5.0,
+            Te_ev=5.0,
             rho_g_cc=1.0,
-            ion_temperature_ev=5.0,
+            Ti_ev=5.0,
             hnc_bridge_model="rosenfeld_ashcroft",
         )
 
 
-def test_solve_plasma_workflow_dispatches_single_species_electronic() -> None:
+def test_solve_dispatches_single_species_electronic() -> None:
     """A one-species explicit composition should use the single-species AA runner."""
     old_full = wf.solve_full_then_external
     old_mix = wf.solve_mixture_full_then_ext
@@ -152,13 +153,11 @@ def test_solve_plasma_workflow_dispatches_single_species_electronic() -> None:
     try:
         wf.solve_full_then_external = _fake_full
         wf.solve_mixture_full_then_ext = _fake_mix
-        result = wf.solve_plasma_workflow(
-            wf.PlasmaWorkflowConfig(
-                elements=["Al"],
-                temperature_ev=10.0,
-                rho_g_cc=2.7,
-            )
-        )
+        result = wf.Plasma(
+            elements=["Al"],
+            Te_ev=10.0,
+            rho_g_cc=2.7,
+        ).solve()
     finally:
         wf.solve_full_then_external = old_full
         wf.solve_mixture_full_then_ext = old_mix
@@ -187,13 +186,11 @@ def test_workflow_compact_report_and_quiet_mode(monkeypatch, capsys) -> None:
         }
 
     monkeypatch.setattr(wf, "solve_full_then_external", _fake_full)
-    wf.solve_plasma_workflow(
-        wf.PlasmaWorkflowConfig(
-            elements=["Al"],
-            temperature_ev=10.0,
-            rho_g_cc=2.7,
-        )
-    )
+    wf.Plasma(
+        elements=["Al"],
+        Te_ev=10.0,
+        rho_g_cc=2.7,
+    ).solve()
     report = capsys.readouterr().out
     assert "Otter " in report
     assert "[run] Al | rho=2.7 g/cm^3 | Te=10 eV" in report
@@ -201,18 +198,16 @@ def test_workflow_compact_report_and_quiet_mode(monkeypatch, capsys) -> None:
     assert "Te=10 eV" in report
     assert "[done] total time=" in report
 
-    wf.solve_plasma_workflow(
-        wf.PlasmaWorkflowConfig(
-            elements=["Al"],
-            temperature_ev=10.0,
-            rho_g_cc=2.7,
-            show_progress=False,
-        )
-    )
+    wf.Plasma(
+        elements=["Al"],
+        Te_ev=10.0,
+        rho_g_cc=2.7,
+        show_progress=False,
+    ).solve()
     assert capsys.readouterr().out == ""
 
 
-def test_solve_plasma_workflow_dispatches_multicomponent_electronic() -> None:
+def test_solve_dispatches_multicomponent_electronic() -> None:
     """A multi-species explicit composition should use the generic mixture runner."""
     old_full = wf.solve_full_then_external
     old_mix = wf.solve_mixture_full_then_ext
@@ -266,14 +261,12 @@ def test_solve_plasma_workflow_dispatches_multicomponent_electronic() -> None:
     try:
         wf.solve_full_then_external = _fake_full
         wf.solve_mixture_full_then_ext = _fake_mix
-        result = wf.solve_plasma_workflow(
-            wf.PlasmaWorkflowConfig(
-                elements=["C", "H"],
-                counts=[1.0, 2.0],
-                temperature_ev=10.0,
-                rho_g_cc=5.0,
-            )
-        )
+        result = wf.Plasma(
+            elements=["C", "H"],
+            counts=[1.0, 2.0],
+            Te_ev=10.0,
+            rho_g_cc=5.0,
+        ).solve()
     finally:
         wf.solve_full_then_external = old_full
         wf.solve_mixture_full_then_ext = old_mix
@@ -285,7 +278,7 @@ def test_solve_plasma_workflow_dispatches_multicomponent_electronic() -> None:
     assert int(seen["cfg"].species_parallel_jobs) == 2
 
 
-def test_solve_plasma_workflow_runs_one_component_ion_structure_when_ti_is_given() -> (
+def test_solve_runs_one_component_ion_structure_when_ti_is_given() -> (
     None
 ):
     """Providing Ti for one species should continue to one-component HNC."""
@@ -333,14 +326,12 @@ def test_solve_plasma_workflow_runs_one_component_ion_structure_when_ti_is_given
         wf.solve_full_then_external = _fake_full
         wf.build_effective_vii_from_nscr = _fake_build
         wf.hnc_solver = _fake_hnc
-        result = wf.solve_plasma_workflow(
-            wf.PlasmaWorkflowConfig(
-                elements=["Al"],
-                temperature_ev=10.0,
-                rho_g_cc=2.7,
-                ion_temperature_ev=10.0,
-            )
-        )
+        result = wf.Plasma(
+            elements=["Al"],
+            Te_ev=10.0,
+            rho_g_cc=2.7,
+            Ti_ev=10.0,
+        ).solve()
     finally:
         wf.solve_full_then_external = old_full
         wf.build_effective_vii_from_nscr = old_build
@@ -443,11 +434,11 @@ def test_one_component_workflow_selects_vmhnc_without_changing_qoz_potential(
             AssertionError("Plain HNC must not run for VMHNC.")
         ),
     )
-    cfg = wf.PlasmaWorkflowConfig(
+    cfg = wf.Plasma(
         elements=["Al"],
-        temperature_ev=5.0,
+        Te_ev=5.0,
         rho_g_cc=2.7,
-        ion_temperature_ev=5.0,
+        Ti_ev=5.0,
         qoz_linear_n_points=128,
         hnc_bridge_model="rosenfeld_ashcroft",
     )
@@ -501,10 +492,10 @@ def test_one_component_ion_structure_rejects_unconverged_hnc_map() -> None:
             [1.0, 1.0, 1.0],
         )
 
-    cfg = wf.PlasmaWorkflowConfig(
+    cfg = wf.Plasma(
         elements=["C"],
-        temperature_ev=10.0,
-        ion_temperature_ev=10.0,
+        Te_ev=10.0,
+        Ti_ev=10.0,
         rho_g_cc=1.0,
         qoz_linear_n_points=128,
         hnc_require_converged=True,
@@ -597,10 +588,10 @@ def test_one_component_ion_structure_falls_back_to_strict_continuation() -> None
             ],
         )
 
-    cfg = wf.PlasmaWorkflowConfig(
+    cfg = wf.Plasma(
         elements=["Al"],
-        temperature_ev=30.0,
-        ion_temperature_ev=1.0,
+        Te_ev=30.0,
+        Ti_ev=1.0,
         rho_g_cc=2.7,
         qoz_linear_n_points=128,
         hnc_require_converged=True,
@@ -632,7 +623,7 @@ def test_one_component_ion_structure_falls_back_to_strict_continuation() -> None
     assert seen["projection"] == "none"
 
 
-def test_solve_plasma_workflow_runs_multicomponent_ion_structure_when_ti_is_given() -> (
+def test_solve_runs_multicomponent_ion_structure_when_ti_is_given() -> (
     None
 ):
     """Providing Ti for a mixture should continue to multicomponent HNC."""
@@ -730,15 +721,13 @@ def test_solve_plasma_workflow_runs_multicomponent_ion_structure_when_ti_is_give
         wf.solve_mixture_full_then_ext = _fake_mix
         wf.build_effective_vij_from_nscr = _fake_build
         wf.hnc_solver_multicomponent_continuation = _fake_hnc
-        result = wf.solve_plasma_workflow(
-            wf.PlasmaWorkflowConfig(
-                elements=["C", "H"],
-                counts=[1.0, 2.0],
-                temperature_ev=10.0,
-                rho_g_cc=5.0,
-                ion_temperature_ev=10.0,
-            )
-        )
+        result = wf.Plasma(
+            elements=["C", "H"],
+            counts=[1.0, 2.0],
+            Te_ev=10.0,
+            rho_g_cc=5.0,
+            Ti_ev=10.0,
+        ).solve()
     finally:
         wf.solve_mixture_full_then_ext = old_mix
         wf.build_effective_vij_from_nscr = old_build
@@ -768,7 +757,7 @@ def test_solve_plasma_workflow_runs_multicomponent_ion_structure_when_ti_is_give
     assert float(result["ion"]["closure_transform_max_abs"]) < 1.0e-14
 
 
-def test_continue_plasma_workflow_from_electronic_result_reuses_saved_electronic_payload() -> (
+def test_solve_from_electronic_reuses_saved_electronic_payload() -> (
     None
 ):
     """A cached electronic payload should be reusable without rerunning AA."""
@@ -862,16 +851,14 @@ def test_continue_plasma_workflow_from_electronic_result_reuses_saved_electronic
     try:
         wf.build_effective_vij_from_nscr = _fake_build
         wf.hnc_solver_multicomponent_continuation = _fake_hnc
-        result = wf.continue_plasma_workflow_from_electronic_result(
-            wf.PlasmaWorkflowConfig(
-                elements=["C", "H"],
-                counts=[1.0, 2.0],
-                temperature_ev=10.0,
-                rho_g_cc=5.0,
-                ion_temperature_ev=10.0,
-            ),
-            electronic_kind="mixture",
-            electronic_result=electronic_result,
+        result = wf.Plasma(
+            elements=["C", "H"],
+            counts=[1.0, 2.0],
+            Te_ev=10.0,
+            rho_g_cc=5.0,
+            Ti_ev=10.0,
+        ).solve_from_electronic(
+            {"kind": "mixture", "result": electronic_result}
         )
     finally:
         wf.build_effective_vij_from_nscr = old_build
@@ -927,12 +914,12 @@ def test_prepared_multicomponent_qoz_is_reused_across_ion_temperatures() -> None
     }
 
     def _config(ti_ev):
-        return wf.PlasmaWorkflowConfig(
+        return wf.Plasma(
             elements=["C", "H"],
             counts=[1.0, 2.0],
-            temperature_ev=10.0,
+            Te_ev=10.0,
             rho_g_cc=5.0,
-            ion_temperature_ev=ti_ev,
+            Ti_ev=ti_ev,
             qoz_linear_n_points=64,
             qoz_pad_factor=1.0,
             allow_unconverged_aa=True,
@@ -975,22 +962,16 @@ def test_prepared_multicomponent_qoz_is_reused_across_ion_temperatures() -> None
     try:
         wf.build_effective_vij_from_nscr = _fake_build
         wf.hnc_solver_multicomponent_continuation = _fake_hnc
-        preparation = wf.prepare_multicomponent_ion_structure_from_electronic_result(
-            _config(None),
-            electronic_kind="mixture",
-            electronic_result=electronic_result,
+        preparation = _config(None).prepare_qoz(
+            {"kind": "mixture", "result": electronic_result}
         )
-        low_ti = wf.continue_plasma_workflow_from_electronic_result(
-            _config(5.0),
-            electronic_kind="mixture",
-            electronic_result=electronic_result,
-            multicomponent_preparation=preparation,
+        low_ti = _config(5.0).solve_from_electronic(
+            {"kind": "mixture", "result": electronic_result},
+            preparation=preparation
         )
-        high_ti = wf.continue_plasma_workflow_from_electronic_result(
-            _config(10.0),
-            electronic_kind="mixture",
-            electronic_result=electronic_result,
-            multicomponent_preparation=preparation,
+        high_ti = _config(10.0).solve_from_electronic(
+            {"kind": "mixture", "result": electronic_result},
+            preparation=preparation
         )
     finally:
         wf.build_effective_vij_from_nscr = old_build
@@ -1007,11 +988,9 @@ def test_prepared_multicomponent_qoz_is_reused_across_ion_temperatures() -> None
     )
     electronic_result["species"][0]["result"]["n_scr"][0] *= 1.01
     with pytest.raises(ValueError, match="does not match the supplied electronic"):
-        wf.continue_plasma_workflow_from_electronic_result(
-            _config(7.0),
-            electronic_kind="mixture",
-            electronic_result=electronic_result,
-            multicomponent_preparation=preparation,
+        _config(7.0).solve_from_electronic(
+            {"kind": "mixture", "result": electronic_result},
+            preparation=preparation
         )
 
 
@@ -1020,11 +999,11 @@ if __name__ == "__main__":
     test_parse_formula_composition_supports_single_and_multi_digit_counts()
     test_resolve_plasma_composition_supports_explicit_counts()
     test_resolve_plasma_composition_allows_single_species_without_counts()
-    test_solve_plasma_workflow_dispatches_single_species_electronic()
-    test_solve_plasma_workflow_dispatches_multicomponent_electronic()
-    test_solve_plasma_workflow_runs_one_component_ion_structure_when_ti_is_given()
-    test_solve_plasma_workflow_runs_multicomponent_ion_structure_when_ti_is_given()
-    test_continue_plasma_workflow_from_electronic_result_reuses_saved_electronic_payload()
+    test_solve_dispatches_single_species_electronic()
+    test_solve_dispatches_multicomponent_electronic()
+    test_solve_runs_one_component_ion_structure_when_ti_is_given()
+    test_solve_runs_multicomponent_ion_structure_when_ti_is_given()
+    test_solve_from_electronic_reuses_saved_electronic_payload()
 
 
 @pytest.mark.parametrize("composition", [
@@ -1035,4 +1014,4 @@ if __name__ == "__main__":
 ])
 def test_rejects_ambiguous_or_nonfinite_compositions(composition):
     with pytest.raises(ValueError):
-        wf.PlasmaWorkflowConfig(temperature_ev=10., rho_g_cc=1., **composition)
+        wf.Plasma(Te_ev=10., rho_g_cc=1., **composition)

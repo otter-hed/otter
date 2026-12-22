@@ -95,7 +95,7 @@ def ion_orbital_form_factors(
             raise ValueError(f"{name} must be the complete matching QOZ DST grid.")
     profiles = np.empty((*energies.shape, r_grid.size), dtype=float)
     for index in np.ndindex(energies.shape):
-        # Match workflows._interp_profile_linear, including its endpoint rules.
+        # Match plasma._interp_profile_linear, including its endpoint rules.
         profiles[index] = np.interp(
             r_grid, r_native, density[index], left=float(density[index][0]), right=0.0
         )
