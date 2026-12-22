@@ -218,7 +218,7 @@ Plain HNC is the default. VMHNC currently supports single-component systems only
 Google Colab
 ------------
 
-The notebook uses Otter 0.4.5 to calculate aluminium orbitals, electron
+The notebook uses Otter 0.4.6 to calculate aluminium orbitals, electron
 density, the density of states, pair potentials and ion correlations at
 8.1 g/cm³ and :math:`T_e=T_i=1` eV. See the
 :doc:`aluminium example <gen_examples/plot_al_full_workflow>` for the same state.

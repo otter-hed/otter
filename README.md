@@ -94,7 +94,7 @@ For a carbon–hydrogen mixture at the same conditions, change only
 `formula` to `"CH1.36"`. Omit `Ti_ev` for electronic structure alone
 (`result["ion"] is None`).
 
-Run the aluminium example in Google Colab with Otter 0.4.5.
+Run the aluminium example in Google Colab with Otter 0.4.6.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/otter-hed/otter/blob/main/notebooks/00-otter_intro.ipynb)
 

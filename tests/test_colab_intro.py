@@ -28,18 +28,6 @@ def cells():
     return {cell["id"]: cell for cell in json.loads(NOTEBOOK.read_text())["cells"]}
 
 
-@pytest.fixture
-def published_plasma(monkeypatch):
-    """Compare the published Colab inputs with the equivalent Plasma inputs."""
-    def capture(*, formula, rho_g_cc, temperature_ev, ion_temperature_ev):
-        return Plasma(
-            formula=formula, rho_g_cc=rho_g_cc,
-            Te_ev=temperature_ev, Ti_ev=ion_temperature_ev,
-        )
-
-    monkeypatch.setattr(otter, "PlasmaWorkflowConfig", capture, raising=False)
-
-
 def execute(name, namespace):
     source = "".join(cells()[name]["source"])
     exec(compile(source, f"{NOTEBOOK}:{name}", "exec"), namespace)
@@ -79,7 +67,7 @@ def workflow_result():
 @pytest.mark.parametrize("temperatures", [(1.0, 1.0), (5.0, 10.0)])
 @pytest.mark.parametrize("uniform_axes", [False, True])
 def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
-    tmp_path, monkeypatch, temperatures, capsys, uniform_axes, published_plasma,
+    tmp_path, monkeypatch, temperatures, capsys, uniform_axes,
 ):
     namespace, calls = {}, []
     result = workflow_result()
@@ -206,7 +194,7 @@ def test_colab_runs_outside_checkout_with_gallery_settings_and_redraws(
         plt.close("all")
 
 
-def test_colab_configuration_matches_al_gallery(monkeypatch, published_plasma):
+def test_colab_configuration_matches_al_gallery(monkeypatch):
     path = ROOT / "examples/runners/plot_al_full_workflow.py"
     spec = importlib.util.spec_from_file_location("al_gallery", path)
     gallery = importlib.util.module_from_spec(spec)
@@ -239,7 +227,7 @@ def test_colab_has_no_repository_dependency_or_extra_overrides():
         r'%pip install -q "otter-hed @ git\+https://github\.com/otter-hed/otter\.git@[0-9a-f]{40}"',
         install,
     )
-    assert "Otter 0.4.5" in "".join(cells()["install-note"]["source"])
+    assert f"Otter {otter.__version__}" in "".join(cells()["install-note"]["source"])
     sources = []
     for cell in notebook["cells"]:
         if cell["cell_type"] != "code":
@@ -256,10 +244,10 @@ def test_colab_has_no_repository_dependency_or_extra_overrides():
                        else [node.module])
             assert all(module.split(".")[0] in {"otter", "numpy", "matplotlib", "time"} for module in modules)
     configs = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
-               and ast.unparse(node.func) == "otter.PlasmaWorkflowConfig"]
+               and ast.unparse(node.func) == "otter.Plasma"]
     assert len(configs) == 1
     assert {kw.arg for kw in configs[0].keywords} == {
-        "formula", "rho_g_cc", "temperature_ev", "ion_temperature_ev",
+        "formula", "rho_g_cc", "Te_ev", "Ti_ev",
     }
     for forbidden in ("importlib", "subprocess", "gallery.", "np.load", "runpy", "REPOSITORY",
                       "redirect_stdout", "capture_output", "%%capture"):
